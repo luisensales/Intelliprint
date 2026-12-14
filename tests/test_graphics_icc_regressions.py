@@ -316,6 +316,53 @@ class GraphicsApiTests(unittest.TestCase):
         self.assertIn('GRAPHICS_NOT_VERIFIED', {f['rule_id'] for f in report['findings']})
         self.assertEqual(report['triple_result']['technical']['status'], 'FAIL')
 
+    def test_iccbased_profile_without_output_intent_is_detected_by_inspect_and_preflight(self):
+        def add_iccbased(pdf, page):
+            stream = pdf.make_stream((icc_manager.ICC_DIR / 'ISOcoated_v2_eci.icc').read_bytes())
+            stream.N = 4
+            page.Resources = pikepdf.Dictionary(
+                ColorSpace=pikepdf.Dictionary(CS=pikepdf.Array([pikepdf.Name.ICCBased, stream]))
+            )
+
+        report = self.upload_pdf(b'/CS cs 0 0 0 1 scn 20 20 40 40 re f', add_iccbased)
+        icc_det = report['job_summary']['icc_detected']
+        self.assertTrue(icc_det['icc_valid'])
+        self.assertEqual(icc_det['icc_source'], 'iccbased')
+        self.assertEqual(icc_det['detected_family'], 'CMYK')
+        icc_findings = [f for f in report['findings'] if f['rule_id'] == 'DOCUMENT_OUTPUT_ICC']
+        self.assertEqual(len(icc_findings), 1)
+        self.assertEqual(icc_findings[0]['severity'], 'WARNING')
+        self.assertIn('ICCBased', icc_findings[0]['message'])
+
+        content = Path(report['job_meta']['pdf_path']).read_bytes()
+        preview = self.client.post('/api/inspect-pdf', files={'file': ('iccbased.pdf', content)})
+        self.assertEqual(preview.status_code, 200)
+        self.assertTrue(preview.json()['output_intent']['icc_valid'])
+        self.assertEqual(preview.json()['output_intent']['detected_family'], 'CMYK')
+
+    def test_padded_icc_stream_and_perceptual_fallback_validate_cleanly(self):
+        original = (icc_manager.ICC_DIR / 'sRGB2014.icc').read_bytes()
+        padded = original + b'\x00\x00'
+        with pikepdf.new() as pdf:
+            attach_intent(pdf, padded, 'sRGB IEC61966-2.1', channels=3)
+            result = icc_manager.detect_pdf_output_intent(pdf)
+            self.assertTrue(result['icc_valid'], result)
+            self.assertEqual(result['detected_family'], 'RGB')
+
+        # If Relative Colorimetric (intent=1) fails in LittleCMS, intent=0 (Perceptual) succeeds
+        from PIL import ImageCms
+        orig_build = ImageCms.buildTransformFromOpenProfiles
+
+        def only_perceptual(*args, **kwargs):
+            if kwargs.get('renderingIntent') == 1:
+                raise ImageCms.PyCMSError('no AToB1')
+            return orig_build(*args, **kwargs)
+
+        with patch.object(ImageCms, 'buildTransformFromOpenProfiles', side_effect=only_perceptual):
+            icc_manager._validated_profiles.clear()
+            family, _ = icc_manager.validate_icc_bytes((icc_manager.ICC_DIR / 'PSOcoated_v3.icc').read_bytes())
+            self.assertEqual(family, 'CMYK')
+
 
 if __name__ == '__main__':
     unittest.main()

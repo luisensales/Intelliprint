@@ -971,9 +971,9 @@ class IntelliPrintEngine:
             finally:
                 release_pdf_memory()
 
-        # Check Output Intent requirements
+        # Check Output Intent / embedded ICC requirements
         if req_family == "CMYK":
-            if not output_intent_info.get("icc_valid", False) or output_intent_info.get("detected_family") != "CMYK":
+            if not output_intent_info.get("icc_valid", False):
                 findings.append({
                     "page": 1,
                     "rule_id": "DOCUMENT_OUTPUT_ICC",
@@ -982,8 +982,29 @@ class IntelliPrintEngine:
                     "title": "ICC de salida CMYK ausente o no detectado",
                     "message": f"El perfil {profile_id} exige un OutputIntent documental CMYK válido incrustado."
                 })
+            elif output_intent_info.get("detected_family") != "CMYK":
+                found_fam = output_intent_info.get("detected_family", "Desconocido")
+                found_name = output_intent_info.get("profile_name") or found_fam
+                findings.append({
+                    "page": 1,
+                    "rule_id": "DOCUMENT_OUTPUT_ICC",
+                    "severity": "ERROR",
+                    "category": "Color",
+                    "title": f"Perfil incompatible: el PDF usa {found_fam} ({found_name})",
+                    "message": f"El PDF contiene el perfil '{found_name}' ({found_fam}), pero el perfil {profile_id} exige salida CMYK."
+                })
+            elif output_intent_info.get("icc_source") == "iccbased" or not output_intent_info.get("has_output_intent", False):
+                found_name = output_intent_info.get("profile_name") or "CMYK"
+                findings.append({
+                    "page": 1,
+                    "rule_id": "DOCUMENT_OUTPUT_ICC",
+                    "severity": "WARNING",
+                    "category": "Color",
+                    "title": f"Perfil CMYK detectado en contenido ({found_name}) sin OutputIntent PDF/X",
+                    "message": f"El PDF incrusta el perfil CMYK '{found_name}' en recursos (/ICCBased), pero carece de diccionario OutputIntent PDF/X en el catálogo."
+                })
         elif req_family == "RGB":
-            if not output_intent_info.get("icc_valid", False) or output_intent_info.get("detected_family") != "RGB":
+            if not output_intent_info.get("icc_valid", False):
                 findings.append({
                     "page": 1,
                     "rule_id": "DOCUMENT_OUTPUT_ICC",
@@ -991,6 +1012,17 @@ class IntelliPrintEngine:
                     "category": "Color",
                     "title": "ICC de salida RGB ausente",
                     "message": "Se recomienda declarar un perfil sRGB para garantizar reproducción uniforme en pantalla."
+                })
+            elif output_intent_info.get("detected_family") != "RGB":
+                found_fam = output_intent_info.get("detected_family", "Desconocido")
+                found_name = output_intent_info.get("profile_name") or found_fam
+                findings.append({
+                    "page": 1,
+                    "rule_id": "DOCUMENT_OUTPUT_ICC",
+                    "severity": "WARNING",
+                    "category": "Color",
+                    "title": f"Perfil documental {found_fam} en lugar de sRGB ({found_name})",
+                    "message": f"El documento declara '{found_name}' ({found_fam}); para visualización en pantalla se recomienda sRGB."
                 })
 
         # Merge overprint & geometry incidents

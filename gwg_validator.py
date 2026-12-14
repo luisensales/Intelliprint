@@ -381,10 +381,20 @@ def _check_output_intent_and_color(doc: pymupdf.Document, std: Dict[str, Any], j
     if "OutputIntents" in catalog_keys:
         val_type, val_str = doc.xref_get_key(catalog_xref, "OutputIntents")
         has_output_intent = True
-        # Buscar nombre de condición en el catálogo
+        # Buscar nombre de condición en el catálogo o en las referencias indirectas de OutputIntents
         match = re.search(r"/OutputConditionIdentifier\s*\(([^)]+)\)", val_str)
         if match:
             output_condition_id = match.group(1)
+        else:
+            for ref_id in re.findall(r"(\d+)\s+0\s+R", val_str):
+                try:
+                    obj_text = doc.xref_object(int(ref_id))
+                    m = re.search(r"/OutputConditionIdentifier\s*\(([^)]+)\)", obj_text)
+                    if m:
+                        output_condition_id = m.group(1)
+                        break
+                except Exception:
+                    pass
 
     if not output_condition_id:
         # Explorar xrefs para OutputIntents
@@ -417,6 +427,11 @@ def _check_output_intent_and_color(doc: pymupdf.Document, std: Dict[str, Any], j
         })
     else:
         req_status = "FAIL" if std.get("require_output_intent") else "WARNING"
+        icc_detected = (job_data.get("job_summary") or {}).get("icc_detected") or {}
+        if icc_detected.get("icc_valid") and icc_detected.get("icc_source") == "iccbased":
+            summary_msg = f"Perfil ICC detectado en objetos (/ICCBased: {icc_detected.get('profile_name')}), pero sin OutputIntent PDF/X en catálogo."
+        else:
+            summary_msg = "No se detecta ningún OutputIntent en el catálogo PDF."
         checks.append({
             "id": "CHK_OUTPUT_INTENT",
             "category": "Estructura PDF/X y Color",
@@ -424,7 +439,7 @@ def _check_output_intent_and_color(doc: pymupdf.Document, std: Dict[str, Any], j
             "status": req_status,
             "standard_criterion": f"Obligatorio diccionario OutputIntent /GTS_PDFX según {std['iso_reference']}.",
             "evidence": {
-                "summary": "No se detecta ningún OutputIntent en el catálogo PDF.",
+                "summary": summary_msg,
                 "details": f"Falta el descriptor de condición de impresión esperada ({std['recommended_icc']}).",
             },
             "workshop_impact": "El RIP aplicará el perfil por defecto del taller; puede haber variación tonal inesperada en prensa.",

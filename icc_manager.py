@@ -29,27 +29,49 @@ def validate_icc_bytes(data):
             _validated_profiles.move_to_end(fingerprint)
             return _validated_profiles[fingerprint]
     declared_size = struct.unpack_from('>I', data, 0)[0]
-    if declared_size != len(data) or data[36:40] != b'acsp':
+    pad_len = len(data) - declared_size
+    if (
+        declared_size < 132
+        or pad_len < 0
+        or pad_len > 3
+        or (pad_len and data[declared_size:] != b'\x00' * pad_len)
+        or data[36:40] != b'acsp'
+    ):
         raise ValueError("Cabecera o longitud del perfil ICC no válidas.")
-    count = struct.unpack_from('>I', data, 128)[0]
+    icc_bytes = data[:declared_size] if pad_len else data
+    count = struct.unpack_from('>I', icc_bytes, 128)[0]
     end_table = 132 + count * 12
-    if not count or end_table > len(data):
+    if not count or end_table > len(icc_bytes):
         raise ValueError("Tabla de etiquetas ICC incompleta.")
     signatures = set()
     for index in range(count):
-        signature, offset, size = struct.unpack_from('>4sII', data, 132 + index * 12)
-        if signature in signatures or offset < end_table or size < 8 or offset + size > len(data):
+        signature, offset, size = struct.unpack_from('>4sII', icc_bytes, 132 + index * 12)
+        if signature in signatures or offset < end_table or size < 8 or offset + size > len(icc_bytes):
             raise ValueError("Etiquetas ICC duplicadas, truncadas o fuera del perfil.")
         signatures.add(signature)
     try:
-        profile = ImageCms.ImageCmsProfile(io.BytesIO(data))
+        profile = ImageCms.ImageCmsProfile(io.BytesIO(icc_bytes))
         family = profile.profile.xcolor_space.strip().upper()
         if family not in ('CMYK', 'RGB', 'GRAY'):
             raise ValueError("Espacio ICC no admitido para salida.")
         mode = 'L' if family == 'GRAY' else family
-        ImageCms.buildTransformFromOpenProfiles(profile, ImageCms.createProfile('sRGB'),
-                                                mode, 'RGB', renderingIntent=1)
-        description = ImageCms.getProfileDescription(profile).strip()
+        srgb = ImageCms.createProfile('sRGB')
+        transform_ok = False
+        for intent in (1, 0, 2, 3):
+            try:
+                ImageCms.buildTransformFromOpenProfiles(profile, srgb, mode, 'RGB', renderingIntent=intent)
+                transform_ok = True
+                break
+            except Exception:
+                continue
+        if not transform_ok:
+            raise ValueError("Sin transformación ICC válida.")
+        try:
+            description = (ImageCms.getProfileDescription(profile) or '').strip()
+        except Exception:
+            description = ''
+        if not description:
+            description = parse_icc_description(icc_bytes) or ''
     except Exception as exc:
         raise ValueError("El perfil ICC no contiene una transformación de color válida.") from exc
     metadata = family, description
@@ -157,9 +179,67 @@ def parse_icc_description(icc_bytes):
         pass
     return None
 
+def _extract_icc_stream_from_colorspace(cs_obj):
+    """Unwrap [/ICCBased <Stream>] or [/Indexed [/ICCBased <Stream>] ...] color spaces."""
+    if not isinstance(cs_obj, pikepdf.Array) or not len(cs_obj):
+        return None
+    head = str(cs_obj[0])
+    if head == '/ICCBased' and len(cs_obj) >= 2 and isinstance(cs_obj[1], pikepdf.Stream):
+        return cs_obj[1]
+    if head == '/Indexed' and len(cs_obj) >= 2:
+        return _extract_icc_stream_from_colorspace(cs_obj[1])
+    return None
+
+
+def _scan_embedded_icc_based_profiles(document, max_streams=64):
+    """Find and validate embedded /ICCBased ICC profiles in pages, XObjects, and /Default* spaces."""
+    from pdf_utils import iter_resources
+    found = []
+    seen_streams = set()
+    seen_descriptions = set()
+
+    def _inspect_stream(stream):
+        if not isinstance(stream, pikepdf.Stream):
+            return
+        key = stream.objgen if getattr(stream, 'is_indirect', False) else id(stream)
+        if key in seen_streams or len(seen_streams) >= max_streams:
+            return
+        seen_streams.add(key)
+        try:
+            family, description = validate_icc_bytes(stream.read_bytes())
+            channels = stream.get('/N')
+            if channels is not None and (type(channels) is not int or channels != {'GRAY': 1, 'RGB': 3, 'CMYK': 4}[family]):
+                return
+            desc_clean = (description or '').strip()
+            dedup_key = (family, desc_clean.lower())
+            if dedup_key not in seen_descriptions:
+                seen_descriptions.add(dedup_key)
+                found.append({"family": family, "description": desc_clean})
+        except Exception:
+            return
+
+    for _, resources in iter_resources(document):
+        if not isinstance(resources, pikepdf.Dictionary):
+            continue
+        cs_dict = resources.get('/ColorSpace')
+        if isinstance(cs_dict, pikepdf.Dictionary):
+            for _, cs_val in cs_dict.items():
+                _inspect_stream(_extract_icc_stream_from_colorspace(cs_val))
+        xobjs = resources.get('/XObject')
+        if isinstance(xobjs, pikepdf.Dictionary):
+            for _, xobj in xobjs.items():
+                if not isinstance(xobj, pikepdf.Stream):
+                    continue
+                if str(xobj.get('/Subtype')) == '/Image':
+                    _inspect_stream(_extract_icc_stream_from_colorspace(xobj.get('/ColorSpace')))
+        if len(seen_streams) >= max_streams:
+            break
+    return found
+
+
 def detect_pdf_output_intent(doc_or_pike):
-    """Validate embedded ICC bytes and classify the actual profile color space."""
-    empty = dict(has_output_intent=False, subtype=None, identifier='No declarado',
+    """Validate embedded ICC bytes (OutputIntents or /ICCBased fallback) and classify color space."""
+    empty = dict(has_output_intent=False, icc_source=None, subtype=None, identifier='No declarado',
                  profile_name='Sin perfil incrustado', friendly_description='Sin perfil ICC validado',
                  has_icc_stream=False, icc_valid=False, detected_family='Desconocido',
                  validation_error=None)
@@ -174,14 +254,21 @@ def detect_pdf_output_intent(doc_or_pike):
             close_when_done = True
         else:
             document = doc_or_pike
-        intents = document.Root.get('/OutputIntents', [])
+        raw_intents = document.Root.get('/OutputIntents', [])
+        intents = [raw_intents] if isinstance(raw_intents, pikepdf.Dictionary) else raw_intents
         first_invalid = None
         for intent in intents:
-            result = dict(empty, has_output_intent=True)
+            result = dict(empty, has_output_intent=True, icc_source='output_intent')
             try:
                 if not isinstance(intent, pikepdf.Dictionary):
                     raise ValueError('OutputIntent con estructura no válida.')
-                info = str(intent.get('/OutputConditionIdentifier', intent.get('/Info', 'ICC incrustado')))
+                info_raw = (
+                    intent.get('/OutputConditionIdentifier')
+                    or intent.get('/Info')
+                    or intent.get('/OutputCondition')
+                    or 'ICC incrustado'
+                )
+                info = str(info_raw).strip() or 'ICC incrustado'
                 result.update(identifier=info, profile_name=info,
                               subtype=str(intent.get('/S', '')).lstrip('/'))
                 stream = intent.get('/DestOutputProfile')
@@ -204,6 +291,28 @@ def detect_pdf_output_intent(doc_or_pike):
             except Exception as exc:
                 result.update(validation_error=str(exc), friendly_description='OutputIntent sin ICC válido')
                 first_invalid = first_invalid or result
+
+        # Fallback: non-PDF/X documents often embed valid ICC profiles in /ColorSpace [/ICCBased ...]
+        # or /DefaultCMYK / /DefaultRGB without creating /Root/OutputIntents.
+        embedded = _scan_embedded_icc_based_profiles(document)
+        if embedded:
+            priority = {'CMYK': 0, 'RGB': 1, 'GRAY': 2}
+            embedded_sorted = sorted(embedded, key=lambda item: priority.get(item['family'], 9))
+            primary = embedded_sorted[0]
+            name = primary['description'] or f"ICCBased ({primary['family']})"
+            return dict(
+                empty,
+                has_output_intent=False,
+                icc_source='iccbased',
+                identifier=name,
+                profile_name=name,
+                friendly_description=f"{name} (ICCBased incrustado)",
+                has_icc_stream=True,
+                icc_valid=True,
+                detected_family=primary['family'],
+                embedded_icc_profiles=embedded_sorted,
+            )
+
         return first_invalid or empty
     except Exception as exc:
         return dict(empty, validation_error=str(exc))

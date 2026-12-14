@@ -7417,9 +7417,9 @@
         const cmykVecChk = document.getElementById('batchChkCmykVectors');
         if (cmykVecChk) cmykVecChk.checked = isPrint;
 
-        // Inspección de OutputIntent original: si ya tiene un perfil CMYK válido, respetar por defecto
+        // Inspección de OutputIntent original: si ya tiene OutputIntent CMYK válido, respetar por defecto
         const origIcc = currentReport?.job_meta?.original_icc_info || currentReport?.job_summary?.icc_detected || {};
-        const hasValidCmykIcc = (origIcc.icc_valid || origIcc.has_output_intent) && (origIcc.detected_family === 'CMYK' || (origIcc.identifier && !origIcc.identifier.toLowerCase().includes('rgb')));
+        const hasValidCmykIcc = (origIcc.icc_valid || origIcc.has_output_intent) && (origIcc.icc_source !== 'iccbased' || origIcc.has_output_intent) && (origIcc.detected_family === 'CMYK' || (origIcc.identifier && !origIcc.identifier.toLowerCase().includes('rgb')));
         const iccChk = document.getElementById('batchChkIcc');
         const iccTitle = document.getElementById('batchLblIccTitle');
         const iccDesc = document.getElementById('batchLblIccDesc');
