@@ -1734,10 +1734,10 @@
               <div>
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Calle horizontal (X):</label>
                 <select id="impGapXSelect" onchange="onImpParamChange()" class="w-full text-xs border border-slate-200 rounded-lg p-2 bg-white text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 font-medium">
-                  <option value="4.0" selected>4 mm (Doble corte)</option>
-                  <option value="0.0">0 mm (Compartido)</option>
+                  <option value="0.0" selected>0 mm (Compartido)</option>
                   <option value="2.0">2 mm (Mínimo)</option>
                   <option value="3.0">3 mm</option>
+                  <option value="4.0">4 mm (Doble corte)</option>
                   <option value="5.0">5 mm</option>
                   <option value="6.0">6 mm (Amplia)</option>
                   <option value="8.0">8 mm</option>
@@ -1748,10 +1748,10 @@
               <div>
                 <label class="block text-[11px] font-bold text-slate-700 mb-1">Calle vertical (Y):</label>
                 <select id="impGapYSelect" onchange="onImpParamChange()" class="w-full text-xs border border-slate-200 rounded-lg p-2 bg-white text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 font-medium">
-                  <option value="4.0" selected>4 mm (Doble corte)</option>
-                  <option value="0.0">0 mm (Compartido)</option>
+                  <option value="0.0" selected>0 mm (Compartido)</option>
                   <option value="2.0">2 mm (Mínimo)</option>
                   <option value="3.0">3 mm</option>
+                  <option value="4.0">4 mm (Doble corte)</option>
                   <option value="5.0">5 mm</option>
                   <option value="6.0">6 mm (Amplia)</option>
                   <option value="8.0">8 mm</option>
@@ -1763,8 +1763,8 @@
             <div>
               <label class="block text-[11px] font-bold text-slate-700 mb-1">Sangrado por pose:</label>
               <select id="impBleedSelect" onchange="onImpParamChange()" class="w-full text-xs border border-slate-200 rounded-lg p-2 bg-white text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 font-medium">
-                <option value="2.0" selected>2 mm de sangre</option>
-                <option value="3.0">3 mm estándar</option>
+                <option value="3.0" selected>3 mm estándar</option>
+                <option value="2.0">2 mm de sangre</option>
                 <option value="0.0">0 mm (Corte neto)</option>
               </select>
             </div>
@@ -1818,6 +1818,9 @@
             <i class="fa-solid fa-spinner fa-spin text-indigo-400 text-xl"></i>
             <span>Calculando imposición geométrica...</span>
           </div>
+
+          <!-- Face switcher for duplex / multi-sheet impositions -->
+          <div id="impFaceControls" class="hidden mb-3 flex flex-wrap items-center justify-center gap-1.5 z-20"></div>
 
           <!-- Preview image -->
           <img id="impPreviewImg" src="" alt="Previsualización de Pliego Impuesto" class="max-h-[460px] w-auto object-contain rounded-lg shadow-2xl border border-slate-700 transition hidden">
@@ -7674,11 +7677,25 @@
     // =========================================================================
 
     let impDebounce = null;
+    let currentImpPreviewPage = 1;
+    let lastImpJobId = null;
 
     function openImpositionModal() {
       if (!currentJobId) {
         alert('No hay ningún trabajo activo. Sube y analiza un PDF primero.');
         return;
+      }
+      if (lastImpJobId !== currentJobId) {
+        lastImpJobId = currentJobId;
+        currentImpPreviewPage = 1;
+        const stepRadio = document.querySelector('input[name="impMode"][value="step_and_repeat"]');
+        if (stepRadio) stepRadio.checked = true;
+        const gx = document.getElementById('impGapXSelect');
+        const gy = document.getElementById('impGapYSelect');
+        const bl = document.getElementById('impBleedSelect');
+        if (gx) gx.value = '0.0';
+        if (gy) gy.value = '0.0';
+        if (bl) bl.value = '3.0';
       }
       const modal = document.getElementById('impositionModal');
       if (modal) {
@@ -7724,10 +7741,10 @@
       const mode = document.querySelector('input[name="impMode"]:checked')?.value || 'step_and_repeat';
       const sheetSize = document.getElementById('impSheetSize')?.value || 'SRA3';
       const orientation = document.getElementById('impOrientation')?.value || 'auto';
-      const gapXMm = parseFloat(document.getElementById('impGapXSelect')?.value || document.getElementById('impGapSelect')?.value || '4.0');
-      const gapYMm = parseFloat(document.getElementById('impGapYSelect')?.value || document.getElementById('impGapSelect')?.value || '4.0');
+      const gapXMm = parseFloat(document.getElementById('impGapXSelect')?.value || document.getElementById('impGapSelect')?.value || '0.0');
+      const gapYMm = parseFloat(document.getElementById('impGapYSelect')?.value || document.getElementById('impGapSelect')?.value || '0.0');
       const gapMm = gapXMm;
-      const bleedMm = parseFloat(document.getElementById('impBleedSelect')?.value || '2.0');
+      const bleedMm = parseFloat(document.getElementById('impBleedSelect')?.value || '3.0');
 
       const gutterRow = document.getElementById('impGutterRow');
       if (gutterRow) {
@@ -7768,12 +7785,16 @@
               } else {
                 badgePoses.textContent = `${plan.sheets_needed} pliegos (${plan.padded_pages} pág)`;
               }
+            } else if ((plan.total_sheet_faces || 1) > 1) {
+              badgePoses.textContent = `${plan.grid.total_poses} poses/cara · ${plan.total_sheet_faces} caras`;
             } else {
               badgePoses.textContent = `${plan.grid.total_poses} poses`;
             }
           }
           if (txtPoseSize && plan.pose_size_mm) {
-            txtPoseSize.textContent = `${plan.pose_size_mm[0]} × ${plan.pose_size_mm[1]} mm`;
+            const pwFmt = Math.round(Number(plan.pose_size_mm[0]) * 100) / 100;
+            const phFmt = Math.round(Number(plan.pose_size_mm[1]) * 100) / 100;
+            txtPoseSize.textContent = `${pwFmt} × ${phFmt} mm`;
           }
           if (txtGrid && plan.grid) {
             txtGrid.textContent = `${plan.grid.cols} cols × ${plan.grid.rows} filas`;
@@ -7795,9 +7816,15 @@
             }
           }
 
+          const totalFaces = Math.max(1, Number(plan.total_sheet_faces || (mode === 'booklet' ? (plan.sheets_needed || 1) * 2 : 1)));
+          if (currentImpPreviewPage > totalFaces || currentImpPreviewPage < 1) {
+            currentImpPreviewPage = 1;
+          }
+          renderImpFaceControls(plan, totalFaces);
+
           const previewImg = document.getElementById('impPreviewImg');
           const emptyNotice = document.getElementById('impEmptyNotice');
-          const previewUrl = `/api/imposition/preview/${currentJobId}?sheet_size=${encodeURIComponent(sheetSize)}&orientation=${encodeURIComponent(orientation)}&mode=${encodeURIComponent(mode)}&gap_mm=${gapMm}&gap_x_mm=${gapXMm}&gap_y_mm=${gapYMm}&bleed_mm=${bleedMm}&dpi=80&t=${Date.now()}`;
+          const previewUrl = `/api/imposition/preview/${currentJobId}?sheet_size=${encodeURIComponent(sheetSize)}&orientation=${encodeURIComponent(orientation)}&mode=${encodeURIComponent(mode)}&gap_mm=${gapMm}&gap_x_mm=${gapXMm}&gap_y_mm=${gapYMm}&bleed_mm=${bleedMm}&page=${currentImpPreviewPage}&dpi=80&t=${Date.now()}`;
 
           // Ocultar el texto de espera inmediatamente: ya tenemos plan válido
           if (emptyNotice) emptyNotice.classList.add('hidden');
@@ -7830,16 +7857,55 @@
       }
     }
 
+    function renderImpFaceControls(plan, totalFaces) {
+      const bar = document.getElementById('impFaceControls');
+      if (!bar) return;
+      if (!totalFaces || totalFaces <= 1) {
+        bar.classList.add('hidden');
+        bar.innerHTML = '';
+        return;
+      }
+      const labels = Array.isArray(plan.face_labels) ? plan.face_labels : [];
+      bar.classList.remove('hidden');
+      if (totalFaces <= 4) {
+        bar.innerHTML = Array.from({ length: totalFaces }, (_, idx) => {
+          const p = idx + 1;
+          const active = p === currentImpPreviewPage;
+          const label = labels[idx] || `Pliego ${p}`;
+          const cls = active
+            ? 'px-2.5 py-1 rounded-md text-[11px] font-bold bg-indigo-600 text-white shadow cursor-pointer'
+            : 'px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-700 cursor-pointer';
+          return `<button type="button" onclick="setImpositionPreviewPage(${p})" class="${cls}">${escapeHtml(label)}</button>`;
+        }).join('');
+      } else {
+        const currLabel = labels[currentImpPreviewPage - 1] || `Cara ${currentImpPreviewPage} / ${totalFaces}`;
+        const prevDisabled = currentImpPreviewPage <= 1 ? 'disabled class="px-2 py-1 rounded text-[11px] bg-slate-800 text-slate-600 cursor-not-allowed"' : 'class="px-2 py-1 rounded text-[11px] bg-slate-800 text-slate-200 hover:bg-slate-700 cursor-pointer"';
+        const nextDisabled = currentImpPreviewPage >= totalFaces ? 'disabled class="px-2 py-1 rounded text-[11px] bg-slate-800 text-slate-600 cursor-not-allowed"' : 'class="px-2 py-1 rounded text-[11px] bg-slate-800 text-slate-200 hover:bg-slate-700 cursor-pointer"';
+        bar.innerHTML = `
+          <button type="button" onclick="setImpositionPreviewPage(${currentImpPreviewPage - 1})" ${prevDisabled}>◀ Anterior</button>
+          <span class="px-2.5 py-1 rounded bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200">${escapeHtml(currLabel)} (${currentImpPreviewPage}/${totalFaces})</span>
+          <button type="button" onclick="setImpositionPreviewPage(${currentImpPreviewPage + 1})" ${nextDisabled}>Siguiente ▶</button>
+        `;
+      }
+    }
+
+    function setImpositionPreviewPage(pageNum) {
+      const next = Math.max(1, Number(pageNum) || 1);
+      if (next === currentImpPreviewPage) return;
+      currentImpPreviewPage = next;
+      refreshImpositionPlan();
+    }
+
     async function executeGenerateImposition(btn) {
       if (!currentJobId) return;
 
       const mode = document.querySelector('input[name="impMode"]:checked')?.value || 'step_and_repeat';
       const sheetSize = document.getElementById('impSheetSize')?.value || 'SRA3';
       const orientation = document.getElementById('impOrientation')?.value || 'auto';
-      const gapXMm = parseFloat(document.getElementById('impGapXSelect')?.value || document.getElementById('impGapSelect')?.value || '4.0');
-      const gapYMm = parseFloat(document.getElementById('impGapYSelect')?.value || document.getElementById('impGapSelect')?.value || '4.0');
+      const gapXMm = parseFloat(document.getElementById('impGapXSelect')?.value || document.getElementById('impGapSelect')?.value || '0.0');
+      const gapYMm = parseFloat(document.getElementById('impGapYSelect')?.value || document.getElementById('impGapSelect')?.value || '0.0');
       const gapMm = gapXMm;
-      const bleedMm = parseFloat(document.getElementById('impBleedSelect')?.value || '2.0');
+      const bleedMm = parseFloat(document.getElementById('impBleedSelect')?.value || '3.0');
       const marks = document.getElementById('impMarksChk')?.checked ?? true;
       const reg = document.getElementById('impRegChk')?.checked ?? true;
       const colorBar = document.getElementById('impColorBarChk')?.checked ?? true;

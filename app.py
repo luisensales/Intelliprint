@@ -204,8 +204,8 @@ def imposition_options(body):
     if result['orientation'] not in ('auto', 'portrait', 'landscape') or result['mode'] not in ('step_and_repeat', 'booklet', '2up', '4up'):
         raise HTTPException(status_code=422, detail='Modo u orientación de imposición no válidos.')
     import math
-    for key, default, maximum in [('gap_mm', 4, 100), ('gap_x_mm', body.get('gap_mm', 4), 100),
-                                  ('gap_y_mm', body.get('gap_mm', 4), 100), ('bleed_mm', 2, 20),
+    for key, default, maximum in [('gap_mm', 0, 100), ('gap_x_mm', body.get('gap_mm', 0), 100),
+                                  ('gap_y_mm', body.get('gap_mm', 0), 100), ('bleed_mm', 3, 20),
                                   ('sheet_margin_mm', 10, 200)]:
         try:
             value = float(body.get(key, default))
@@ -4671,11 +4671,12 @@ def preview_imposition_endpoint(
     sheet_size: str = "SRA3",
     orientation: str = "auto",
     mode: str = "step_and_repeat",
-    gap_mm: float = 4.0,
+    gap_mm: float = 0.0,
     gap_x_mm: Optional[float] = None,
     gap_y_mm: Optional[float] = None,
-    bleed_mm: float = 2.0,
+    bleed_mm: float = 3.0,
     sheet_margin_mm: float = 10.0,
+    page: int = Query(1, ge=1, le=500),
     dpi: int = Query(80, ge=36, le=MAX_PREVIEW_DPI)
 ):
     """Renderiza una imagen JPEG de previsualización del pliego impuesto."""
@@ -4709,6 +4710,7 @@ def preview_imposition_endpoint(
             dpi=dpi,
             gap_x_mm=gap_x_mm,
             gap_y_mm=gap_y_mm,
+            page=page,
         )
         return Response(content=img_bytes, media_type="image/jpeg")
     except ValueError as e:

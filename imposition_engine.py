@@ -123,8 +123,8 @@ def calculate_imposition_plan(
     sheet_size: str = "SRA3",
     orientation: str = "auto",  # "auto", "landscape", "portrait"
     mode: str = "step_and_repeat",  # "step_and_repeat", "booklet", "2up", "4up"
-    gap_mm: float = 4.0,  # Calle intermedia entre poses (fallback si no se especifica gap_x/gap_y)
-    bleed_mm: float = 2.0,  # Sangrado por pose en la imposición (mínimo de seguridad)
+    gap_mm: float = 0.0,  # Calle intermedia entre poses (por defecto 0 mm compartido)
+    bleed_mm: float = 3.0,  # Sangrado por pose en la imposición (3 mm estándar)
     sheet_margin_mm: float = 10.0,  # Margen perimetral para pinza de máquina y marcas
     user_cols: Optional[int] = None,
     user_rows: Optional[int] = None,
@@ -315,6 +315,11 @@ def calculate_imposition_plan(
             "original_pages": total_doc_pages,
             "padded_pages": padded_pages,
             "sheets_needed": sheets_needed,
+            "total_sheet_faces": sheets_needed * 2,
+            "face_labels": [
+                f"Pliego {k + 1} · {'Blanco (Cara A)' if side == 0 else 'Retiración (Cara B)'}"
+                for k in range(sheets_needed) for side in (0, 1)
+            ],
             "copies_per_sheet": copies_per_sheet,
             "pages_per_sheet_side": total_poses,
             "pose_size_mm": [trim_w_mm, trim_h_mm],
@@ -393,12 +398,27 @@ def calculate_imposition_plan(
             if poses > best_poses or (poses == best_poses and eff > best_eff):
                 best_poses = poses
                 best_eff = eff
+                if total_doc_pages == 1:
+                    face_labels = ["Cara A (Pág. 1)"]
+                elif total_doc_pages == 2:
+                    face_labels = ["Blanco · Cara A (Pág. 1)", "Retiración · Cara B (Pág. 2)"]
+                elif total_doc_pages % 2 == 0:
+                    face_labels = [
+                        f"Pliego {(i // 2) + 1} · {'Blanco · Cara A' if i % 2 == 0 else 'Retiración · Cara B'} (Pág. {i + 1})"
+                        for i in range(total_doc_pages)
+                    ]
+                else:
+                    face_labels = [f"Pliego {i + 1} · Cara A (Pág. {i + 1})" for i in range(total_doc_pages)]
                 best_option = {
                     "mode": mode,
                     "sheet_size": sheet_size.upper(),
                     "sheet_dimensions_mm": [s_w, s_h],
                     "orientation": s_orient,
                     "original_pages": total_doc_pages,
+                    "sheets_needed": total_doc_pages,
+                    "total_sheet_faces": total_doc_pages,
+                    "is_duplex_step_repeat": total_doc_pages > 1 and total_doc_pages % 2 == 0,
+                    "face_labels": face_labels,
                     "pose_size_mm": [trim_w_mm, trim_h_mm],
                     "pose_with_bleed_mm": [pose_base_w, pose_base_h],
                     "grid": {"cols": c, "rows": r, "total_poses": poses},
@@ -621,8 +641,8 @@ def generate_imposed_pdf(
     sheet_size: str = "SRA3",
     orientation: str = "auto",
     mode: str = "step_and_repeat",
-    gap_mm: float = 4.0,
-    bleed_mm: float = 2.0,
+    gap_mm: float = 0.0,
+    bleed_mm: float = 3.0,
     sheet_margin_mm: float = 10.0,
     add_marks: bool = True,
     add_reg_crosses: bool = True,
@@ -832,31 +852,48 @@ def generate_imposed_pdf(
         num_src_pages = len(src_doc)
         rotate_val = 90 if rot else 0
 
-        def _fill_sheet_step_repeat(sheet: pymupdf.Page, sh_idx: int, start_page_idx: int) -> int:
-            """Rellena un pliego de Paso y Repetición. Devuelve el índice de página actualizado."""
-            page_idx_local = start_page_idx
+        def _fill_sheet_step_repeat(sheet: pymupdf.Page, src_page_idx: int):
+            """Rellena todas las poses de un pliego repitiendo la página indicada (blanco / retiración)."""
             for r in range(rows):
                 for c in range(cols):
-                    src_page_idx = page_idx_local if num_src_pages > 1 else 0
-                    if num_src_pages > 1 and page_idx_local >= num_src_pages:
-                        break
                     px = x_start + c * (pw_pt + gap_x_pt)
                     py = y_start + r * (ph_pt + gap_y_pt)
                     rect_pose = pymupdf.Rect(px, py, px + pw_pt, py + ph_pt)
                     _place_pose(sheet, src_doc, src_page_idx, rect_pose, rotate_val, page_boxes[src_page_idx])
-                    if num_src_pages > 1:
-                        page_idx_local += 1
-            return page_idx_local
 
-        if num_src_pages == 1:
+        pdf_state_label = {
+            "no_bleed":       "SIN SANGRE",
+            "has_bleed":      f"SANGRE {source_bleed_mm:.1f}mm",
+            "embedded_marks": "MARCAS INCRUSTADAS",
+        }.get(pdf_state, "")
+
+        for sh_idx in range(num_src_pages):
             sheet = out_doc.new_page(width=sheet_w_pt, height=sheet_h_pt)
-            _fill_sheet_step_repeat(sheet, 0, 0)
+            _fill_sheet_step_repeat(sheet, sh_idx)
 
-            pdf_state_label = {
-                "no_bleed":       "SIN SANGRE",
-                "has_bleed":      f"SANGRE {source_bleed_mm:.1f}mm",
-                "embedded_marks": "MARCAS INCRUSTADAS",
-            }.get(pdf_state, "")
+            sheet_trim_insets = page_boxes[sh_idx]["trim_insets_pt"]
+            if rot:
+                sheet_trim_insets = (sheet_trim_insets[1], sheet_trim_insets[2], sheet_trim_insets[3], sheet_trim_insets[0])
+
+            if num_src_pages == 1:
+                slug_text = (
+                    f"IntelliPrint-SalesianosUrnieta-CIFPMendizabalaLHII · {pdf_path.name} · "
+                    f"{sheet_size.upper()} ({sheet_w_mm:.0f}×{sheet_h_mm:.0f} mm) · "
+                    f"{total_poses_per_sheet} poses ({cols}×{rows}) · 100% · {pdf_state_label}"
+                )
+            else:
+                if num_src_pages % 2 == 0:
+                    duplex_pliego = (sh_idx // 2) + 1
+                    duplex_total = num_src_pages // 2
+                    face_tag = "Blanco · Cara A" if sh_idx % 2 == 0 else "Retiración · Cara B"
+                    face_prefix = f"Pliego {duplex_pliego}/{duplex_total} [{face_tag}]" if duplex_total > 1 else f"[{face_tag}]"
+                else:
+                    face_prefix = f"Pliego {sh_idx + 1}/{num_src_pages}"
+                slug_text = (
+                    f"IntelliPrint-SalesianosUrnieta-CIFPMendizabalaLHII · {pdf_path.name} · "
+                    f"{face_prefix} · Pág {sh_idx + 1}/{num_src_pages} · "
+                    f"{total_poses_per_sheet} poses ({cols}×{rows}) · {pdf_state_label}"
+                )
 
             _decorate_sheet(
                 sheet=sheet,
@@ -872,51 +909,16 @@ def generate_imposed_pdf(
                 gap_x_pt=gap_x_pt,
                 gap_y_pt=gap_y_pt,
                 source_bleed_mm=source_bleed_mm,
-                trim_insets_pt=trim_insets,
+                trim_insets_pt=sheet_trim_insets,
                 add_marks=add_marks,
                 add_reg_crosses=add_reg_crosses,
                 add_color_bar=add_color_bar,
                 add_slug=add_slug,
-                slug_text=(
-                    f"IntelliPrint-SalesianosUrnieta-CIFPMendizabalaLHII · {pdf_path.name} · "
-                    f"{sheet_size.upper()} ({sheet_w_mm:.0f}×{sheet_h_mm:.0f} mm) · "
-                    f"{total_poses_per_sheet} poses ({cols}×{rows}) · 100% · {pdf_state_label}"
-                ),
+                slug_text=slug_text,
                 is_booklet=False,
                 job_id=job_id,
                 base_url=base_url,
             )
-        else:
-            sheets_count = math.ceil(num_src_pages / total_poses_per_sheet)
-            page_idx = 0
-            for sh_idx in range(sheets_count):
-                sheet = out_doc.new_page(width=sheet_w_pt, height=sheet_h_pt)
-                page_idx = _fill_sheet_step_repeat(sheet, sh_idx, page_idx)
-
-                _decorate_sheet(
-                    sheet=sheet,
-                    sheet_w_pt=sheet_w_pt,
-                    sheet_h_pt=sheet_h_pt,
-                    x_start=x_start,
-                    y_start=y_start,
-                    cols=cols,
-                    rows=rows,
-                    pw_pt=pw_pt,
-                    ph_pt=ph_pt,
-                    gap_pt=gap_x_pt,
-                    gap_x_pt=gap_x_pt,
-                    gap_y_pt=gap_y_pt,
-                    source_bleed_mm=source_bleed_mm,
-                    trim_insets_pt=trim_insets,
-                    add_marks=add_marks,
-                    add_reg_crosses=add_reg_crosses,
-                    add_color_bar=add_color_bar,
-                    add_slug=add_slug,
-                    slug_text=f"IntelliPrint-SalesianosUrnieta-CIFPMendizabalaLHII · {pdf_path.name} · Pliego {sh_idx+1}/{sheets_count} · {total_poses_per_sheet} poses/pliego",
-                    is_booklet=False,
-                    job_id=job_id,
-                    base_url=base_url,
-                )
 
     out_pages = len(out_doc)
     with atomic_output(output_path) as temporary:
@@ -1164,14 +1166,15 @@ def render_imposition_preview_image(
     sheet_size: str = "SRA3",
     orientation: str = "auto",
     mode: str = "step_and_repeat",
-    gap_mm: float = 4.0,
-    bleed_mm: float = 2.0,
+    gap_mm: float = 0.0,
+    bleed_mm: float = 3.0,
     sheet_margin_mm: float = 10.0,
     dpi: int = 80,
     user_cols: Optional[int] = None,
     user_rows: Optional[int] = None,
     gap_x_mm: Optional[float] = None,
     gap_y_mm: Optional[float] = None,
+    page: int = 1,
 ) -> bytes:
     """
     Renderiza una previsualización en JPEG del pliego impuesto generado en memoria.
@@ -1201,10 +1204,11 @@ def render_imposition_preview_image(
         )
 
         doc = pymupdf.open(str(temp_out))
-        page0 = doc[0]
-        zoom = bounded_render_dpi(page0.rect, dpi) / 72.0
+        target_idx = max(0, min(int(page) - 1, len(doc) - 1))
+        page_obj = doc[target_idx]
+        zoom = bounded_render_dpi(page_obj.rect, dpi) / 72.0
         mat = pymupdf.Matrix(zoom, zoom)
-        pix = page0.get_pixmap(matrix=mat, alpha=False)
+        pix = page_obj.get_pixmap(matrix=mat, alpha=False)
         img_bytes = pix.tobytes(output="jpeg")
         del pix
         doc.close()

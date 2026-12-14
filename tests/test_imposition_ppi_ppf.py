@@ -284,6 +284,58 @@ class PpfEndpointTests(unittest.TestCase):
         self.assertIn(b'%%CIP3-File Version 3.0', response.content)
         self.assertIn(b'/CIP3AdmPSExtent [240.00000000 160.00000000]', response.content)
 
+    def test_two_sided_card_step_and_repeat_fills_front_sheet_and_back_sheet(self):
+        from imposition_engine import render_imposition_preview_image
+        pt_per_mm = 72.0 / 25.4
+        # 2-sided 85x55 mm card with 3 mm bleed (total 91x61 mm): Page 1 = Cyan Front, Page 2 = Magenta Back
+        w_pt, h_pt = 91 * pt_per_mm, 61 * pt_per_mm
+        bleed_pt = 3 * pt_per_mm
+        source = self.root / 'card_duplex.pdf'
+        with pikepdf.new() as pdf:
+            for color_cmd in (b'1 0 0 0 k', b'0 1 0 0 k'):
+                page = pdf.add_blank_page(page_size=(w_pt, h_pt))
+                page.TrimBox = [bleed_pt, bleed_pt, w_pt - bleed_pt, h_pt - bleed_pt]
+                page.BleedBox = [0, 0, w_pt, h_pt]
+                page.Contents = pdf.make_stream(color_cmd + f' 0 0 {w_pt:.2f} {h_pt:.2f} re f'.encode())
+            pdf.save(source)
+
+        out = self.root / 'imposed_duplex.pdf'
+        res = generate_imposed_pdf(
+            source, out, sheet_size='SRA3', orientation='auto', mode='step_and_repeat',
+            add_marks=False, add_reg_crosses=False, add_color_bar=False, add_slug=False,
+        )
+        self.assertEqual(res['gap_x_mm'], 0.0)
+        self.assertEqual(res['gap_y_mm'], 0.0)
+        self.assertEqual(res['bleed_mm'], 3.0)
+        poses = res['grid']['total_poses']
+        self.assertGreater(poses, 2)
+        self.assertEqual(res['sheets_generated'], 2)
+        self.assertEqual(res['total_sheet_faces'], 2)
+        self.assertTrue(res['is_duplex_step_repeat'])
+
+        with pymupdf.open(out) as doc:
+            self.assertEqual(len(doc), 2)
+            # Cara A (Blanco): all poses are Cyan (page 1), zero Magenta
+            pix_a = doc[0].get_pixmap(colorspace=pymupdf.csCMYK, dpi=72, alpha=False)
+            arr_a = np.frombuffer(pix_a.samples, dtype=np.uint8).reshape(-1, 4)
+            self.assertGreater(int(np.count_nonzero(arr_a[:, 0] > 200)), 10000)
+            self.assertEqual(int(arr_a[:, 1].max()), 0)
+            drawings_a = [d for d in doc[0].get_drawings() if d['fill'] and d['rect'].width * d['rect'].height > 5000]
+            self.assertEqual(len(drawings_a), poses)
+
+            # Cara B (Retiración): all poses are Magenta (page 2), zero Cyan
+            pix_b = doc[1].get_pixmap(colorspace=pymupdf.csCMYK, dpi=72, alpha=False)
+            arr_b = np.frombuffer(pix_b.samples, dtype=np.uint8).reshape(-1, 4)
+            self.assertGreater(int(np.count_nonzero(arr_b[:, 1] > 200)), 10000)
+            self.assertEqual(int(arr_b[:, 0].max()), 0)
+            drawings_b = [d for d in doc[1].get_drawings() if d['fill'] and d['rect'].width * d['rect'].height > 5000]
+            self.assertEqual(len(drawings_b), poses)
+
+        jpeg_a = render_imposition_preview_image(source, page=1, dpi=60)
+        jpeg_b = render_imposition_preview_image(source, page=2, dpi=60)
+        self.assertTrue(jpeg_a.startswith(b'\xff\xd8') and jpeg_b.startswith(b'\xff\xd8'))
+        self.assertNotEqual(jpeg_a, jpeg_b)
+
 
 if __name__ == '__main__':
     unittest.main()

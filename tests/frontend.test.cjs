@@ -1015,3 +1015,39 @@ test('teacher custom challenge filter and assignCustomChallengeToForm prefill as
   assert.equal(selects['[data-id="fpNewAssignProfile"]'].value, 'PACKAGING_CARTONCILLO');
   assert.ok(alerts.length >= 1);
 });
+
+test('imposition modal defaults to 0mm shared gutters, 3mm bleed, and renders Cara A / Cara B face controls', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'static', 'index.html'), 'utf8');
+  const gapXMatch = html.match(/<select id="impGapXSelect"[\s\S]*?<\/select>/);
+  const gapYMatch = html.match(/<select id="impGapYSelect"[\s\S]*?<\/select>/);
+  const bleedMatch = html.match(/<select id="impBleedSelect"[\s\S]*?<\/select>/);
+  assert.ok(gapXMatch && /<option value="0\.0" selected>/.test(gapXMatch[0]));
+  assert.ok(gapYMatch && /<option value="0\.0" selected>/.test(gapYMatch[0]));
+  assert.ok(bleedMatch && /<option value="3\.0" selected>/.test(bleedMatch[0]));
+
+  const document = fakeDocument();
+  const bar = document.getElementById('impFaceControls');
+  const classes = new Set(['hidden']);
+  bar.classList = { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) };
+  let refreshCalls = 0;
+  const context = {
+    document,
+    currentImpPreviewPage: 1,
+    refreshImpositionPlan() { refreshCalls += 1; },
+  };
+  loadFunctions(context, ['escapeHtml', 'renderImpFaceControls', 'setImpositionPreviewPage']);
+
+  context.renderImpFaceControls({
+    face_labels: ['Blanco · Cara A (Pág. 1)', 'Retiración · Cara B (Pág. 2)'],
+  }, 2);
+  assert.ok(!classes.has('hidden'));
+  assert.ok(bar.innerHTML.includes('Blanco · Cara A (Pág. 1)'));
+  assert.ok(bar.innerHTML.includes('Retiración · Cara B (Pág. 2)'));
+
+  context.setImpositionPreviewPage(2);
+  assert.equal(context.currentImpPreviewPage, 2);
+  assert.equal(refreshCalls, 1);
+
+  context.renderImpFaceControls({ face_labels: ['Cara A (Pág. 1)'] }, 1);
+  assert.ok(classes.has('hidden'));
+});
