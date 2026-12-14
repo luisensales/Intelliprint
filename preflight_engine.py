@@ -829,6 +829,75 @@ def detect_page_edge_elements(page, tol_pt=2.83):
     return verified_elements
 
 
+def _page_has_crop_marks(fitz_page, raw_boxes):
+    """Devuelve True si la página incluye pautas/marcas de corte visibles fuera del TrimBox."""
+    media, trim, bleed, crop, unit = raw_boxes
+    if not unit or not math.isfinite(unit) or unit <= 0:
+        unit = 1.0
+    if len(media) < 4 or len(trim) < 4 or len(bleed) < 4 or len(crop) < 4:
+        return False
+    # Sin TrimBox diferenciado del MediaBox no hay zona exterior formal para pautas.
+    if not any(abs(trim[i] - media[i]) > 0.5 for i in range(4)):
+        return False
+
+    mm_factor = unit * 25.4 / 72.0
+    trim_clear_mm = min(trim[0] - media[0], trim[1] - media[1], media[2] - trim[2], media[3] - trim[3]) * mm_factor
+    crop_clear_mm = min(trim[0] - crop[0], trim[1] - crop[1], crop[2] - trim[2], crop[3] - trim[3]) * mm_factor
+    if trim_clear_mm < 2.5 or crop_clear_mm < 2.5:
+        return False
+
+    has_bleed_box = any(abs(bleed[i] - trim[i]) > 0.5 for i in range(4))
+    if has_bleed_box:
+        bleed_slug_mm = min(bleed[0] - media[0], bleed[1] - media[1], media[2] - bleed[2], media[3] - bleed[3]) * mm_factor
+        if bleed_slug_mm < 1.5:
+            return False
+
+    orig_rot = fitz_page.rotation
+    aligned_marks = 0
+    try:
+        if orig_rot:
+            fitz_page.set_rotation(0)
+        tr = fitz.Rect(
+            (trim[0] - crop[0]) * unit,
+            (crop[3] - trim[3]) * unit,
+            (trim[2] - crop[0]) * unit,
+            (crop[3] - trim[1]) * unit,
+        )
+        for d in fitz_page.get_drawings():
+            for item in d.get("items", ()):
+                kind = item[0]
+                if kind == "l":
+                    a, b = item[1], item[2]
+                    if abs(a.x - b.x) < 0.35 and abs(a.y - b.y) >= 2.0:
+                        if abs(a.x - tr.x0) <= 0.8 or abs(a.x - tr.x1) <= 0.8:
+                            if max(a.y, b.y) <= tr.y0 - 0.5 or min(a.y, b.y) >= tr.y1 + 0.5:
+                                aligned_marks += 1
+                    elif abs(a.y - b.y) < 0.35 and abs(a.x - b.x) >= 2.0:
+                        if abs(a.y - tr.y0) <= 0.8 or abs(a.y - tr.y1) <= 0.8:
+                            if max(a.x, b.x) <= tr.x0 - 0.5 or min(a.x, b.x) >= tr.x1 + 0.5:
+                                aligned_marks += 1
+                elif kind == "re":
+                    r = item[1]
+                    if r.width <= 1.5 and r.height >= 2.0:
+                        cx = (r.x0 + r.x1) / 2.0
+                        if abs(cx - tr.x0) <= 0.8 or abs(cx - tr.x1) <= 0.8:
+                            if r.y1 <= tr.y0 - 0.5 or r.y0 >= tr.y1 + 0.5:
+                                aligned_marks += 1
+                    elif r.height <= 1.5 and r.width >= 2.0:
+                        cy = (r.y0 + r.y1) / 2.0
+                        if abs(cy - tr.y0) <= 0.8 or abs(cy - tr.y1) <= 0.8:
+                            if r.x1 <= tr.x0 - 0.5 or r.x0 >= tr.x1 + 0.5:
+                                aligned_marks += 1
+                if aligned_marks >= 4:
+                    return True
+    except Exception:
+        return False
+    finally:
+        if orig_rot:
+            fitz_page.set_rotation(orig_rot)
+    return aligned_marks >= 4
+
+
 class IntelliPrintEngine:
     def __init__(self):
         self.spellchecker = PrepressSpellChecker()
@@ -869,6 +938,16 @@ class IntelliPrintEngine:
             with pikepdf.open(pdf_path) as checked:
                 if not len(checked.pages):
                     raise ValueError("El PDF no contiene paginas.")
+                page_raw_boxes = [
+                    (
+                        list(map(float, p.mediabox)),
+                        list(map(float, p.trimbox)),
+                        list(map(float, p.bleedbox)),
+                        list(map(float, p.cropbox)) if "/CropBox" in p else list(map(float, p.mediabox)),
+                        float(p.obj.get("/UserUnit", 1.0)),
+                    )
+                    for p in checked.pages
+                ]
         except Exception as exc:
             raise ValueError("No se pudo abrir un PDF valido y sin cifrado.") from exc
 
@@ -889,6 +968,7 @@ class IntelliPrintEngine:
         # Boxes, Bleed and Edge-content inspection (per page)
         pages_requiring_bleed = 0
         pages_failing_bleed = 0
+        pages_missing_marks = 0
         min_detected_bleed = 999.0
         has_any_bleed_req = False
 
@@ -920,6 +1000,17 @@ class IntelliPrintEngine:
             page_needs_bleed = (len(edge_elements) > 0)
 
             if requires_bleed:
+                if not _page_has_crop_marks(page, page_raw_boxes[p_idx]):
+                    pages_missing_marks += 1
+                    findings.append({
+                        "page": p_idx + 1,
+                        "rule_id": "PRINTER_MARKS_MISSING",
+                        "severity": "ERROR",
+                        "category": "Geometría",
+                        "title": f"Faltan pautas de corte en pág {p_idx+1}",
+                        "message": f"La página {p_idx+1} no incluye pautas/marcas de corte exteriores al TrimBox. En perfiles de impresión ({profile_id}) son obligatorias para guillotina y registro."
+                    })
+
                 if page_needs_bleed:
                     has_any_bleed_req = True
                     pages_requiring_bleed += 1
@@ -991,6 +1082,9 @@ class IntelliPrintEngine:
                 rules_evaluated["BLEED_GEOMETRY_3MM"] = "NOT_APPLICABLE"
             else:
                 rules_evaluated["BLEED_GEOMETRY_3MM"] = "FAIL"
+            rules_evaluated["PRINTER_MARKS_MISSING"] = "PASS" if pages_missing_marks == 0 else "FAIL"
+        else:
+            rules_evaluated["PRINTER_MARKS_MISSING"] = "NOT_APPLICABLE"
 
         # Safety Margin to TrimBox cut lines (< 3.0 mm)
         if requires_bleed or req_family == "CMYK" or min_bleed_req_mm > 0:
@@ -1393,6 +1487,8 @@ class IntelliPrintEngine:
                 "bleed_detected_mm": detected_bleed_val,
                 "pages_requiring_bleed": pages_requiring_bleed,
                 "pages_failing_bleed": pages_failing_bleed,
+                "pages_missing_marks": pages_missing_marks,
+                "printer_marks_status": "NOT_REQUIRED" if not requires_bleed else ("PASS" if pages_missing_marks == 0 else "FAIL"),
                 "bleed_status": bleed_status,
                 "bleed_note": bleed_note,
                 "original_icc_detected": original_icc_info,

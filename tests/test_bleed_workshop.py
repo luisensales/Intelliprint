@@ -186,6 +186,49 @@ class WorkshopTests(unittest.TestCase):
         self.assertIn('ALERTA', findings[0]['element_content'])
         self.assertIsNotNone(findings[0]['bbox'])
 
+    def test_print_pdf_without_crop_marks_is_error_and_add_printer_marks_resolves_it(self):
+        # 1) Print PDF with 3 mm bleed (BleedBox == MediaBox) but NO crop marks -> ERROR
+        bled_only = self.root / 'bled_no_marks.pdf'
+        bleed_pt = 3 * 72 / 25.4
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page(page_size=(200 + 2 * bleed_pt, 200 + 2 * bleed_pt))
+            page.TrimBox = [bleed_pt, bleed_pt, 200 + bleed_pt, 200 + bleed_pt]
+            page.BleedBox = list(page.MediaBox)
+            page.Contents = pdf.make_stream(f'0 .6 1 0 k 0 0 {200 + 2*bleed_pt:.2f} {200 + 2*bleed_pt:.2f} re f'.encode())
+            pdf.save(bled_only)
+
+        up1 = self.client.post('/api/check', files={'file': ('bled.pdf', bled_only.read_bytes(), 'application/pdf')},
+                               data={'profile_id': 'OFFSET_300'})
+        self.assertEqual(up1.status_code, 200, up1.text)
+        rep1 = up1.json()
+        self.assertEqual(rep1['triple_result']['technical']['status'], 'FAIL')
+        self.assertIn('PRINTER_MARKS_MISSING', {f['rule_id'] for f in rep1['findings']})
+        self.assertEqual(rep1['job_summary']['printer_marks_status'], 'FAIL')
+
+        # Adding printer marks resolves PRINTER_MARKS_MISSING cleanly
+        job_id = rep1['job_meta']['job_id']
+        marked_resp = self.client.post('/api/add-printer-marks/' + job_id)
+        self.assertEqual(marked_resp.status_code, 200, marked_resp.text)
+        rep_after = marked_resp.json()['report']
+        self.assertNotIn('PRINTER_MARKS_MISSING', {f['rule_id'] for f in rep_after['findings']})
+        self.assertEqual(rep_after['job_summary']['printer_marks_status'], 'PASS')
+
+        # 2) Print PDF with white margins (bleed not required) WITHOUT marks -> ALSO ERROR
+        white_doc = self.root / 'white_no_marks.pdf'
+        orange_pdf(white_doc, white=True, rotation=90)
+        up2 = self.client.post('/api/check', files={'file': ('white.pdf', white_doc.read_bytes(), 'application/pdf')},
+                               data={'profile_id': 'DIGITAL_200'})
+        rep2 = up2.json()
+        self.assertIn('PRINTER_MARKS_MISSING', {f['rule_id'] for f in rep2['findings']})
+        self.assertEqual(rep2['triple_result']['technical']['status'], 'FAIL')
+
+        # 3) Screen profile (PANTALLA_RGB) never requires printer marks
+        up3 = self.client.post('/api/check', files={'file': ('screen.pdf', white_doc.read_bytes(), 'application/pdf')},
+                               data={'profile_id': 'PANTALLA_RGB'})
+        rep3 = up3.json()
+        self.assertNotIn('PRINTER_MARKS_MISSING', {f['rule_id'] for f in rep3['findings']})
+        self.assertEqual(rep3['job_summary']['printer_marks_status'], 'NOT_REQUIRED')
+
 
 if __name__ == '__main__':
     unittest.main()

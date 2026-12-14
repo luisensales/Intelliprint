@@ -321,6 +321,15 @@ _CAT_TRANSLATIONS = {
                 "PDFa esportatzean: 'Markak eta odoldura' fitxan, aktibatu 'Erabili dokumentuaren odoldura-ezarpenak'.",
             ],
         ),
+        "printer_marks": (
+            "Kanpoko ebaketa-markak (pautak) falta dira",
+            "PDFak ez du ebaketa-markarik formatu amaitutik (TrimBox) kanpo. Erreferentzia horiek gabe gillotinak ez du ebaketa zehatzerako gidarik.",
+            [
+                "InDesignen edo Illustratorren: PDFa esportatzean 'Markak eta odoldura' atalean, aktibatu 'Ebaketa-markak'.",
+                "Ziurtatu kanpoko slug marjina dagoela markak moztu ez daitezen.",
+                "IntelliPrint-en bertan gehi ditzakezu 'Gehitu ebaketa- eta erregistro-pautak (+10 mm)' botoiarekin.",
+            ],
+        ),
         "rgb": (
             "RGB kolore-moduko irudiak detektatu dira",
             "Irudiak RGB espazioan daude (pantailetarako argi-espazioa). Inprentan 4 CMYK tintekin inprimatzen da; ustekabeko bihurketa batek kolore biziak itzali ditzake.",
@@ -398,6 +407,15 @@ _CAT_TRANSLATIONS = {
                 "In InDesign: File > Document Setup > Bleed: set 3 mm on Top, Bottom, Inside, and Outside.",
                 "Extend all edge-touching backgrounds, images, and color fills out to the outer RED bleed guide.",
                 "When exporting PDF: under 'Marks and Bleeds', enable 'Use Document Bleed Settings'.",
+            ],
+        ),
+        "printer_marks": (
+            "Missing Exterior Crop Marks",
+            "The PDF has no crop marks outside its finished TrimBox. Without trim marks, press operators lack guillotine cut guides.",
+            [
+                "In InDesign or Illustrator: enable 'Crop Marks' under Marks and Bleeds when exporting to PDF.",
+                "Ensure outer slug/media space accommodates the crop marks without clipping them.",
+                "You can also add them automatically in IntelliPrint using 'Add crop and registration marks (+10 mm)'.",
             ],
         ),
         "rgb": (
@@ -672,6 +690,22 @@ def _extract_pedagogical_items(job_data: Dict[str, Any]) -> List[Dict[str, Any]]
             ]
         })
 
+    # 1b. Pautas / Marcas de corte - Solo exigible en impresión física
+    has_marks_err = any(f.get("rule_id") == "PRINTER_MARKS_MISSING" for f in findings)
+    if not is_screen and (has_marks_err or summary.get("printer_marks_status") == "FAIL"):
+        items.append({
+            "category": "printer_marks",
+            "icon": "PAUTAS",
+            "severity": "CRÍTICO",
+            "title": "Faltan Pautas / Marcas de Corte Exteriores",
+            "problem": "El PDF no incorpora pautas o marcas de corte fuera del formato acabado (TrimBox). Sin estas referencias, la guillotina de imprenta carece de guías precisas para el corte final.",
+            "solution": [
+                "En InDesign o Illustrator: al exportar PDF en 'Marcas y sangrados', activa 'Marcas de corte'.",
+                "Comprueba que el formato de página final (TrimBox) tenga margen exterior de slug para que las marcas no queden cortadas.",
+                "También puedes inyectarlas automáticamente en IntelliPrint usando 'Añadir pautas de corte y registro (+10 mm)'."
+            ]
+        })
+
     # 2. Modo de color RGB / CMYK
     has_rgb_err = any(f.get("rule_id") == "SOURCE_COLOR_DIAGNOSTIC" for f in findings)
     non_cmyk_imgs = summary.get("non_cmyk_images", 0)
@@ -794,6 +828,7 @@ def _extract_pedagogical_items(job_data: Dict[str, Any]) -> List[Dict[str, Any]]
     rules_by_category = {
         "resolution": {"PRINT_IMAGE_EFFECTIVE_PPI"},
         "bleed": {"BLEED_GEOMETRY_3MM"},
+        "printer_marks": {"PRINTER_MARKS_MISSING"},
         "rgb": {"SOURCE_COLOR_DIAGNOSTIC"},
         "fonts": {"USED_FONTS_EMBEDDED"},
         "black": {"BLACK_TEXT_KNOCKOUT", "BLACK_TEXT_KNOCKOUT_100", "RICH_BLACK_SMALL_TEXT", "WHITE_OVERPRINT"},

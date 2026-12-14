@@ -4927,6 +4927,7 @@
           const isHairline = (g.rule_id === 'HAIRLINE_DETECTED');
           const isIccMissing = (g.rule_id === 'DOCUMENT_OUTPUT_ICC');
           const isBleedMissing = (g.rule_id === 'BLEED_GEOMETRY_3MM');
+          const isMarksMissing = (g.rule_id === 'PRINTER_MARKS_MISSING');
           const isFontMissing = (g.rule_id === 'USED_FONTS_EMBEDDED');
           const isRgbImage = (data.job_summary.required_color_family !== 'RGB') && ((g.rule_id === 'SOURCE_COLOR_DIAGNOSTIC') || (g.category === 'Color' && g.title.toLowerCase().includes('rgb')));
           const isTacExcess = g.rule_id === 'MAX_INK_COVERAGE';
@@ -4980,6 +4981,18 @@
                     <i class="fa-solid fa-wand-magic-sparkles text-rose-200"></i> Reflejar Sangrado 3 mm
                   </button>
                 </div>
+              </div>
+            `;
+          } else if (isMarksMissing) {
+            cardStyle = 'bg-rose-50/80 border-rose-300 text-rose-950 shadow-xs ring-1 ring-rose-400/20';
+            iconHtml = '<i class="fa-solid fa-crop text-rose-600 text-sm"></i>';
+            badgeHtml = '<span class="text-[10px] bg-rose-600 text-white px-2 py-0.5 rounded font-bold ml-1 tracking-wide">Sin pautas</span>';
+            actionHtml = `
+              <div class="mt-2.5 pt-2 border-t border-rose-200 flex items-center justify-between gap-2 flex-wrap">
+                <span class="text-[11px] text-rose-800 font-medium"><i class="fa-solid fa-ruler-combined text-rose-600 mr-1"></i>Pautas de guillotina y registro:</span>
+                <button onclick="applyPrinterMarks(this)" class="btn-fix-marks flex items-center gap-1.5 px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold shadow-xs transition cursor-pointer" title="Añade marcas de corte, registro y slug (+10 mm)">
+                  <i class="fa-solid fa-wand-magic-sparkles text-rose-200"></i> Añadir pautas de corte (+10 mm)
+                </button>
               </div>
             `;
           } else if (isFontMissing) {
@@ -5050,7 +5063,19 @@
               summaryText = `Se han detectado ${g.findings.length} imágenes en espacio RGB correspondientes a ${g.pages.length} páginas (${pageStr}). Deben convertirse a CMYK con el perfil de salida correspondiente.`;
             } else if (g.rule_id === 'PRINT_IMAGE_EFFECTIVE_PPI') {
               summaryText = `Se han detectado ${g.findings.length} imágenes con resolución inferior a la exigida por el perfil en ${g.pages.length} páginas (${pageStr}).`;
-            } else if (isFontMissing) {
+            } else if (isMarksMissing) {
+            cardStyle = 'bg-rose-50/80 border-rose-300 text-rose-950 shadow-xs ring-1 ring-rose-400/20';
+            iconHtml = '<i class="fa-solid fa-crop text-rose-600 text-sm"></i>';
+            badgeHtml = '<span class="text-[10px] bg-rose-600 text-white px-2 py-0.5 rounded font-bold ml-1 tracking-wide">Sin pautas</span>';
+            actionHtml = `
+              <div class="mt-2.5 pt-2 border-t border-rose-200 flex items-center justify-between gap-2 flex-wrap">
+                <span class="text-[11px] text-rose-800 font-medium"><i class="fa-solid fa-ruler-combined text-rose-600 mr-1"></i>Pautas de guillotina y registro:</span>
+                <button onclick="applyPrinterMarks(this)" class="btn-fix-marks flex items-center gap-1.5 px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold shadow-xs transition cursor-pointer" title="Añade marcas de corte, registro y slug (+10 mm)">
+                  <i class="fa-solid fa-wand-magic-sparkles text-rose-200"></i> Añadir pautas de corte (+10 mm)
+                </button>
+              </div>
+            `;
+          } else if (isFontMissing) {
               summaryText = `Se han detectado ${g.findings.length} fuentes no incrustadas correspondientes a ${g.pages.length} páginas (${pageStr}).`;
             } else if (isHairline) {
               summaryText = `Se han detectado ${g.findings.length} filetes con grosor inferior a 0,25 pt en ${g.pages.length} páginas (${pageStr}).`;
