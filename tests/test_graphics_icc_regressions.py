@@ -402,6 +402,54 @@ class GraphicsApiTests(unittest.TestCase):
         rules = {f['rule_id'] for f in report['findings']}
         self.assertIn('BLACK_TEXT_KNOCKOUT_100', rules)
 
+    def test_transparency_group_synthetic_surfaces_are_not_reported_as_rgb_images(self):
+        def add_transparency_and_cmyk_image(pdf, page):
+            page.Group = pikepdf.Dictionary(S=pikepdf.Name.Transparency, CS=pikepdf.Name.DeviceCMYK)
+            form = pdf.make_stream(b'0.8 0.2 0 0 k 0 0 180 180 re f')
+            form.Type, form.Subtype = pikepdf.Name.XObject, pikepdf.Name.Form
+            form.BBox = [0, 0, 200, 200]
+            form.Group = pikepdf.Dictionary(S=pikepdf.Name.Transparency)
+            img = pdf.make_stream(b'\x00\xff\x00\x00' * (300 * 300))
+            img.Type, img.Subtype = pikepdf.Name.XObject, pikepdf.Name.Image
+            img.Width, img.Height, img.BitsPerComponent = 300, 300, 8
+            img.ColorSpace = pikepdf.Name.DeviceCMYK
+            page.Resources.ExtGState = pikepdf.Dictionary(
+                Alpha=pikepdf.Dictionary(ca=0.5, CA=0.5, BM=pikepdf.Name.Multiply),
+            )
+            page.Resources.XObject = pikepdf.Dictionary(Fm0=form, Im0=img)
+
+        content = b'q /Alpha gs /Fm0 Do Q q 72 0 0 72 40 40 cm /Im0 Do Q'
+        report = self.upload_pdf(content, add_transparency_and_cmyk_image)
+        summary = report['job_summary']
+        self.assertEqual(summary['total_images'], 1, summary['images_inventory'])
+        self.assertEqual(summary['non_cmyk_images'], 0, summary['images_inventory'])
+        self.assertEqual(summary['images_inventory'][0]['colorspace'], 'CMYK')
+        self.assertNotEqual(summary['images_inventory'][0]['xref'], 0)
+
+    def test_indexed_rgb_and_indexed_cmyk_images_report_their_base_colorspace(self):
+        def add_indexed_images(pdf, page):
+            pal_rgb = pdf.make_stream(b'\xff\xff\xff\xb6\xbc\x00')
+            img_rgb = pdf.make_stream(b'\x00\x01' * 50)
+            img_rgb.Type, img_rgb.Subtype = pikepdf.Name.XObject, pikepdf.Name.Image
+            img_rgb.Width, img_rgb.Height, img_rgb.BitsPerComponent = 10, 10, 8
+            img_rgb.ColorSpace = pikepdf.Array([pikepdf.Name.Indexed, pikepdf.Name.DeviceRGB, 1, pal_rgb])
+
+            pal_cmyk = pdf.make_stream(b'\x00\x00\x00\x00\xff\x00\x00\x00')
+            img_cmyk = pdf.make_stream(b'\x00\x01' * 50)
+            img_cmyk.Type, img_cmyk.Subtype = pikepdf.Name.XObject, pikepdf.Name.Image
+            img_cmyk.Width, img_cmyk.Height, img_cmyk.BitsPerComponent = 10, 10, 8
+            img_cmyk.ColorSpace = pikepdf.Array([pikepdf.Name.Indexed, pikepdf.Name.DeviceCMYK, 1, pal_cmyk])
+
+            page.Resources.XObject = pikepdf.Dictionary(ImRgb=img_rgb, ImCmyk=img_cmyk)
+
+        content = b'q 72 0 0 72 20 20 cm /ImRgb Do Q q 72 0 0 72 140 20 cm /ImCmyk Do Q'
+        report = self.upload_pdf(content, add_indexed_images)
+        summary = report['job_summary']
+        self.assertEqual(summary['total_images'], 2)
+        self.assertEqual(summary['non_cmyk_images'], 1)
+        colors = [item['colorspace'] for item in summary['images_inventory']]
+        self.assertEqual(colors, ['RGB', 'CMYK'])
+
 
 if __name__ == '__main__':
     unittest.main()

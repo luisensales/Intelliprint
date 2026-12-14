@@ -6,6 +6,7 @@ import math
 import pymupdf as fitz
 import pikepdf
 from decimal import Decimal
+from collections import Counter
 from pathlib import Path
 from pdf_utils import iter_resources
 from security_limits import validate_pdf_resources, release_pdf_memory, bounded_render_dpi
@@ -351,6 +352,88 @@ def _count_knockout_texts_on_ink(pike_doc, p_page):
             bg_doc.close()
         if tag_doc is not None:
             tag_doc.close()
+
+
+def _page_inline_images_and_transparency(page, resources=None, ancestors=()):
+    """Inspecciona si una página usa transparencia y devuelve las dimensiones de imágenes inline reales."""
+    res = resources if resources is not None else (page.get('/Resources') or pikepdf.Dictionary())
+    has_transparency = False
+    inline_dims = Counter()
+    if len(ancestors) > 50:
+        return inline_dims, has_transparency
+
+    group = page.get('/Group')
+    if group is not None and str(group.get('/S', '')) == '/Transparency':
+        has_transparency = True
+
+    ext_gs = res.get('/ExtGState') or {}
+    for gs_obj in ext_gs.values():
+        bm = gs_obj.get('/BM')
+        if bm is not None and str(bm) not in ('/Normal', 'Normal'):
+            has_transparency = True
+        for alpha_key in ('/ca', '/CA'):
+            alpha_val = gs_obj.get(alpha_key)
+            if alpha_val is not None:
+                try:
+                    if float(alpha_val) < 0.999:
+                        has_transparency = True
+                except (TypeError, ValueError):
+                    pass
+        smask = gs_obj.get('/SMask')
+        if smask is not None and str(smask) != '/None':
+            has_transparency = True
+
+    xobjects = res.get('/XObject') or {}
+    for command in pikepdf.parse_content_stream(page):
+        if isinstance(command, pikepdf.ContentStreamInlineImage):
+            try:
+                inline_dict = command.operands[0]
+                w = int(inline_dict.get('/Width') or inline_dict.get('/W') or 0)
+                h = int(inline_dict.get('/Height') or inline_dict.get('/H') or 0)
+                if w > 0 and h > 0:
+                    inline_dims[(w, h)] += 1
+            except Exception:
+                inline_dims[(0, 0)] += 1
+            continue
+        operands, operator = command
+        if str(operator) == 'Do' and operands:
+            form = xobjects.get(operands[0])
+            if form is not None and str(form.get('/Subtype')) == '/Form':
+                if form.objgen in ancestors:
+                    continue
+                sub_dims, sub_trans = _page_inline_images_and_transparency(
+                    form, form.get('/Resources', res), ancestors + (form.objgen,))
+                inline_dims.update(sub_dims)
+                if sub_trans:
+                    has_transparency = True
+    return inline_dims, has_transparency
+
+
+def _filter_synthetic_transparency_images(img_list, pike_page):
+    """Filtra superficies raster internas de transparencia (xref=0) que PyMuPDF emite sin imagen inline real."""
+    if not any(img.get("xref", 0) == 0 for img in img_list):
+        return img_list
+    try:
+        inline_dims, has_transparency = _page_inline_images_and_transparency(pike_page)
+    except Exception:
+        return img_list
+    if not has_transparency:
+        return img_list
+
+    remaining_inline = Counter(inline_dims)
+    filtered = []
+    for img in img_list:
+        if img.get("xref", 0) != 0:
+            filtered.append(img)
+            continue
+        dims = (int(img.get("width", 0) or 0), int(img.get("height", 0) or 0))
+        if remaining_inline.get(dims, 0) > 0:
+            remaining_inline[dims] -= 1
+            filtered.append(img)
+        elif remaining_inline.get((0, 0), 0) > 0:
+            remaining_inline[(0, 0)] -= 1
+            filtered.append(img)
+    return filtered
 
 
 def scan_content_stream(commands, resources, page_num, overprint_data, initial_state=None, ancestors=()):
@@ -953,15 +1036,28 @@ class IntelliPrintEngine:
 
         # Images & Resolution inspection
         images_inventory = []
+        raw_page_images = [doc[p_idx].get_image_info(xrefs=True) for p_idx in range(page_count)]
+        if any(img.get("xref", 0) == 0 for imgs in raw_page_images for img in imgs):
+            try:
+                with pikepdf.open(pdf_path) as pike_img_doc:
+                    raw_page_images = [
+                        _filter_synthetic_transparency_images(imgs, pike_img_doc.pages[p_idx])
+                        for p_idx, imgs in enumerate(raw_page_images)
+                    ]
+            except Exception:
+                pass
+            finally:
+                release_pdf_memory()
+
         for p_idx in range(page_count):
-            page = doc[p_idx]
-            # Actual paint occurrences include reused XObjects, Forms and inline images.
-            img_list = page.get_image_info(xrefs=True)
+            img_list = raw_page_images[p_idx]
             total_images += len(img_list)
 
             for i_idx, img in enumerate(img_list):
                 xref = img.get("xref", 0)
                 cs = img.get("colorspace", "Desconocido")
+                cs_name = str(img.get("cs-name") or cs).strip()
+                cs_upper = cs_name.upper()
                 width_px = img.get("width", 0)
                 height_px = img.get("height", 0)
                 dpi_x, dpi_y = 0, 0
@@ -984,10 +1080,10 @@ class IntelliPrintEngine:
                                      else round(minimum_dpi, 3))
                     placed_w_mm = round(placed_w_pt * 25.4 / 72.0, 1)
                     placed_h_mm = round(placed_h_pt * 25.4 / 72.0, 1)
-                # Color check for images
-                is_cmyk = (cs == 4 or "CMYK" in str(cs).upper())
-                is_gray = (cs == 1 or "GRAY" in str(cs).upper() or "GRIS" in str(cs).upper())
-                is_rgb = (cs == 3 or "RGB" in str(cs).upper())
+                # Color check for images (inspect cs-name first so Indexed(2,DeviceRGB)/Indexed(162,DeviceCMYK) are accurate)
+                is_cmyk = (cs == 4 or "DEVICECMYK" in cs_upper or ("CMYK" in cs_upper and "DEVICERGB" not in cs_upper))
+                is_rgb = (not is_cmyk) and (cs == 3 or "DEVICERGB" in cs_upper or "RGB" in cs_upper)
+                is_gray = (not is_cmyk and not is_rgb) and (cs == 1 or "GRAY" in cs_upper or "GRIS" in cs_upper)
 
                 CS_NAMES = {1: "Escala de grises", 2: "Calcomp", 3: "RGB", 4: "CMYK"}
                 cs_label = CS_NAMES.get(cs, str(cs)) if isinstance(cs, int) else str(cs)
