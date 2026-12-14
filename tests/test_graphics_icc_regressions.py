@@ -363,6 +363,45 @@ class GraphicsApiTests(unittest.TestCase):
             family, _ = icc_manager.validate_icc_bytes((icc_manager.ICC_DIR / 'PSOcoated_v3.icc').read_bytes())
             self.assertEqual(family, 'CMYK')
 
+    def test_knockout_100k_text_on_white_zero_ink_is_suppressed(self):
+        # 1) Unprinted white paper + adjacent colored stripe + 2) red box covered by opaque 0 0 0 0 k white card
+        content = (
+            b'0 1 1 0 k 0 0 25 300 re f '
+            b'1 0 0 0 k 60 120 180 60 re f '
+            b'0 0 0 0 k 60 120 180 60 re f '
+            b'0 0 0 1 k BT /F1 10 Tf 70 220 Td (Pure paper) Tj ET '
+            b'0 0 0 1 k BT /F1 10 Tf 70 145 Td (Opaque white box) Tj ET'
+        )
+        report = self.upload_pdf(content)
+        stats = report['job_summary']['overprint_stats']
+        self.assertEqual(stats['black_text_knockout'], 0, stats)
+        self.assertEqual(stats['black_100_knockout'], 0, stats)
+        rules = {f['rule_id'] for f in report['findings']}
+        self.assertNotIn('BLACK_TEXT_KNOCKOUT_100', rules)
+        self.assertNotIn('BLACK_TEXT_KNOCKOUT', rules)
+
+    def test_knockout_100k_text_over_inked_background_is_reported(self):
+        def add_reused_form(pdf, page):
+            form = pdf.make_stream(b'0 0 0 1 k BT /F1 10 Tf 0 0 Td (Form label) Tj ET')
+            form.Type, form.Subtype = pikepdf.Name.XObject, pikepdf.Name.Form
+            form.BBox = [0, 0, 120, 24]
+            page.Resources.XObject = pikepdf.Dictionary(Label=form)
+
+        content = (
+            b'0.8 0 0 0 k 15 70 160 35 re f '
+            b'0.5 g 15 15 160 35 re f '
+            b'q 1 0 0 1 20 220 cm /Label Do Q '
+            b'q 1 0 0 1 20 80 cm /Label Do Q '
+            b'0 0 0 1 k BT /F1 10 Tf 20 25 Td (On gray) Tj ET '
+            b'0 0 0 1 k BT /F1 10 Tf 20 260 Td (On white) Tj ET'
+        )
+        report = self.upload_pdf(content, add_reused_form)
+        stats = report['job_summary']['overprint_stats']
+        self.assertEqual(stats['black_text_knockout'], 2, stats)
+        self.assertEqual(stats['black_100_knockout'], 2, stats)
+        rules = {f['rule_id'] for f in report['findings']}
+        self.assertIn('BLACK_TEXT_KNOCKOUT_100', rules)
+
 
 if __name__ == '__main__':
     unittest.main()

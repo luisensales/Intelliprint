@@ -1,4 +1,5 @@
 import os
+import io
 import re
 import json
 import math
@@ -7,9 +8,10 @@ import pikepdf
 from decimal import Decimal
 from pathlib import Path
 from pdf_utils import iter_resources
-from security_limits import validate_pdf_resources, release_pdf_memory
+from security_limits import validate_pdf_resources, release_pdf_memory, bounded_render_dpi
 from pdf_graphics import (GraphicsState, resolve_color_space, new_graphics_state,
-                          form_initial_state, effective_font_size, painting_components, visible_text)
+                          form_initial_state, effective_font_size, painting_components,
+                          visible_text, rewrite_page_graphics, TEXT_SHOW)
 from icc_manager import detect_pdf_output_intent, apply_icc_to_pdf
 from spellcheck_engine import PrepressSpellChecker
 
@@ -148,6 +150,209 @@ def is_stroke_color_white(cs_type, stroke_color):
         return all(c <= 0.01 for c in stroke_color[:4])
     return False
 
+def _is_dark_black_fill_state(state):
+    """Devuelve True si el color de relleno activo es negro puro 100% K (Gray <= 1% o CMYK K >= 99%)."""
+    cs_type, _ = state['fill_cs']
+    fill_color = state['fill_color']
+    if cs_type == 'DeviceGray' and len(fill_color) >= 1:
+        return fill_color[0] <= 0.01
+    if cs_type == 'DeviceCMYK' and len(fill_color) >= 4:
+        c, m, y, k = fill_color[:4]
+        return c <= 0.05 and m <= 0.05 and y <= 0.05 and k >= 0.99
+    return False
+
+
+def _is_dark_black_knockout_op(op_str, operands, state):
+    """Devuelve True si la operación de texto visible pinta negro 100% K sin sobreimpresión."""
+    if op_str not in TEXT_SHOW:
+        return False
+    is_fill, _ = painting_components(op_str, operands, state)
+    return is_fill and not state['op'] and _is_dark_black_fill_state(state) and _has_visible_text(op_str, operands)
+
+
+def _tag_idx_to_rgb_tuple(idx):
+    encoded = 0x010000 + (idx % 0x7EFFFF)
+    return (encoded >> 16) & 0xFF, (encoded >> 8) & 0xFF, encoded & 0xFF
+
+
+def _cmyk_rect_has_ink(bg_pix, page_rect, bbox, scale, threshold=2):
+    """Devuelve True si algún píxel CMYK del fondo dentro de `bbox` tiene tinta (>= 1%)."""
+    clipped = fitz.Rect(bbox) & page_rect
+    if clipped.is_empty or clipped.width <= 0 or clipped.height <= 0:
+        return False
+    ix0 = max(0, int(math.floor((clipped.x0 - page_rect.x0) * scale)))
+    iy0 = max(0, int(math.floor((clipped.y0 - page_rect.y0) * scale)))
+    ix1 = min(bg_pix.width, int(math.ceil((clipped.x1 - page_rect.x0) * scale)))
+    iy1 = min(bg_pix.height, int(math.ceil((clipped.y1 - page_rect.y0) * scale)))
+    if ix1 <= ix0 or iy1 <= iy0:
+        return False
+    samples = bg_pix.samples
+    stride = bg_pix.width * 4
+    row_start = ix0 * 4
+    row_end = ix1 * 4
+    for yy in range(iy0, iy1):
+        base = yy * stride
+        if max(samples[base + row_start: base + row_end]) >= threshold:
+            return True
+    return False
+
+
+def _rewrite_knockout_tags(pdf, page):
+    """Asigna un color RGB único (0x010000 + idx) a cada texto candidato 100% K en calado."""
+    counter = [0]
+    clone_counter = [0]
+
+    def scope(content, original_resources, initial, ancestors):
+        if len(ancestors) > 50:
+            raise ValueError('Demasiados formularios PDF anidados.')
+        orig_res = original_resources if original_resources is not None else pikepdf.Dictionary()
+        resources = pikepdf.Dictionary(orig_res)
+        if '/ColorSpace' in resources and '/DefaultRGB' in resources['/ColorSpace']:
+            cs_dict = pikepdf.Dictionary(resources['/ColorSpace'])
+            if '/DefaultRGB' in cs_dict:
+                del cs_dict['/DefaultRGB']
+            resources.ColorSpace = cs_dict
+        originals = orig_res.get('/XObject', {}) or {}
+        xobjects = pikepdf.Dictionary(originals)
+        tracker = GraphicsState(initial)
+        commands, modified = [], False
+
+        for command in pikepdf.parse_content_stream(content):
+            if isinstance(command, pikepdf.ContentStreamInlineImage):
+                commands.append(command)
+                continue
+            operands, operator = command
+            op = str(operator)
+            state = tracker.feed(operands, op, orig_res)
+            if op in TEXT_SHOW and _has_visible_text(op, operands):
+                modified = True
+                if _is_dark_black_knockout_op(op, operands, state):
+                    r, g, b = _tag_idx_to_rgb_tuple(counter[0])
+                    counter[0] += 1
+                    commands.append(([r / 255.0, g / 255.0, b / 255.0], pikepdf.Operator('rg')))
+                else:
+                    commands.append(([0, 0, 0], pikepdf.Operator('rg')))
+            elif op == 'Do' and operands:
+                key = operands[0]
+                form = originals.get(key)
+                if form is not None and str(form.get('/Subtype')) == '/Form':
+                    identity = form.objgen
+                    if identity in ancestors:
+                        raise ValueError('Referencia circular entre formularios PDF.')
+                    child_cmds, child_res, changed = scope(
+                        form, form.get('/Resources', orig_res),
+                        form_initial_state(form, state), ancestors + (identity,))
+                    if changed:
+                        modified = True
+                        clone_counter[0] += 1
+                        replacement = pikepdf.Name(f'/IPTagForm{clone_counter[0]}')
+                        while replacement in xobjects:
+                            clone_counter[0] += 1
+                            replacement = pikepdf.Name(f'/IPTagForm{clone_counter[0]}')
+                        clone = pdf.make_stream(pikepdf.unparse_content_stream(child_cmds))
+                        for attr, value in form.items():
+                            if str(attr) not in ('/Length', '/Filter', '/DecodeParms', '/Resources', '/Group'):
+                                clone[attr] = value
+                        clone.Resources = child_res
+                        xobjects[replacement] = clone
+                        operands = [replacement]
+            commands.append((operands, operator))
+        if tracker.stack:
+            raise ValueError('El PDF contiene bloques q/Q sin equilibrar.')
+        if '/XObject' in orig_res:
+            resources.XObject = xobjects
+        return commands, resources, modified
+
+    orig_page_res = page.get('/Resources') or pikepdf.Dictionary()
+    commands, resources, changed = scope(page, orig_page_res, new_graphics_state(page), ())
+    if '/Group' in page.obj:
+        del page.obj['/Group']
+    if changed:
+        page.Contents = pdf.make_stream(pikepdf.unparse_content_stream(commands))
+        page.Resources = resources
+    elif '/ColorSpace' in resources:
+        page.Resources = resources
+    return counter[0]
+
+
+def _copy_foreign_value(target_pdf, val):
+    if isinstance(val, pikepdf.Object) and val.is_indirect:
+        return target_pdf.copy_foreign(val)
+    if isinstance(val, pikepdf.Array):
+        return pikepdf.Array([_copy_foreign_value(target_pdf, item) for item in val])
+    if isinstance(val, pikepdf.Dictionary):
+        return pikepdf.Dictionary({k: _copy_foreign_value(target_pdf, v) for k, v in val.items()})
+    return val
+
+
+def _count_knockout_texts_on_ink(pike_doc, p_page):
+    """Cuenta cuántos textos 100% K sin sobreimpresión pisan realmente tinta (>0%) de fondo."""
+    bg_doc = None
+    tag_doc = None
+    try:
+        bg_buf = io.BytesIO()
+        with pikepdf.new() as bg_pdf:
+            bg_pdf.pages.append(p_page)
+            if '/OutputIntents' in pike_doc.Root:
+                bg_pdf.Root.OutputIntents = _copy_foreign_value(bg_pdf, pike_doc.Root.OutputIntents)
+            bg_page = bg_pdf.pages[0]
+            if '/Resources' not in bg_page:
+                bg_page.Resources = pikepdf.Dictionary()
+
+            def hide_knockout(operands, op, state, _resources):
+                if _is_dark_black_knockout_op(op, operands, state):
+                    return ([([3], pikepdf.Operator('Tr'))],
+                            [([state['text_render_mode']], pikepdf.Operator('Tr'))])
+                return [], []
+
+            rewrite_page_graphics(bg_pdf, bg_page, hide_knockout)
+            bg_pdf.save(bg_buf)
+
+        bg_doc = fitz.open(stream=bg_buf.getvalue(), filetype='pdf')
+        fitz_bg_page = bg_doc[0]
+        render_dpi = bounded_render_dpi(fitz_bg_page.rect, 144)
+        scale = render_dpi / 72.0
+        bg_pix = fitz_bg_page.get_pixmap(colorspace=fitz.csCMYK, dpi=render_dpi, alpha=False)
+
+        # Fast-path: si todo el fondo de la página sin texto negro es 0% tinta (blanco puro)
+        if not bg_pix.samples or max(bg_pix.samples) < 2:
+            return 0
+
+        tag_buf = io.BytesIO()
+        with pikepdf.new() as tag_pdf:
+            tag_pdf.pages.append(p_page)
+            candidate_count = _rewrite_knockout_tags(tag_pdf, tag_pdf.pages[0])
+            tag_pdf.save(tag_buf)
+
+        if candidate_count <= 0:
+            return 0
+
+        tag_doc = fitz.open(stream=tag_buf.getvalue(), filetype='pdf')
+        tagged_rects = {}
+        for block in tag_doc[0].get_text('dict').get('blocks', []):
+            for line in block.get('lines', []):
+                for span in line.get('spans', []):
+                    color_int = span.get('color', 0)
+                    if color_int >= 0x010000:
+                        tagged_rects.setdefault(color_int, []).append(span['bbox'])
+
+        inked = 0
+        for idx in range(candidate_count):
+            r, g, b = _tag_idx_to_rgb_tuple(idx)
+            tag_color = (r << 16) | (g << 8) | b
+            rects = tagged_rects.get(tag_color)
+            if not rects:
+                continue
+            if any(_cmyk_rect_has_ink(bg_pix, fitz_bg_page.rect, bbox, scale) for bbox in rects):
+                inked += 1
+        return inked
+    finally:
+        if bg_doc is not None:
+            bg_doc.close()
+        if tag_doc is not None:
+            tag_doc.close()
+
+
 def scan_content_stream(commands, resources, page_num, overprint_data, initial_state=None, ancestors=()):
     resources = resources if resources is not None else pikepdf.Dictionary()
     if len(ancestors) > 50:
@@ -174,19 +379,8 @@ def scan_content_stream(commands, resources, page_num, overprint_data, initial_s
         if op_str in ['Tj', "'", '"', 'TJ']:
             is_fill, is_stroke = painting_components(op_str, operands, state)
 
-            is_dark_black = False
-            k_percent = 100
+            is_dark_black = _is_dark_black_fill_state(state)
             cs_type, spot_name = state['fill_cs']
-            if cs_type == 'DeviceGray' and len(state['fill_color']) >= 1:
-                gray_val = state['fill_color'][0]
-                if gray_val <= 0.01:
-                    is_dark_black = True
-                    k_percent = 100
-            elif cs_type == 'DeviceCMYK' and len(state['fill_color']) >= 4:
-                c, m, y, k = state['fill_color'][:4]
-                if c <= 0.05 and m <= 0.05 and y <= 0.05 and k >= 0.99:
-                    is_dark_black = True
-                    k_percent = 100
 
             # Solo evaluar sobreimpresion si hay texto visible real en negro puro 100% K
             if is_dark_black and is_fill and _has_visible_text(op_str, operands):
@@ -937,10 +1131,23 @@ class IntelliPrintEngine:
                 output_intent_info = detect_pdf_output_intent(pike_doc)
                 spot_colors_detected = extract_pdf_spot_colors(pike_doc)
                 for p_idx, p_page in enumerate(pike_doc.pages, 1):
+                    before_ko = overprint_data["black_100_knockout"]
                     cmds = list(pikepdf.parse_content_stream(p_page))
                     scan_content_stream(cmds, p_page.resources, p_idx, overprint_data,
                                         new_graphics_state(p_page))
                     del cmds
+                    page_ko = overprint_data["black_100_knockout"] - before_ko
+                    if page_ko > 0:
+                        inked_ko = _count_knockout_texts_on_ink(pike_doc, p_page)
+                        if inked_ko < page_ko:
+                            suppressed = page_ko - inked_ko
+                            overprint_data["black_text_knockout"] = max(0, overprint_data["black_text_knockout"] - suppressed)
+                            overprint_data["black_100_knockout"] = max(0, overprint_data["black_100_knockout"] - suppressed)
+                            if inked_ko == 0:
+                                overprint_data["incidents"] = [
+                                    inc for inc in overprint_data["incidents"]
+                                    if not (inc.get("page") == p_idx and inc.get("type") in ("BLACK_TEXT_KNOCKOUT_100", "BLACK_TEXT_KNOCKOUT"))
+                                ]
         except Exception as exc:
             graphics_verified = False
             findings.append({"page": 1, "rule_id": "GRAPHICS_NOT_VERIFIED", "severity": "ERROR",
