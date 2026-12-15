@@ -4789,8 +4789,8 @@
               : `<i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1"></i>El PDF no contiene un ICC válido incrustado. Puedes elegir uno de <strong>icc_profiles/</strong> a continuación.`;
           }
         } else {
-          const error = await res.json();
-          if (detectedIccEl) detectedIccEl.textContent = error.detail || 'No se pudo inspeccionar el PDF.';
+          const error = await res.json().catch(() => ({}));
+          if (detectedIccEl) detectedIccEl.textContent = error.detail || `No se pudo inspeccionar el PDF (HTTP ${res.status}).`;
           startCheckBtn.disabled = res.status === 413 || res.status === 422;
         }
       } catch (e) {
@@ -4927,8 +4927,8 @@
         });
 
         if (!response.ok) {
-          const err = await response.json();
-          alert('Error: ' + (err.detail || 'Fallo al analizar el PDF'));
+          const err = await response.json().catch(() => ({}));
+          alert('Error: ' + (err.detail || `Fallo al analizar el PDF (HTTP ${response.status})`));
           setupSection.classList.remove('hidden');
           loadingState.classList.add('hidden');
           return;
