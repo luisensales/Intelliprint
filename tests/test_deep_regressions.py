@@ -505,6 +505,115 @@ class DeepRegressionTests(unittest.TestCase):
         finally:
             profile_manager.CUSTOM_PROFILES_FILE = orig_file
 
+    def test_prepress_marks_all_vector_qr_ctm_hairlines_and_rgb_shadings(self):
+        from PIL import Image
+        import color_converter
+        import hairline_fixer
+        import pdf_utils
+        import traceability_engine
+
+        # 1. Grayscale PNG QR bytes (never RGB) + vector 100% K QR in printer marks + Separation /All marks
+        qr_png = traceability_engine.generate_traceability_qr_bytes('job_qr_1', base_url='https://example.test')
+        with Image.open(io.BytesIO(qr_png)) as qr_img:
+            self.assertEqual(qr_img.mode, 'L')
+
+        src_pdf = self.root / 'marks_src.pdf'
+        marks_pdf = self.root / 'marks_out.pdf'
+        with pikepdf.new() as pdf:
+            pg = pdf.add_blank_page(page_size=(200, 200))
+            pg.TrimBox = [10, 10, 190, 190]
+            pdf.save(src_pdf)
+
+        res_pm = add_printer_marks_to_pdf(
+            str(src_pdf),
+            str(marks_pdf),
+            slug_margin_mm=10.0,
+            bleed_mm=3.0,
+            job_id='job_qr_1',
+            base_url='https://example.test',
+        )
+        self.assertTrue(res_pm['success'])
+
+        with pymupdf.open(marks_pdf) as doc:
+            # Vector QR + vector marks add zero RGB raster images
+            self.assertEqual(doc[0].get_image_info(xrefs=True), [])
+
+        with pikepdf.open(marks_pdf) as pike_doc:
+            self.assertEqual(extract_pdf_spot_colors(pike_doc), [])
+            self.assertEqual(pdf_utils.used_spot_names(pike_doc), set())
+            found_all_sep = False
+            for _p_idx, res in pdf_utils.iter_resources(pike_doc):
+                for cs in (res.get('/ColorSpace') or {}).values():
+                    if isinstance(cs, pikepdf.Array) and str(cs[0]) == '/Separation' and str(cs[1]) == '/All':
+                        found_all_sep = True
+            self.assertTrue(found_all_sep, 'Crop marks and registration targets must use /Separation /All')
+
+        # 2. hairline_fixer scales strokes by active CTM and /UserUnit
+        ctm_pdf = self.root / 'ctm_hairline.pdf'
+        ctm_out = self.root / 'ctm_hairline_out.pdf'
+        with pikepdf.new() as pdf:
+            pg = pdf.add_blank_page(page_size=(200, 200))
+            # Scaled 0.4x -> 0.40 w prints as 0.16 pt (< 0.25 pt hairline); unscaled 0.40 w stays 0.40 pt
+            pg.Contents = pdf.make_stream(
+                b'q 0.4 0 0 0.4 0 0 cm 0.40 w 0 0 50 50 re S Q '
+                b'q 0.40 w 100 100 40 40 re S Q'
+            )
+            pdf.save(ctm_pdf)
+        res_hf = hairline_fixer.fix_hairlines(ctm_pdf, ctm_out, hairline_threshold=0.25, target_width=0.30)
+        self.assertTrue(res_hf['success'])
+        self.assertEqual(res_hf['lines_fixed'], 1)
+        with pikepdf.open(ctm_out) as out_doc:
+            ops = [(str(op), [float(x) for x in args] if str(op) == 'w' else [])
+                   for args, op in pikepdf.parse_content_stream(out_doc.pages[0])]
+            w_vals = [vals[0] for name, vals in ops if name == 'w']
+            self.assertIn(0.75, w_vals, f'Expected 0.30 / 0.4 = 0.75 w for CTM-scaled hairline, got {w_vals}')
+
+        # 3. convert_rgb_vectors_to_cmyk converts RGB Shading gradients (FunctionType 2 & 0) to DeviceCMYK
+        grad_pdf = self.root / 'rgb_grad.pdf'
+        grad_out = self.root / 'rgb_grad_out.pdf'
+        with pikepdf.new() as pdf:
+            pg = pdf.add_blank_page(page_size=(200, 200))
+            fn2 = pikepdf.Dictionary(
+                FunctionType=2,
+                Domain=pikepdf.Array([0, 1]),
+                C0=pikepdf.Array([1.0, 0.0, 0.0]),
+                C1=pikepdf.Array([0.0, 0.0, 1.0]),
+                N=1,
+            )
+            sh2 = pikepdf.Dictionary(
+                ShadingType=2,
+                ColorSpace=pikepdf.Name.DeviceRGB,
+                Coords=pikepdf.Array([0, 0, 200, 0]),
+                Function=fn2,
+            )
+            fn0 = pdf.make_stream(bytes([255, 0, 0, 0, 255, 0]))
+            fn0.FunctionType = 0
+            fn0.Domain = pikepdf.Array([0, 1])
+            fn0.Range = pikepdf.Array([0, 1, 0, 1, 0, 1])
+            fn0.Size = pikepdf.Array([2])
+            fn0.BitsPerSample = 8
+            sh0 = pikepdf.Dictionary(
+                ShadingType=2,
+                ColorSpace=pikepdf.Name.DeviceRGB,
+                Coords=pikepdf.Array([0, 100, 200, 100]),
+                Function=fn0,
+            )
+            pg.Resources = pikepdf.Dictionary(Shading=pikepdf.Dictionary(SH1=sh2, SH2=sh0))
+            pg.Contents = pdf.make_stream(b'/SH1 sh /SH2 sh')
+            pdf.save(grad_pdf)
+
+        dst_icc = Path(__file__).resolve().parent.parent / 'icc_profiles' / 'ISOcoated_v2_300_bas.icc'
+        res_conv = color_converter.convert_rgb_vectors_to_cmyk(grad_pdf, dst_icc_path=dst_icc, output_path=grad_out)
+        self.assertTrue(res_conv['success'], res_conv.get('errors'))
+        self.assertEqual(res_conv['shadings_converted'], 2)
+        with pikepdf.open(grad_out) as out_doc:
+            shadings = out_doc.pages[0].Resources.Shading
+            self.assertEqual(str(shadings.SH1.ColorSpace), '/DeviceCMYK')
+            self.assertEqual(len(shadings.SH1.Function.C0), 4)
+            self.assertEqual(str(shadings.SH2.ColorSpace), '/DeviceCMYK')
+            self.assertEqual(len(shadings.SH2.Function.Range), 8)
+            self.assertEqual(len(bytes(shadings.SH2.Function.read_bytes())), 8)
+
 
 if __name__ == '__main__':
     unittest.main()

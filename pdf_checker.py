@@ -25,6 +25,8 @@ def resolve_cs(cs_ref, resources):
         cs_type = str(cs_ref[0]).lstrip('/')
         if cs_type in ['Separation', 'DeviceN'] and len(cs_ref) > 1:
             spot_name = str(cs_ref[1]).lstrip('/')
+            if spot_name in ('All', 'None'):
+                return (cs_type, None)
             return (cs_type, spot_name)
         return (cs_type, None)
     return (str(cs_ref), None)

@@ -2524,14 +2524,14 @@ def _convert_vectors_to_cmyk_sync(job_id: str, use_embedded_icc: bool, custom_ic
     except Exception as e:
         print(f"[convert-vectors-cmyk] Aviso: no se pudo regenerar el certificado: {e}")
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
 
     return {
         "status": "success",
         "job_id": safe_id,
         "text_ops_converted": conv_result["text_ops_converted"],
         "vector_ops_converted": conv_result["vector_ops_converted"],
+        "shadings_converted": conv_result.get("shadings_converted", 0),
         "pure_k_ops": conv_result["pure_k_ops"],
         "neutral_k_ops": conv_result["neutral_k_ops"],
         "chromatic_cmyk_ops": conv_result["chromatic_cmyk_ops"],

@@ -16,6 +16,7 @@ from typing import Union
 
 import pikepdf
 
+from pdf_graphics import painting_components, rewrite_page_graphics
 from pdf_utils import atomic_output
 
 logger = logging.getLogger(__name__)
@@ -31,8 +32,9 @@ def fix_hairlines(
     target_width: float = SAFE_LINE_WIDTH,
 ) -> dict:
     """
-    Recorre todas las páginas del PDF y engrosa trazos vectoriales inferiores
-    a hairline_threshold elevándolos a target_width.
+    Recorre todas las páginas del PDF (incluidos Form XObjects y matrices CTM / UserUnit)
+    y engrosa trazos vectoriales cuyo grosor efectivo impreso sea inferior a
+    hairline_threshold elevándolos a target_width.
 
     Retorna:
         dict con claves: success, pages_modified, lines_fixed, errors
@@ -55,25 +57,40 @@ def fix_hairlines(
     errors: list[str] = []
     pages_modified = 0
     lines_fixed = 0
-    visited_forms: set[tuple[int, int]] = set()
 
     try:
         with atomic_output(output_path) as temporary:
             with pikepdf.open(str(pdf_path)) as pdf:
                 for page_num, page in enumerate(pdf.pages):
-                    try:
-                        page_fixed = _fix_page_stream_hairlines(pdf, page, hairline_threshold, target_width)
-                        xobj_fixed = _fix_page_xobjects_hairlines(
-                            pdf, page, hairline_threshold, target_width, visited=visited_forms
-                        )
+                    page_fixed = [0]
 
-                        total_page_fixed = page_fixed + xobj_fixed
-                        if total_page_fixed > 0:
+                    def fix_op(operands, op, state, _resources):
+                        _, stroke = painting_components(op, operands, state)
+                        if not stroke:
+                            return [], []
+                        scale = float(state.get("ctm_scale", 1.0) or 0.0)
+                        raw_w = float(state.get("line_width", 1.0) or 0.0)
+                        if scale <= 0.0 or raw_w < 0.0:
+                            return [], []
+                        effective_w = raw_w * scale
+                        if effective_w < float(hairline_threshold) - 1e-6:
+                            needed_raw = round(float(target_width) / scale, 4)
+                            orig_raw = round(raw_w, 6)
+                            page_fixed[0] += 1
+                            return (
+                                [([Decimal(str(needed_raw))], pikepdf.Operator("w"))],
+                                [([Decimal(str(orig_raw))], pikepdf.Operator("w"))],
+                            )
+                        return [], []
+
+                    try:
+                        rewrite_page_graphics(pdf, page, fix_op)
+                        if page_fixed[0] > 0:
                             pages_modified += 1
-                            lines_fixed += total_page_fixed
+                            lines_fixed += page_fixed[0]
                             logger.info(
-                                "[hairline_fixer] Página %d: %d trazos engrosados a %.2f pt",
-                                page_num + 1, total_page_fixed, target_width
+                                "[hairline_fixer] Página %d: %d trazos engrosados a %.2f pt efectivos",
+                                page_num + 1, page_fixed[0], target_width
                             )
                     except Exception as e:
                         msg = f"Error en página {page_num + 1}: {e}"
@@ -98,100 +115,3 @@ def fix_hairlines(
         "lines_fixed": lines_fixed,
         "errors": errors,
     }
-
-
-def _fix_page_stream_hairlines(
-    pdf: pikepdf.Pdf,
-    page: pikepdf.Page,
-    hairline_threshold: float,
-    target_width: float,
-) -> int:
-    """Procesa el flujo de contenido de una página individual."""
-    try:
-        commands = list(pikepdf.parse_content_stream(page))
-    except Exception as e:
-        logger.warning("[hairline_fixer] No se pudo parsear el stream de la página: %s", e)
-        return 0
-
-    new_commands, count = _process_stream_commands(commands, hairline_threshold, target_width)
-    if count > 0:
-        new_data = pikepdf.unparse_content_stream(new_commands)
-        page.Contents = pdf.make_stream(new_data)
-    return count
-
-
-def _fix_page_xobjects_hairlines(
-    pdf: pikepdf.Pdf,
-    container,
-    hairline_threshold: float,
-    target_width: float,
-    visited: set[tuple[int, int]] | None = None,
-    depth: int = 0,
-) -> int:
-    """Procesa Form XObjects vectoriales incluidos en la página o en formularios anidados."""
-    if depth > 50:
-        return 0
-    if visited is None:
-        visited = set()
-    total = 0
-    try:
-        resources = container.get("/Resources") if hasattr(container, "get") else None
-        if not resources:
-            return 0
-        xobjects = resources.get("/XObject")
-        if not xobjects:
-            return 0
-
-        for _key, xobj in xobjects.items():
-            try:
-                if xobj.get("/Subtype") == pikepdf.Name("/Form"):
-                    identity = getattr(xobj, "objgen", None)
-                    if identity is not None and identity != (0, 0):
-                        if identity in visited:
-                            continue
-                        visited.add(identity)
-                    commands = list(pikepdf.parse_content_stream(xobj))
-                    new_cmds, count = _process_stream_commands(commands, hairline_threshold, target_width)
-                    if count > 0:
-                        new_data = pikepdf.unparse_content_stream(new_cmds)
-                        xobj.write(new_data)
-                        total += count
-                    total += _fix_page_xobjects_hairlines(
-                        pdf, xobj, hairline_threshold, target_width, visited=visited, depth=depth + 1
-                    )
-            except Exception:
-                continue
-    except Exception as e:
-        logger.warning("[hairline_fixer] Error al inspeccionar XObjects: %s", e)
-    return total
-
-
-def _process_stream_commands(
-    commands: list,
-    hairline_threshold: float,
-    target_width: float,
-) -> tuple[list, int]:
-    """
-    Recorre los operadores de un stream y reemplaza 'w' si su valor < hairline_threshold.
-    Retorna (nuevos_comandos, cantidad_modificada).
-    """
-    new_commands = []
-    count = 0
-
-    for operands, operator in commands:
-        op_str = str(operator)
-        if op_str == "w" and operands:
-            try:
-                current_w = float(operands[0])
-                if 0.0 <= current_w < hairline_threshold:
-                    # Sustituir por target_width usando Decimal para un formateo limpio en el PDF
-                    new_operands = [Decimal(str(target_width))]
-                    new_commands.append((new_operands, operator))
-                    count += 1
-                    continue
-            except Exception as e:
-                logger.debug("[hairline_fixer] Error al leer operando w: %s", e)
-
-        new_commands.append((operands, operator))
-
-    return new_commands, count

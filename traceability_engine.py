@@ -29,23 +29,9 @@ PT_PER_MM = 72.0 / 25.4
 MM_PER_PT = 25.4 / 72.0
 
 
-def generate_traceability_qr_bytes(
-    job_id: str,
-    base_url: str = "",
-    size_pixels: int = 240,
-) -> bytes:
-    """
-    Genera el archivo de imagen PNG del código QR de trazabilidad codificando la URL
-    de verificación del trabajo.
-    """
+def _build_qr(job_id: str, base_url: str = "") -> qrcode.QRCode:
     safe_id = Path(job_id).name
-    # Si base_url no incluye protocolo, formatear URL relativa o absoluta
-    if base_url:
-        verify_url = f"{base_url.rstrip('/')}/verify/{safe_id}"
-    else:
-        # Fallback estándar web
-        verify_url = f"/verify/{safe_id}"
-
+    verify_url = f"{base_url.rstrip('/')}/verify/{safe_id}" if base_url else f"/verify/{safe_id}"
     qr = qrcode.QRCode(
         version=1,
         error_correction=qrcode.constants.ERROR_CORRECT_M,
@@ -54,8 +40,20 @@ def generate_traceability_qr_bytes(
     )
     qr.add_data(verify_url)
     qr.make(fit=True)
+    return qr
 
-    img = qr.make_image(fill_color="black", back_color="white").convert("RGB")
+
+def generate_traceability_qr_bytes(
+    job_id: str,
+    base_url: str = "",
+    size_pixels: int = 240,
+) -> bytes:
+    """
+    Genera el archivo de imagen PNG en escala de grises del código QR de trazabilidad
+    codificando la URL de verificación del trabajo (sin canales RGB).
+    """
+    qr = _build_qr(job_id=job_id, base_url=base_url)
+    img = qr.make_image(fill_color="black", back_color="white").convert("L")
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
@@ -68,11 +66,34 @@ def embed_traceability_qr(
     base_url: str = "",
 ):
     """
-    Inyecta el código QR de trazabilidad en la página del pliego o marcas de imprenta
-    en las coordenadas especificadas (rect_pt).
+    Inyecta el código QR de trazabilidad de forma vectorial en negro puro 100 % K (DeviceCMYK)
+    sobre la página del pliego o marcas de imprenta en las coordenadas especificadas (rect_pt).
     """
-    qr_bytes = generate_traceability_qr_bytes(job_id=job_id, base_url=base_url)
-    page.insert_image(rect_pt, stream=qr_bytes)
+    qr = _build_qr(job_id=job_id, base_url=base_url)
+    matrix = qr.get_matrix()
+    n = len(matrix)
+    if n <= 0 or rect_pt.width <= 0 or rect_pt.height <= 0:
+        return
+
+    mod_w = rect_pt.width / n
+    mod_h = rect_pt.height / n
+    shape = page.new_shape()
+    shape.draw_rect(rect_pt)
+    shape.finish(color=None, fill=(0.0, 0.0, 0.0, 0.0))
+
+    has_dark = False
+    for r_idx, row in enumerate(matrix):
+        y0 = rect_pt.y0 + r_idx * mod_h
+        y1 = y0 + mod_h
+        for c_idx, cell in enumerate(row):
+            if cell:
+                x0 = rect_pt.x0 + c_idx * mod_w
+                shape.draw_rect(pymupdf.Rect(x0, y0, x0 + mod_w, y1))
+                has_dark = True
+
+    if has_dark:
+        shape.finish(color=None, fill=(0.0, 0.0, 0.0, 1.0))
+    shape.commit()
 
 
 def get_press_operator_data(job_data: Dict[str, Any]) -> Dict[str, Any]:

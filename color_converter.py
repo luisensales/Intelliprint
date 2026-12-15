@@ -16,7 +16,7 @@ from pdf_graphics import (
     rewrite_page_graphics,
     TEXT_SHOW,
 )
-from pdf_utils import atomic_output, copy_pdf
+from pdf_utils import atomic_output, copy_pdf, iter_resources
 from security_limits import release_pdf_memory
 import tempfile
 import traceback
@@ -327,6 +327,134 @@ class _RgbColorConverter:
         return out
 
 
+def _is_rgb_shading_cs(cs_obj) -> bool:
+    if cs_obj is None:
+        return False
+    if str(cs_obj) in ("/DeviceRGB", "/CalRGB"):
+        return True
+    if isinstance(cs_obj, pikepdf.Array) and len(cs_obj) >= 1:
+        fam = str(cs_obj[0])
+        if fam in ("/DeviceRGB", "/CalRGB"):
+            return True
+        if fam == "/ICCBased" and len(cs_obj) >= 2:
+            try:
+                return int(cs_obj[1].get("/N", 0)) == 3
+            except Exception:
+                return False
+    return False
+
+
+def _convert_rgb_shading_function(fn_obj, converter: "_RgbColorConverter", seen_fns=None, depth: int = 0) -> bool:
+    """Convert RGB outputs of PDF Shading functions (Type 0, 2, 3) to 4-channel CMYK."""
+    if fn_obj is None or depth > 30:
+        return False
+    if seen_fns is None:
+        seen_fns = set()
+    identity = getattr(fn_obj, "objgen", None)
+    if identity is not None and identity != (0, 0):
+        if identity in seen_fns:
+            return True
+        seen_fns.add(identity)
+
+    fn_type = int(fn_obj.get("/FunctionType", -1))
+    if fn_type == 2:
+        c0 = fn_obj.get("/C0")
+        c1 = fn_obj.get("/C1")
+        if c0 is not None and len(c0) != 3:
+            return False
+        if c1 is not None and len(c1) != 3:
+            return False
+        c0_rgb = tuple(float(v) for v in c0) if c0 is not None else (0.0, 0.0, 0.0)
+        c1_rgb = tuple(float(v) for v in c1) if c1 is not None else (1.0, 1.0, 1.0)
+        fn_obj["/C0"] = pikepdf.Array(converter.convert(c0_rgb)[0])
+        fn_obj["/C1"] = pikepdf.Array(converter.convert(c1_rgb)[0])
+        return True
+
+    if fn_type == 3:
+        funcs = fn_obj.get("/Functions")
+        if not isinstance(funcs, pikepdf.Array) or not funcs:
+            return False
+        return all(_convert_rgb_shading_function(sub, converter, seen_fns, depth + 1) for sub in funcs)
+
+    if fn_type == 0 and isinstance(fn_obj, pikepdf.Stream):
+        bps = int(fn_obj.get("/BitsPerSample", 8))
+        rng = fn_obj.get("/Range")
+        if bps not in (8, 16) or (rng is not None and len(rng) != 6):
+            return False
+        raw = bytes(fn_obj.read_bytes())
+        step = 3 * (bps // 8)
+        if not raw or len(raw) % step != 0:
+            return False
+        decode = [float(v) for v in fn_obj.get("/Decode", [0.0, 1.0, 0.0, 1.0, 0.0, 1.0])]
+        if len(decode) != 6:
+            decode = [0.0, 1.0, 0.0, 1.0, 0.0, 1.0]
+        max_sample = float((1 << bps) - 1)
+        out = bytearray()
+        for off in range(0, len(raw), step):
+            rgb = []
+            for ch in range(3):
+                if bps == 8:
+                    raw_val = raw[off + ch]
+                else:
+                    raw_val = (raw[off + 2 * ch] << 8) | raw[off + 2 * ch + 1]
+                lo, hi = decode[2 * ch], decode[2 * ch + 1]
+                rgb.append(lo + (raw_val / max_sample) * (hi - lo))
+            cmyk, _kind = converter.convert(tuple(rgb))
+            for val in cmyk:
+                out.append(max(0, min(255, int(round(val * 255.0)))))
+        fn_obj["/BitsPerSample"] = 8
+        fn_obj["/Range"] = pikepdf.Array([0, 1, 0, 1, 0, 1, 0, 1])
+        if "/Decode" in fn_obj:
+            fn_obj["/Decode"] = pikepdf.Array([0, 1, 0, 1, 0, 1, 0, 1])
+        fn_obj.write(bytes(out))
+        return True
+
+    return False
+
+
+def _convert_pdf_rgb_shadings(pdf: pikepdf.Pdf, converter: "_RgbColorConverter") -> tuple[int, set[int]]:
+    """Convert RGB Shading resources (Type 1/2/3 gradients) and Pattern Type 2 shadings to DeviceCMYK."""
+    shadings_converted = 0
+    modified_pages: set[int] = set()
+    seen_shadings: set[tuple[int, int]] = set()
+    seen_fns: set[tuple[int, int]] = set()
+
+    for page_idx, res in iter_resources(pdf):
+        if not hasattr(res, "get"):
+            continue
+        candidates = []
+        shadings = res.get("/Shading")
+        if hasattr(shadings, "values"):
+            candidates.extend(shadings.values())
+        patterns = res.get("/Pattern")
+        if hasattr(patterns, "values"):
+            for pat in patterns.values():
+                if hasattr(pat, "get") and int(pat.get("/PatternType", 0)) == 2 and "/Shading" in pat:
+                    candidates.append(pat["/Shading"])
+
+        for sh in candidates:
+            if not hasattr(sh, "get"):
+                continue
+            identity = getattr(sh, "objgen", None)
+            if identity is not None and identity != (0, 0):
+                if identity in seen_shadings:
+                    continue
+                seen_shadings.add(identity)
+            try:
+                sh_type = int(sh.get("/ShadingType", 0))
+            except Exception:
+                sh_type = 0
+            if sh_type not in (1, 2, 3):
+                continue
+            if _is_rgb_shading_cs(sh.get("/ColorSpace")) and "/Function" in sh:
+                if _convert_rgb_shading_function(sh["/Function"], converter, seen_fns=seen_fns):
+                    sh["/ColorSpace"] = pikepdf.Name.DeviceCMYK
+                    shadings_converted += 1
+                    modified_pages.add(page_idx)
+
+    return shadings_converted, modified_pages
+
+
 def convert_rgb_vectors_to_cmyk(
     pdf_path: str | Path,
     dst_icc_path: str | Path,
@@ -336,7 +464,7 @@ def convert_rgb_vectors_to_cmyk(
     neutral_tolerance: float = 0.025,
     overprint_black_text: bool = True,
 ) -> dict:
-    """Convert RGB vector fills/strokes and text in a PDF to CMYK and pure 100% K."""
+    """Convert RGB vector fills/strokes, gradients/shadings and text in a PDF to CMYK and pure 100% K."""
     pdf_path = Path(pdf_path)
     out_path = Path(output_path) if output_path else pdf_path
     src_icc = Path(src_icc_path) if src_icc_path else DEFAULT_SRC_ICC
@@ -346,6 +474,7 @@ def convert_rgb_vectors_to_cmyk(
         "success": False,
         "text_ops_converted": 0,
         "vector_ops_converted": 0,
+        "shadings_converted": 0,
         "pure_k_ops": 0,
         "neutral_k_ops": 0,
         "chromatic_cmyk_ops": 0,
@@ -416,9 +545,13 @@ def convert_rgb_vectors_to_cmyk(
                             result["vector_ops_converted"] += 1
                     return before, after
 
-                for page in pdf.pages:
+                vector_pages: set[int] = set()
+                for page_idx, page in enumerate(pdf.pages, 1):
                     if rewrite_page_graphics(pdf, page, convert_op):
-                        result["pages_modified"] += 1
+                        vector_pages.add(page_idx)
+                shadings_converted, shading_pages = _convert_pdf_rgb_shadings(pdf, converter)
+                result["shadings_converted"] = shadings_converted
+                result["pages_modified"] = len(vector_pages | shading_pages)
                 pdf.save(str(temporary))
                 release_pdf_memory()
         result["success"] = True
