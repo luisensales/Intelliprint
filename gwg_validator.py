@@ -271,14 +271,26 @@ def _check_geometry_and_boxes(doc: pymupdf.Document, std: Dict[str, Any], checks
     job_summary = (job_data.get("job_summary") or {}) if job_data else {}
     job_bleed_status = job_summary.get("bleed_status")
 
+    def _page_unit(pg: pymupdf.Page) -> float:
+        try:
+            k_type, k_val = doc.xref_get_key(pg.xref, "UserUnit")
+            if k_type in ("real", "int"):
+                val = float(k_val)
+                if math.isfinite(val) and val > 0:
+                    return val
+        except Exception:
+            pass
+        return 1.0
+
     for pno in range(len(doc)):
         page = doc[pno]
-        m = page.rect
+        unit = _page_unit(page)
+        m = page.mediabox
         t = page.trimbox
         b = page.bleedbox
 
         # Comprobar si TrimBox está explícitamente definido y no es idéntico a MediaBox
-        if abs(t.width - m.width) > 1.0 or abs(t.height - m.height) > 1.0:
+        if any(abs(tv - mv) > 1.0 for tv, mv in zip((t.x0, t.y0, t.x1, t.y1), (m.x0, m.y0, m.x1, m.y1))):
             has_explicit_trim = True
 
         # Comprobar si la página realmente requiere sangrado (tiene fondos o elementos al corte)
@@ -296,16 +308,18 @@ def _check_geometry_and_boxes(doc: pymupdf.Document, std: Dict[str, Any], checks
         if page_needs_bleed:
             has_any_bleed_req = True
             # Comprobar sangrado perimetral (diferencia entre BleedBox y TrimBox en mm)
-            left_bleed_mm = (t.x0 - b.x0) * 25.4 / 72.0
-            top_bleed_mm = (t.y0 - b.y0) * 25.4 / 72.0
-            right_bleed_mm = (b.x1 - t.x1) * 25.4 / 72.0
-            bot_bleed_mm = (b.y1 - t.y1) * 25.4 / 72.0
+            mm_per_unit_pt = unit * 25.4 / 72.0
+            left_bleed_mm = (t.x0 - b.x0) * mm_per_unit_pt
+            top_bleed_mm = (t.y0 - b.y0) * mm_per_unit_pt
+            right_bleed_mm = (b.x1 - t.x1) * mm_per_unit_pt
+            bot_bleed_mm = (b.y1 - t.y1) * mm_per_unit_pt
             min_measured_bleed = min(left_bleed_mm, top_bleed_mm, right_bleed_mm, bot_bleed_mm)
 
             if min_bleed_mm > 0.0 and min_measured_bleed < (min_bleed_mm - 0.5):
                 bleed_errors.append((pno + 1, round(max(0.0, min_measured_bleed), 1)))
 
     # Item 1: Definición de Cajas PDF/X (TrimBox y BleedBox)
+    unit0 = _page_unit(doc[0]) if len(doc) > 0 else 1.0
     if has_explicit_trim or std["id"] == "gwg_newspaper":
         checks.append({
             "id": "CHK_PAGE_BOXES",
@@ -315,7 +329,7 @@ def _check_geometry_and_boxes(doc: pymupdf.Document, std: Dict[str, Any], checks
             "standard_criterion": "El documento debe contener TrimBox explícito que defina el corte final del producto.",
             "evidence": {
                 "summary": "TrimBox y BleedBox definidos formalmente en las páginas del documento.",
-                "details": f"Formato de corte (TrimBox): {doc[0].trimbox.width * 25.4 / 72:.1f} × {doc[0].trimbox.height * 25.4 / 72:.1f} mm.",
+                "details": f"Formato de corte (TrimBox): {doc[0].trimbox.width * unit0 * 25.4 / 72:.1f} × {doc[0].trimbox.height * unit0 * 25.4 / 72:.1f} mm.",
             },
             "workshop_impact": "El CTP y el software de imposición posicionarán las marcas de corte en el lugar exacto sin ambigüedad.",
             "action_required": "Ninguna. Geometría conforme para taller.",

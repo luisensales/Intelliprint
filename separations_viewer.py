@@ -10,6 +10,7 @@ Permite:
 from __future__ import annotations
 
 import io
+import math
 from pathlib import Path
 from typing import Optional
 
@@ -80,12 +81,28 @@ _BOX_STYLES = (
 )
 
 
+def _page_user_unit(page: pymupdf.Page) -> float:
+    """Return a page's PDF /UserUnit multiplier (default 1.0)."""
+    try:
+        if page.parent is not None:
+            k_type, k_val = page.parent.xref_get_key(page.xref, "UserUnit")
+            if k_type in ("real", "int"):
+                val = float(k_val)
+                if math.isfinite(val) and val > 0:
+                    return val
+    except Exception:
+        pass
+    return 1.0
+
+
 def _extract_box_overlays(page: pymupdf.Page, zoom: float, width: int, height: int) -> list[dict]:
     """Map PDF MediaBox/BleedBox/TrimBox into rendered pixel coordinates."""
+    unit = _page_user_unit(page)
     rotm = page.rotation_matrix
     crop_rot = page.cropbox * rotm
     origin_x, origin_y = crop_rot.x0, crop_rot.y0
     pt_to_mm = 25.4 / 72.0
+    px_scale = zoom * unit
 
     boxes = []
     for key, label, color, dash_len, gap_len, phase in _BOX_STYLES:
@@ -93,10 +110,10 @@ def _extract_box_overlays(page: pymupdf.Page, zoom: float, width: int, height: i
         if rect is None or rect.is_empty:
             continue
         r_rot = rect * rotm
-        x0 = (r_rot.x0 - origin_x) * zoom
-        y0 = (r_rot.y0 - origin_y) * zoom
-        x1 = (r_rot.x1 - origin_x) * zoom
-        y1 = (r_rot.y1 - origin_y) * zoom
+        x0 = (r_rot.x0 - origin_x) * px_scale
+        y0 = (r_rot.y0 - origin_y) * px_scale
+        x1 = (r_rot.x1 - origin_x) * px_scale
+        y1 = (r_rot.y1 - origin_y) * px_scale
         boxes.append({
             "key": key,
             "label": label,
@@ -105,8 +122,8 @@ def _extract_box_overlays(page: pymupdf.Page, zoom: float, width: int, height: i
             "gap": gap_len,
             "phase": phase,
             "coords": (x0, y0, x1, y1),
-            "width_mm": round(abs(r_rot.width) * pt_to_mm, 1),
-            "height_mm": round(abs(r_rot.height) * pt_to_mm, 1),
+            "width_mm": round(abs(r_rot.width) * unit * pt_to_mm, 1),
+            "height_mm": round(abs(r_rot.height) * unit * pt_to_mm, 1),
             "img_w": width,
             "img_h": height,
         })

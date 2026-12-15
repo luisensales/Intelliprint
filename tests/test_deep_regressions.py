@@ -402,9 +402,11 @@ class DeepRegressionTests(unittest.TestCase):
         pdf_checker.check_pdf(str(edge_pdf))
 
     def test_preflight_rotated_cropbox_userunit_and_resilient_profiles(self):
+        import gwg_validator
         import preflight_engine
         import profile_manager
         import safety_margin_engine
+        import separations_viewer
 
         # 1. Rotated (0/90/180/270) + CropBox + UserUnit=2 edge ink, knockout and safety margin stay aligned
         rot_edge_pdf = self.root / 'rot_crop_edge.pdf'
@@ -444,6 +446,27 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertAlmostEqual(sm_uu['pages'][1]['dimensions_mm'][1], 98.8, delta=0.3)
         for pg in sm_uu['pages']:
             self.assertGreaterEqual(pg['total_issues'], 1, f'page {pg["page_number"]} should detect near-edge text')
+
+        # Box overlays in separations_viewer respect CropBox, Rotate=90 and UserUnit=2
+        with pymupdf.open(rot_edge_pdf) as doc:
+            p90 = doc[1]
+            overlays = separations_viewer._extract_box_overlays(p90, 1.0, int(p90.rect.width), int(p90.rect.height))
+            trim_ov = next(o for o in overlays if o['key'] == 'trimbox')
+            self.assertAlmostEqual(trim_ov['width_mm'], 42.3, delta=0.3)
+            self.assertAlmostEqual(trim_ov['height_mm'], 98.8, delta=0.3)
+            self.assertAlmostEqual(trim_ov['coords'][0], 20.0, delta=0.5)
+            self.assertAlmostEqual(trim_ov['coords'][2], 140.0, delta=0.5)
+
+        # gwg_validator does not misclassify rotated TrimBox==MediaBox as explicit TrimBox
+        rot_no_trim = self.root / 'rot_no_trim.pdf'
+        with pikepdf.new() as pdf:
+            pg = pdf.add_blank_page(page_size=(200, 100))
+            pg.Rotate = 90
+            pdf.save(rot_no_trim)
+        gwg_checks = []
+        with pymupdf.open(rot_no_trim) as doc:
+            gwg_validator._check_geometry_and_boxes(doc, gwg_validator.GWG_STANDARDS['gwg_2015_sheetfed'], gwg_checks, job_data={'job_summary': {'bleed_status': 'NOT_REQUIRED'}})
+        self.assertEqual(gwg_checks[0]['status'], 'WARNING')
 
         # 2. Corrupted custom_profiles.json does not crash profile loading and builtins cannot be mutated
         bad_profiles = self.root / 'custom_profiles.json'
