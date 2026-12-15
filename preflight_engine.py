@@ -802,13 +802,7 @@ def detect_page_edge_elements(page, tol_pt=2.83):
     except Exception:
         drawings = []
 
-    for d in drawings:
-        fill_color = d.get("fill")
-        if fill_color is None or is_color_white(fill_color):
-            continue
-        r = d.get("rect")
-        if not r or r.width < 5 or r.height < 5:
-            continue
+    def _record_edge_rect(elem_type, color_val, r):
         touches_left = (r.x0 <= trim.x0 + tol_pt and r.x1 > trim.x0)
         touches_top = (r.y0 <= trim.y0 + tol_pt and r.y1 > trim.y0)
         touches_right = (r.x1 >= trim.x1 - tol_pt and r.x0 < trim.x1)
@@ -821,8 +815,8 @@ def detect_page_edge_elements(page, tol_pt=2.83):
             exts = [e for e in [ext_l, ext_t, ext_r, ext_b] if e is not None]
             min_ext = min(exts) if exts else 0.0
             edge_elements.append({
-                "type": "vector_fill",
-                "color": fill_color,
+                "type": elem_type,
+                "color": color_val,
                 "rect": [round(r.x0, 1), round(r.y0, 1), round(r.x1, 1), round(r.y1, 1)],
                 "min_ext": max(0.0, min_ext),
                 "touches": {
@@ -838,6 +832,38 @@ def detect_page_edge_elements(page, tol_pt=2.83):
                     "bottom": ext_b
                 }
             })
+
+    def _stroke_item_rect(item, half_w):
+        kind = item[0]
+        if kind == "re":
+            ir = item[1]
+            return fitz.Rect(ir.x0 - half_w, ir.y0 - half_w, ir.x1 + half_w, ir.y1 + half_w)
+        pts = [p for p in item[1:] if hasattr(p, "x") and hasattr(p, "y")]
+        if not pts:
+            return None
+        xs = [p.x for p in pts]
+        ys = [p.y for p in pts]
+        return fitz.Rect(min(xs) - half_w, min(ys) - half_w, max(xs) + half_w, max(ys) + half_w)
+
+    for d in drawings:
+        fill_color = d.get("fill")
+        if fill_color is not None and not is_color_white(fill_color):
+            r = d.get("rect")
+            if r and r.width >= 5 and r.height >= 5:
+                _record_edge_rect("vector_fill", fill_color, r)
+
+        # Filetes y trazos no blancos cerca o sobre el TrimBox (excluyendo marcas puramente exteriores)
+        stroke_color = d.get("color")
+        stroke_w = float(d.get("width") or 0.0)
+        if stroke_color is not None and not is_color_white(stroke_color) and stroke_w > 0:
+            half_w = stroke_w / 2.0
+            for item in d.get("items") or ():
+                sr = _stroke_item_rect(item, half_w)
+                if sr is None or max(sr.width, sr.height) < 5:
+                    continue
+                if sr.x1 <= trim.x0 - tol_pt or sr.x0 >= trim.x1 + tol_pt or sr.y1 <= trim.y0 - tol_pt or sr.y0 >= trim.y1 + tol_pt:
+                    continue
+                _record_edge_rect("vector_stroke", stroke_color, sr)
 
     if not edge_elements:
         return []

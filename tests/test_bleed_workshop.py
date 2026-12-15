@@ -229,6 +229,25 @@ class WorkshopTests(unittest.TestCase):
         self.assertNotIn('PRINTER_MARKS_MISSING', {f['rule_id'] for f in rep3['findings']})
         self.assertEqual(rep3['job_summary']['printer_marks_status'], 'NOT_REQUIRED')
 
+    def test_edge_border_stroke_with_white_fill_triggers_bleed_error(self):
+        # White-filled rectangle with a 1 pt dark border right on the TrimBox cut edge (even with marks & BleedBox).
+        source = self.root / 'border_on_edge.pdf'
+        marked = self.root / 'border_on_edge_marked.pdf'
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page(page_size=(200, 200))
+            page.Contents = pdf.make_stream(b'1 1 1 rg 0 0 0 1 K 1 w 0 0 200 200 re B')
+            pdf.save(source)
+        add_printer_marks_to_pdf(str(source), str(marked))
+
+        up = self.client.post('/api/check', files={'file': ('border.pdf', marked.read_bytes(), 'application/pdf')},
+                              data={'profile_id': 'OFFSET_300'})
+        self.assertEqual(up.status_code, 200, up.text)
+        rep = up.json()
+        self.assertEqual(rep['triple_result']['technical']['status'], 'FAIL')
+        self.assertIn('BLEED_GEOMETRY_3MM', {f['rule_id'] for f in rep['findings']})
+        self.assertEqual(rep['job_summary']['bleed_status'], 'FAIL')
+        self.assertEqual(rep['job_summary']['printer_marks_status'], 'PASS')
+
 
 if __name__ == '__main__':
     unittest.main()
