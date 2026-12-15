@@ -1371,4 +1371,8 @@ test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-e
     pdf_filename: 'doc.pdf',
   });
   assert.ok(document.getElementById('gwgReportContent').innerHTML.includes('Calidad ISO'));
+  assert.ok(html.includes('1 a 10 archivos simultáneos'), 'batch dropzone badge must match MAX_BATCH_FILES=10');
+
+  const viewerCss = fs.readFileSync(path.join(__dirname, '..', 'static', 'issue-viewer.css'), 'utf8');
+  assert.ok(viewerCss.includes('body.theme-kiosk-d50 .issue-viewer-entry:hover'), 'D50 hover style must override light hover background');
 });

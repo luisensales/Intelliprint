@@ -741,6 +741,61 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertNotIn('/', sanitized)
         self.assertNotIn('"', sanitized)
 
+    def test_job_manager_pending_authorization_filter_and_iter_resources(self):
+        import json
+        import zipfile
+        import io
+        import job_manager
+        import pdf_utils
+
+        jobs_dir = self.root / 'jm_jobs'
+        jobs_dir.mkdir(parents=True, exist_ok=True)
+        pdf_file = self.root / 'cmyk_only.pdf'
+        with pikepdf.new() as pdf:
+            pg = pdf.add_blank_page(page_size=(200, 200))
+            pat = pdf.make_stream(b'0 0 10 10 re f')
+            pat[pikepdf.Name.Type] = pikepdf.Name.Pattern
+            pat[pikepdf.Name.PatternType] = 1
+            pat[pikepdf.Name.PaintType] = 1
+            pat[pikepdf.Name.TilingType] = 1
+            pat[pikepdf.Name.BBox] = pikepdf.Array([0, 0, 10, 10])
+            pat[pikepdf.Name.XStep] = 10
+            pat[pikepdf.Name.YStep] = 10
+            pat[pikepdf.Name.Resources] = pikepdf.Dictionary(
+                ColorSpace=pikepdf.Dictionary(CS_PAT=pikepdf.Name.DeviceRGB)
+            )
+            pg.Resources = pikepdf.Dictionary(Pattern=pikepdf.Dictionary(P1=pat))
+            pdf.save(pdf_file)
+
+        with pikepdf.open(pdf_file) as pdf:
+            visited_cs = [res.get('/ColorSpace') for _, res in pdf_utils.iter_resources(pdf) if '/ColorSpace' in res]
+            self.assertTrue(any('/CS_PAT' in cs for cs in visited_cs))
+
+        manifest = {
+            'job_meta': {
+                'job_id': 'a1b2c3d4',
+                'filename': 'sample.pdf',
+                'cmyk_converted_pdf_path': str(pdf_file),
+            },
+            'job_summary': {'pages': 1},
+            'triple_result': {
+                'technical': {'errors_count': 0, 'warnings_count': 0},
+                'production': {'status': 'CONFORME'},
+                'release': {'status': 'PENDING_AUTHORIZATION', 'operator': 'Ikasle'},
+            },
+        }
+        (jobs_dir / 'a1b2c3d4.json').write_text(json.dumps(manifest), encoding='utf-8')
+        pending_res = job_manager.list_managed_jobs(jobs_dir=jobs_dir, status_filter='pending')
+        pending_jobs = pending_res['jobs']
+        self.assertEqual(len(pending_jobs), 1)
+        self.assertEqual(pending_jobs[0]['job_id'], 'a1b2c3d4')
+
+        pkg_bytes, _pkg_name = job_manager.build_production_package('a1b2c3d4', jobs_dir=jobs_dir)
+        with zipfile.ZipFile(io.BytesIO(pkg_bytes), 'r') as zf:
+            self.assertIn('01_Arte_Final_Impresion/IntelliPrint_sample_FINAL.pdf', zf.namelist())
+            manifest_txt = zf.read('MANIFIESTO_PRODUCCION.txt').decode('utf-8')
+            self.assertIn('Ikasle', manifest_txt)
+
 
 if __name__ == '__main__':
     unittest.main()

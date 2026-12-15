@@ -69,7 +69,7 @@ def copy_pdf(source_path, output_path):
 
 
 def iter_resources(pdf):
-    """Include resources in nested Form XObjects, with cycle protection."""
+    """Include resources in nested Form XObjects, Tiling Patterns, Type3 Fonts and SMask Groups."""
     for page_index, page in enumerate(pdf.pages, 1):
         pending = [page.obj.get('/Resources', pikepdf.Dictionary())]
         seen = set()
@@ -81,6 +81,29 @@ def iter_resources(pdf):
                     continue
                 seen.add(obj.objgen)
                 pending.append(obj.get('/Resources', resources))
+            for pat in resources.get('/Pattern', {}).values():
+                if not isinstance(pat, pikepdf.Stream) or pat.objgen in seen:
+                    continue
+                if '/Resources' in pat:
+                    seen.add(pat.objgen)
+                    pending.append(pat.get('/Resources', resources))
+            for fnt in resources.get('/Font', {}).values():
+                if not isinstance(fnt, pikepdf.Dictionary) or str(fnt.get('/Subtype')) != '/Type3':
+                    continue
+                if fnt.objgen in seen:
+                    continue
+                if '/Resources' in fnt:
+                    seen.add(fnt.objgen)
+                    pending.append(fnt.get('/Resources', resources))
+            for gs in resources.get('/ExtGState', {}).values():
+                if not isinstance(gs, pikepdf.Dictionary):
+                    continue
+                smask = gs.get('/SMask')
+                if isinstance(smask, pikepdf.Dictionary):
+                    grp = smask.get('/G')
+                    if isinstance(grp, pikepdf.Stream) and grp.objgen not in seen:
+                        seen.add(grp.objgen)
+                        pending.append(grp.get('/Resources', resources))
 
 
 def used_spot_names(pdf):

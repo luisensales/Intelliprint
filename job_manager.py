@@ -180,7 +180,7 @@ def list_managed_jobs(
             if release_status != "REJECTED":
                 continue
         elif sf in ("pending", "pendiente"):
-            if release_status != "PENDING":
+            if release_status not in ("PENDING", "PENDING_AUTHORIZATION"):
                 continue
         elif sf in ("errors", "con_errores"):
             if errors_count == 0:
@@ -288,7 +288,14 @@ def build_production_package(
         # 1. ARTE FINAL (PDF de Producción)
         # Buscar el PDF más reciente corregido o aprobado
         final_pdf_path = None
-        for candidate_key in ("last_fixed_pdf_path", "cmyk_pdf_path", "file_path"):
+        for candidate_key in (
+            "last_fixed_pdf_path",
+            "cmyk_converted_pdf_path",
+            "cmyk_pdf_path",
+            "overprint_fixed_pdf_path",
+            "pdf_path",
+            "file_path",
+        ):
             cand = meta.get(candidate_key)
             if cand and Path(cand).exists():
                 final_pdf_path = Path(cand)
@@ -374,7 +381,7 @@ def build_production_package(
         prod_status = (tr.get("production") or {}).get("status", "NO_CONFORME")
         rel_info = tr.get("release") or {}
         rel_status = rel_info.get("status", "PENDING")
-        operator = rel_info.get("operator_name") or "No asignado"
+        operator = rel_info.get("operator") or rel_info.get("operator_name") or "No asignado"
         notes = rel_info.get("notes") or "Sin notas adicionales"
         profile_name = (job_data.get("perfil_seleccionado") or {}).get("nombre") or "Estándar"
 
