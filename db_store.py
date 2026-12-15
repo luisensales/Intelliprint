@@ -92,13 +92,22 @@ def get_db_status(db_path: Optional[Path] = None) -> Dict[str, Any]:
     provider = "sqlite_local"
     if pg:
         provider = "neon_postgresql" if "neon.tech" in url else "postgresql"
-    return {
+    status_payload = {
         "backend": "postgresql" if pg else "sqlite",
         "provider": provider,
         "persistent": pg,
         "psycopg_installed": PSYCOPG_AVAILABLE,
         "pool_enabled": bool(pg and PSYCOPG_POOL_AVAILABLE),
     }
+    if pg and PSYCOPG_POOL_AVAILABLE and url:
+        with _PG_POOL_LOCK:
+            cached_pool = _PG_POOLS.get(url)
+        if cached_pool is not None and hasattr(cached_pool, "get_stats"):
+            try:
+                status_payload["pool_stats"] = cached_pool.get_stats()
+            except Exception:
+                pass
+    return status_payload
 
 
 def _translate_sql(sql: str, postgres: bool) -> str:
@@ -176,7 +185,7 @@ class DBConnection:
         except Exception as exc:
             if PSYCOPG_AVAILABLE and isinstance(exc, psycopg.errors.UniqueViolation):
                 raise DuplicateEntryError(str(exc)) from exc
-            if PSYCOPG_AVAILABLE and isinstance(exc, psycopg.IntegrityError):
+            if PSYCOPG_AVAILABLE and getattr(exc, "sqlstate", None) == "23505":
                 raise DuplicateEntryError(str(exc)) from exc
             raise
 
@@ -293,6 +302,7 @@ def get_connection(db_path: Optional[Path] = None):
 
 
 _CLOUD_SNAPSHOT_TABLE_READY: Set[str] = set()
+_CLOUD_TABLE_LOCK = threading.Lock()
 _MAX_CLOUD_PDF_BYTES = 26 * 1024 * 1024
 
 
@@ -311,17 +321,20 @@ def _ensure_cloud_job_table(conn: DBConnection) -> None:
     dsn_key = get_database_url()
     if dsn_key in _CLOUD_SNAPSHOT_TABLE_READY:
         return
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS cloud_job_snapshots (
-            job_id TEXT PRIMARY KEY,
-            filename TEXT,
-            report_json TEXT NOT NULL,
-            pdf_bytes BYTEA,
-            updated_at BIGINT NOT NULL
-        )
-    """)
-    conn.commit()
-    _CLOUD_SNAPSHOT_TABLE_READY.add(dsn_key)
+    with _CLOUD_TABLE_LOCK:
+        if dsn_key in _CLOUD_SNAPSHOT_TABLE_READY:
+            return
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS cloud_job_snapshots (
+                job_id TEXT PRIMARY KEY,
+                filename TEXT,
+                report_json TEXT NOT NULL,
+                pdf_bytes BYTEA,
+                updated_at BIGINT NOT NULL
+            )
+        """)
+        conn.commit()
+        _CLOUD_SNAPSHOT_TABLE_READY.add(dsn_key)
 
 
 def save_cloud_job_snapshot(

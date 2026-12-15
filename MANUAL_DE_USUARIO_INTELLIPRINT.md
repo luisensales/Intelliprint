@@ -120,8 +120,8 @@ La barra superior de IntelliPrint agrupa las herramientas por bloques de trabajo
 
 | Opción | Uso y efecto |
 | --- | --- |
-| Selector de Idioma (`ES` · `EU` · `EN`) | Cambia al instante el idioma de la interfaz principal, el lector `/manual` y la **Guía de Arte Final (Informe Cliente PDF)** entre **Castellano (`es`)**, **Euskara (`eu`)** e **Inglés (`en`)**, conservando la preferencia en el navegador. |
-| Acceso Taller | Abre el panel de autenticación de usuarios y roles (RBAC), las cuentas demo de taller y el registro individual con código de grupo FP. |
+| Selector de Idioma (`ES` · `EU` · `EN`) | Cambia al instante el idioma de la interfaz principal, el lector `/manual`, la **Guía de Arte Final (Informe Cliente PDF)** y el **Certificado Oficial GWG PDF** entre **Castellano (`es`)**, **Euskara (`eu`)** e **Inglés (`en`)**, conservando la preferencia en el navegador. |
+| Acceso Taller | Abre el panel de autenticación de usuarios y roles (RBAC), la pestaña **Cambiar Clave**, el registro individual con código de grupo FP y (cuando `INTELLIPRINT_DEMO_MODE` está activo en local/demo) las cuentas rápidas de taller. |
 | Nuevo PDF | Limpia la selección y el informe mostrado para comenzar otro trabajo (`Alt + N`). Descarga antes los resultados que quieras conservar. No equivale a borrar los archivos del servidor. |
 | Trabajos | Abre el gestor de trabajos activos con filtros de búsqueda, estado de caducidad (24 h), recarga rápida de sesiones y descarga de Paquetes de Producción ZIP. |
 | Perfiles | Abre la lista de perfiles y su editor personalizado (crear, copiar, modificar, importar y exportar en JSON). También se llega desde Gestionar Perfiles. |
@@ -138,7 +138,7 @@ El modo Cabina D50 reduce el brillo visual de la interfaz para pupitres de prens
 
 ### Acceso Taller, roles del sistema y sesión única
 
-El botón **Acceso Taller** permite identificarse mediante usuario o correo electrónico y contraseña, acceder mediante **cuentas demo** rápidas (*Jefe Taller*, *CTP / Preimpresión*, *Profesor FP*, *Diseñadora*, *Alumno FP* y *Admin*) o crear una cuenta individual en la pestaña **Crear Cuenta (Email)**.
+El botón **Acceso Taller** permite identificarse mediante usuario o correo electrónico y contraseña, sustituir la contraseña activa desde la pestaña **Cambiar Clave**, crear una cuenta individual en la pestaña **Crear Cuenta (Email)** o, en entornos locales/demo con `INTELLIPRINT_DEMO_MODE=true` (desactivado automáticamente en Render), acceder mediante **cuentas demo** rápidas (*Jefe Taller*, *CTP / Preimpresión*, *Profesor FP*, *Diseñadora*, *Alumno FP* y *Admin*).
 
 | Rol del sistema | Permisos y responsabilidades principales |
 | --- | --- |
@@ -312,7 +312,7 @@ El TAC se calcula como estimación y queda registrado en el informe; además, de
 Pulsa **Convertir a CMYK** para desplegar el panel cuando el PDF contiene imágenes, textos o trazados vectoriales RGB en un perfil de imprenta CMYK. **Perfil destino** ofrece el perfil embebido en el PDF y cuatro destinos concretos: ISO Coated v2 300 % FOGRA39, ISO Coated v2 ECI, PSO Coated v3 FOGRA51 y PSO Uncoated v3 FOGRA52. La selección inicial es el embebido. Si no se encuentra un destino embebido utilizable, la operación aplica su alternativa disponible y debe revisarse el perfil informado en el resultado.
 
 - **Convertir imágenes RGB a CMYK**: transforma las imágenes rasterizadas RGB al perfil CMYK elegido y re-analiza el trabajo. Una imagen de baja resolución seguirá generando su incidencia aunque su color ya sea CMYK. Revisa pieles, colores corporativos, degradados y transparencias con especial atención.
-- **Convertir textos y vectores RGB a CMYK / 100 % K**: transforma los flujos vectoriales y de texto en `DeviceRGB` o `CalRGB`. Los textos y trazados en negro o gris neutro RGB (como el negro `(0, 0, 0)` generado por Word, Canva o Google Docs) pasan directamente a negro puro **100 % K** o escala de K limpia (evitando negro enriquecido en cuatro tintas) con sobreimpresión automática en textos negros; los vectores cromáticos RGB se convierten al perfil CMYK de destino.
+- **Convertir textos y vectores RGB a CMYK / 100 % K**: transforma los flujos vectoriales, degradados (`/Shading` Type 0/2/3 y patrones) y textos en `DeviceRGB` o `CalRGB` (preservando espacios nombrados `ICCBased`/`Indexed`). Los textos y trazados en negro o gris neutro RGB (como el negro `(0, 0, 0)` generado por Word, Canva o Google Docs) pasan directamente a negro puro **100 % K** o escala de K limpia (evitando negro enriquecido en cuatro tintas) con sobreimpresión automática en textos negros; los vectores y degradados cromáticos RGB se convierten al perfil CMYK de destino.
 
 ### Pestaña Previsualización de Separaciones
 
@@ -431,7 +431,7 @@ El botón general de la interfaz convierte las tintas comerciales tratables; no 
 
 ### Engrosar líneas finas
 
-El corrector eleva los trazos que identifica por debajo del umbral a un grosor seguro, teniendo en cuenta la referencia del perfil cuando corresponde. La referencia habitual es 0,30 pt; perfiles más exigentes pueden necesitar más grosor. No modifica una trama completa ni garantiza conservar la estética de un patrón delicado.
+El corrector evalúa el grosor efectivo multiplicado por la matriz de transformación (`CTM`) y `UserUnit` (incluso dentro de `Form XObjects` anidados), y eleva los trazos identificados por debajo del umbral a un grosor seguro, teniendo en cuenta la referencia del perfil cuando corresponde. La referencia habitual es 0,30 pt; perfiles más exigentes pueden necesitar más grosor. No modifica una trama completa ni garantiza conservar la estética de un patrón delicado.
 
 Examina guillochés, planos, tablas pequeñas y elementos de precisión. Un filete que ya forma parte de una imagen raster no se convierte en un trazo vectorial mediante esta herramienta. Si el aviso permanece, puede requerirse una modificación del diseño o una comprobación más específica de las transformaciones del objeto.
 
@@ -457,7 +457,7 @@ Comprueba el resultado al tamaño de producción y con el comparador. Para un en
 
 ### Añadir Marcas FOGRA
 
-**Marcas FOGRA**, también denominada **Añadir pautas de corte y registro** en el taller, añade marcas de corte, registro, tira de control y datos exteriores. Las pautas se alinean con el TrimBox y empiezan fuera de la zona de sangre. El área exterior aumenta para alojarlas, mientras el tamaño de corte y el diseño mantienen sus medidas. Se conserva el fondo extendido; no se encaja la página completa dentro del corte. Revisa siempre las marcas y el contenido útil.
+**Marcas FOGRA**, también denominada **Añadir pautas de corte y registro** en el taller, añade marcas de corte y cruces de registro y datos técnicos en tinta de registro (`/Separation /All`, para aparecer en todas las planchas activas CMYK y planas), tira de control CMYK y un código **QR vectorial 100 % K puro** en la zona de *slug* (siempre fuera del `BleedBox`). Las pautas se alinean con el TrimBox y empiezan fuera de la zona de sangre. El área exterior aumenta para alojarlas, mientras el tamaño de corte y el diseño mantienen sus medidas. Se conserva el fondo extendido; no se encaja la página completa dentro del corte. Revisa siempre las marcas y el contenido útil.
 
 La tira es un elemento gráfico de control. Imprimirla no calibra una prensa ni acredita conformidad con una norma. Sus parches deben medirse con el instrumento y procedimiento adecuados. La lámina FOGRA descargable es una guía independiente: descargarla no añade marcas al trabajo.
 
@@ -475,7 +475,7 @@ La medición TAC posterior es estimada y se recorta al área imprimible (`BleedB
 
 <!-- ui-controls: batchChkTrapping batchChkHairlines batchChkFonts batchChkGeometry batchChkMirrorBleed batchChkCmyk batchChkCmykVectors batchChkSpots batchChkIcc batchChkTac batchChkMarks -->
 
-Este panel corrige **un trabajo**, con sus opciones seleccionadas. No es la cola de varios PDFs. Abre el taller, revisa las once casillas, pulsa **Aplicar correcciones seleccionadas** y espera el informe del lote de acciones. Cerrar el panel no revierte las operaciones que ya hayan terminado.
+Este panel corrige **un trabajo**, con sus opciones seleccionadas. No es la cola de varios PDFs. Abre el taller, revisa las once casillas, pulsa **Aplicar correcciones seleccionadas** y sigue el **progreso paso a paso en vivo** hasta recibir el informe del lote de acciones. Tanto **Taller en 1 Clic** como **Limitar TAC** e **Imposición de Pliegos** consultan su avance en tiempo real mediante `/api/jobs/{job_id}/progress` sin bloquear la interfaz. Cerrar el panel no revierte las operaciones que ya hayan terminado.
 
 | Casilla | Estado inicial | Qué incluye o qué debe comprobarse |
 | --- | --- | --- |
@@ -503,7 +503,7 @@ El flujo sigue un orden de correcciones; no ejecuta necesariamente las casillas 
 
 <!-- ui-controls: name:impMode impSheetSize impOrientation impGapXSelect impGapYSelect impBleedSelect impMarksChk impRegChk impColorBarChk impSlugChk -->
 <!-- ui-values: name:impMode=step_and_repeat,booklet -->
-<!-- ui-values: impSheetSize=SRA3,500x700,A3,A4,B3,SRA4 -->
+<!-- ui-values: impSheetSize=SRA3,500x700,B1,A3,A4,B3,SRA4 -->
 <!-- ui-values: impOrientation=auto,landscape,portrait -->
 <!-- ui-values: impGapXSelect=0.0,2.0,3.0,4.0,5.0,6.0,8.0,10.0 -->
 <!-- ui-values: impGapYSelect=0.0,2.0,3.0,4.0,5.0,6.0,8.0,10.0 -->
@@ -514,7 +514,7 @@ Abre **Imposición Pliego** después de revisar el PDF. La imposición prepara o
 | Control | Opciones disponibles |
 | --- | --- |
 | Modo | Paso y repetición o Cuadernillo grapado. El primero es el inicial. Una sola página se repite; un PDF de 2 páginas (p. ej. tarjeta anverso/reverso) genera dos pliegos completos (**Blanco · Cara A** con todas las páginas 1 y **Retiración · Cara B** con todas las páginas 2); un documento de más páginas se distribuye en secuencia según el plan. |
-| Formato de pliego | SRA3 320 × 450 mm inicial; 500 × 700 mm B2 Offset; A3 297 × 420 mm; A4 210 × 297 mm; B3 350 × 500 mm; SRA4 225 × 320 mm. |
+| Formato de pliego | SRA3 320 × 450 mm inicial; 500 × 700 mm B2 Offset; B1 700 × 1000 mm; A3 297 × 420 mm; A4 210 × 297 mm; B3 350 × 500 mm; SRA4 225 × 320 mm. |
 | Orientación de pliego | Auto Máximo poses inicial; Horizontal Apaisado; Vertical. Auto busca aprovechamiento, no conoce las restricciones reales de pinza o fibra de la máquina. |
 | Calle horizontal X | 0, 2, 3, 4, 5, 6, 8 o 10 mm. Inicial 0 mm (corte compartido). Separa columnas. |
 | Calle vertical Y | Los mismos valores, independiente de X. Inicial 0 mm (corte compartido). Separa filas. |
@@ -601,7 +601,7 @@ La tabla muestra nombre, páginas, tamaño, estado e incidencias. **Ver** abre e
 
 **Descargar Todo en ZIP** reúne los PDFs e informes disponibles. Comprueba que el ZIP contiene los trabajos esperados y que sus documentos corresponden al estado final revisado. **Limpiar cola** limpia la lista de esa sesión de interfaz; no es una orden de borrado seguro de los archivos temporales del servidor.
 
-La cola masiva y Taller en 1 Clic cumplen funciones diferentes. La primera maneja varios trabajos con una cadena de procesamiento; el segundo permite elegir diez acciones para el trabajo actualmente abierto. No esperes que las casillas de un panel se conviertan automáticamente en opciones individualizadas de cada fila del otro.
+La cola masiva y Taller en 1 Clic cumplen funciones diferentes. La primera maneja varios trabajos con una cadena de procesamiento; el segundo permite elegir once acciones para el trabajo actualmente abierto. No esperes que las casillas de un panel se conviertan automáticamente en opciones individualizadas de cada fila del otro.
 
 ### Carpeta Caliente Hot Folder
 
@@ -641,7 +641,7 @@ El módulo **Orden Producción** conecta el documento PDF con los parámetros re
 **Validación GWG** (accesible desde la cabecera o desde el botón **Validar GWG** del bloque de validación) ejecuta una auditoría pericial independiente sobre la **versión acumulada más reciente** del trabajo activo (incorporando todas las correcciones realizadas).
 
 - **Estándares disponibles:** Evalúa conforme a las especificaciones del Ghent Workgroup y normas ISO: GWG 2015 Offset Comercial (`Sheetfed Offset`), Impresión Digital, Prensa (`Newspaper`), Packaging o variantes **PDF/X-1a** y **PDF/X-4**.
-- **Evidencias y certificado:** Presenta el listado de reglas evaluadas con evidencia técnica, número real de páginas verificadas e impacto en máquina. Si cumple o tras documentar su estado, permite descargar el **Certificado Oficial de Validación GWG** en formato PDF.
+- **Evidencias y certificado trilingüe:** Presenta el listado de reglas evaluadas con evidencia técnica, número real de páginas verificadas e impacto en máquina. Permite descargar el **Certificado Oficial de Validación GWG** en formato PDF adaptado al idioma seleccionado en la cabecera (**Castellano**, **Euskara** o **Inglés** mediante `?lang=es|eu|en`).
 
 ### Portal de visto bueno del cliente
 
@@ -660,7 +660,7 @@ El módulo docente de IntelliPrint (**Panel Docente** en la cabecera o **Entrega
 
 1. **Creación de grupos y códigos de matrícula:** Desde la pestaña **Grupos y Prácticas**, el profesor define sus módulos y grupos (por ejemplo, *2º GS Preimpresión Digital*). El sistema genera de forma automática un código de matrícula único con el formato `FP-XXXX` (letras y dígitos aleatorios).
 2. **Matriculación ágil del alumnado:** El profesor comunica el código al grupo. Durante el registro individual en la aplicación o desde la pestaña **Mis Prácticas (Alumno)**, el estudiante introduce dicho código en la casilla correspondiente, quedando matriculado al instante en el grupo de su profesor.
-3. **Publicación, Modo Examen y tarjetas interactivas de práctica:** El docente puede asignar ejercicios vinculados a cualquiera de los 20 retos formativos del catálogo, subir sus propios PDFs con errores mediante **Retos Propios del Docente (Plantillas PDF Reutilizables)** (**Subir y Publicar Reto Docente**) para reutilizarlos en cualquier grupo o en la categoría **Retos Docentes** del Simulador FP, o proponer prácticas libres sobre PDFs reales de imprenta. En cualquier práctica puede definir el perfil técnico objetivo y activar opcionalmente la casilla **Modo Examen (sin "Taller en 1 Clic")**, que bloquea el botón de autocorrección masiva y obliga a resolver las incidencias paso a paso. El alumnado dispone en **Mis Prácticas (Alumno)** de tarjetas interactivas con el botón **Cargar Reto y Empezar** / **Activar Práctica** y una barra superior persistente en el espacio de trabajo mientras la práctica está activa. El motor verifica automáticamente en la entrega si el estudiante trabajó paso a paso o utilizó 1-Clic.
+3. **Publicación, Modo Examen estricto y reglas de autochequeo en retos docentes:** El docente puede asignar ejercicios vinculados a cualquiera de los 20 retos formativos del catálogo, subir sus propios PDFs con errores mediante **Retos Propios del Docente (Plantillas PDF Reutilizables)** (**Subir y Publicar Reto Docente**) con **12 reglas técnicas configurables (`expected_rules`)** para evaluar el autochequeo automático (ponderado 60 % progreso de preflight / 40 % reglas esperadas del reto), o proponer prácticas libres sobre PDFs reales de imprenta. En cualquier práctica puede definir el perfil técnico objetivo y activar opcionalmente **Modo Examen (sin "Taller en 1 Clic")** o **Bloqueo estricto (rechazar entregas con 1-Clic)**, que bloquea la autocorrección masiva tanto en interfaz como en el servidor (HTTP `403` en `/api/batch-fix`, `/api/batch/fix-all` y en la entrega) obligando a corregir paso a paso. Cada carga de reto genera un `job_id` aislado por alumno y sesión. El alumnado dispone en **Mis Prácticas (Alumno)** de tarjetas interactivas con **Cargar Reto y Empezar** / **Activar Práctica** y una barra superior persistente mientras la práctica está activa.
 4. **Constructor de rúbricas ponderadas y evaluación comparativa:** Además de la rúbrica estándar por defecto, el docente cuenta en **Grupos y Prácticas** con el **Constructor de Rúbricas Ponderadas** (**Nueva Rúbrica Ponderada**) para crear criterios propios y porcentajes personalizados (%). Al recibir la entrega del alumno, el motor compara el PDF inicial con el corregido, registra la trazabilidad de acciones y propone una nota automática justificada que el docente puede ajustar antes de guardar.
 5. **Perfil competencial por 4 áreas FP, informes y CSV:** Tanto el panel del alumno (**Mi Perfil Competencial FP**) como la pestaña docente **Evolución del Alumnado** desglosan el desempeño acumulado en 4 competencias técnicas (*Color, Tintas y TAC*; *Geometría, Sangrado e Imposición*; *Tipografía, Fuentes y Legibilidad*; y *PDF/X, Preflight y Calidad*), combinando entregas prácticas y cuestionarios. El docente puede descargar actas PDF individuales y exportar calificaciones en **CSV** (la aprobación o cambio de roles desde **Usuarios y Roles** corresponde a los perfiles de Responsable de Taller o Administrador).
 
@@ -817,7 +817,7 @@ Descarga a tiempo los archivos importantes y guárdalos en el sistema de archivo
 
 ### Instalación local y tareas del administrador
 
-La instalación necesita Python y las dependencias del proyecto. El iniciador de Windows incluido arranca el servicio local según su configuración; el navegador consulta ese servicio. El trazado seguro de fuentes requiere Ghostscript disponible, y la configuración avanzada permite indicar su ejecutable con GHOSTSCRIPT_BIN. No basta con abrir index.html directamente como un archivo local.
+La instalación necesita Python y las dependencias del proyecto (`requirements.txt`, incluido `psycopg[binary,pool]`). El iniciador de Windows incluido arranca el servicio local según su configuración; el navegador consulta ese servicio. En despliegues públicos con PostgreSQL/Neon (`DATABASE_URL`), IntelliPrint reutiliza conexiones TLS mediante un pool `psycopg_pool.ConnectionPool` (`INTELLIPRINT_PG_POOL_MIN`, por defecto `1`, e `INTELLIPRINT_PG_POOL_MAX`, por defecto `10`) con comprobación de salud para escalado a cero. Además admite `INTELLIPRINT_DEMO_MODE=false` para ocultar accesos rápidos de demostración e `INTELLIPRINT_REQUIRE_AUTH=true` para exigir inicio de sesión en operaciones sensibles. El trazado seguro de fuentes requiere Ghostscript disponible, y la configuración avanzada permite indicar su ejecutable con `GHOSTSCRIPT_BIN`. No basta con abrir `index.html` directamente como un archivo local.
 
 El administrador gestiona almacenamiento, catálogo ICC, copias de perfiles, dependencias y publicación. Los perfiles personalizados y el glosario se guardan en ese servidor y pueden perderse si el almacenamiento no es persistente. Exporta los catálogos importantes y define una política de respaldo fuera del contenedor.
 
@@ -960,4 +960,4 @@ Conserva el mensaje y el identificador del trabajo para el administrador. Antes 
 | Diff visual | Comparación píxel a píxel entre dos versiones del documento para localizar modificaciones o desplazamientos. |
 | RBAC | Control de acceso basado en roles de taller y docencia (diseñador, alumno, preimpresión, responsable, docente y administrador). |
 
-**Fin del manual · Edición 2026.11.2**
+**Fin del manual · Edición 2026.12.1**

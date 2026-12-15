@@ -305,12 +305,16 @@ class FPPedagogyEvolutionTests(unittest.TestCase):
             overview = teacher_client.get("/api/fp/teacher/overview").json()
             self.assertTrue(any(c["id"] == cid for c in overview["custom_challenges"]))
 
-            # Can be loaded as a playable preflight challenge & downloaded
+            # Can be loaded as isolated per-session playable challenges & downloaded
             loaded = student_client.post(f"/api/didactic/load-scenario/{cid}")
             self.assertEqual(loaded.status_code, 200)
             payload = loaded.json()
-            self.assertEqual(payload["job_id"], f"fp_{cid}")
+            self.assertTrue(payload["job_id"].startswith(f"fp_{cid}_"))
             self.assertTrue(payload["report"]["job_meta"]["is_custom_challenge"])
+
+            loaded_2 = student_client.post(f"/api/didactic/load-scenario/{cid}")
+            self.assertEqual(loaded_2.status_code, 200)
+            self.assertNotEqual(loaded_2.json()["job_id"], payload["job_id"])
 
             dl = student_client.get(f"/api/didactic/scenario/{cid}/download")
             self.assertEqual(dl.status_code, 200)
@@ -457,6 +461,13 @@ class FPPedagogyEvolutionTests(unittest.TestCase):
             "assignment_id": asg["id"], "job_id": "job_b3_batch",
         })
         self.assertEqual(rej.status_code, 403)
+
+        # Server-side batch-fix binding on an exam-mode loaded challenge must reject even without ?assignment_id
+        exam_loaded = stu_client.post(f"/api/didactic/load-scenario/{chall['id']}?assignment_id={asg['id']}")
+        self.assertEqual(exam_loaded.status_code, 200)
+        exam_jid = exam_loaded.json()["job_id"]
+        bf_exam = stu_client.post(f"/api/batch-fix/{exam_jid}")
+        self.assertEqual(bf_exam.status_code, 403)
 
         # Manual step-by-step job passes 1 of 2 teacher-configured rules -> HTTP 200 + 50% rule eval
         job_manual_path = self.jobs_dir / "job_b3_manual.json"

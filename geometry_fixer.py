@@ -80,11 +80,12 @@ def fix_pdf_boxes_and_bleed(
                 if not math.isfinite(unit) or unit <= 0:
                     unit = 1.0
                 bleed_pt = base_bleed_pt / unit
-                # Obtener MediaBox
-                if "/MediaBox" in page:
-                    mbox = [float(x) for x in page.MediaBox]
-                else:
-                    # Inherit o default a A4 si no existe
+                # Obtener MediaBox (incluyendo herencia desde nodos /Pages padre)
+                try:
+                    mbox = [float(x) for x in page.mediabox]
+                    if len(mbox) != 4:
+                        raise ValueError("MediaBox inválido")
+                except Exception:
                     mbox = [0.0, 0.0, 595.28, 841.89]
 
                 m_llx, m_lly, m_urx, m_ury = mbox

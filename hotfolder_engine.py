@@ -538,8 +538,8 @@ def process_batch_upload(
             capture_original_analysis(report)
 
             job_json = JOBS_DIR / f"{job_id}.json"
-            with open(job_json, "w", encoding="utf-8") as jf:
-                json.dump(report, jf, ensure_ascii=False, indent=2)
+            with atomic_output(job_json) as temporary:
+                temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
             findings = report.get("findings", [])
             errors = [f for f in findings if f.get("severity") in ("ERROR", "CRITICAL")]
@@ -591,6 +591,9 @@ def batch_fix_jobs(job_ids):
         try:
             job_data = json.loads(job_json.read_text(encoding="utf-8"))
             meta = job_data["job_meta"]
+            if meta.get("exam_mode") or meta.get("strict_exam_mode"):
+                raise ValueError("Modo Examen activo: Taller en 1 Clic deshabilitado para este trabajo.")
+            job_data.pop("production_validation", None)
             source = meta.get("last_fixed_pdf_path") or meta.get("pdf_path")
             if not source or not Path(source).is_file():
                 raise ValueError("PDF no encontrado.")

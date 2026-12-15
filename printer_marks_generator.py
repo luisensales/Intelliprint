@@ -125,10 +125,13 @@ def add_printer_marks_to_pdf(
 
             # 2. Cruces de Registro (Registration Targets) en los 4 costados
             def draw_reg_target(p, cx, cy):
-                p.draw_circle(pymupdf.Point(cx, cy), 5.0, color=black, width=0.35)
-                p.draw_circle(pymupdf.Point(cx, cy), 2.5, color=black, width=0.35)
-                p.draw_line(pymupdf.Point(cx - 7.0, cy), pymupdf.Point(cx + 7.0, cy), color=black, width=0.35)
-                p.draw_line(pymupdf.Point(cx, cy - 7.0), pymupdf.Point(cx, cy + 7.0), color=black, width=0.35)
+                r_outer = min(5.0 / unit, max(slug_pt * 0.35, 1.0 / unit))
+                r_inner = r_outer * 0.5
+                arm = r_outer * 1.4
+                p.draw_circle(pymupdf.Point(cx, cy), r_outer, color=black, width=0.35 / unit)
+                p.draw_circle(pymupdf.Point(cx, cy), r_inner, color=black, width=0.35 / unit)
+                p.draw_line(pymupdf.Point(cx - arm, cy), pymupdf.Point(cx + arm, cy), color=black, width=0.35 / unit)
+                p.draw_line(pymupdf.Point(cx, cy - arm), pymupdf.Point(cx, cy + arm), color=black, width=0.35 / unit)
 
             draw_reg_target(rp, margin + w_pt / 2, slug_pt / 2)
             draw_reg_target(rp, margin + w_pt / 2, tot_h - slug_pt / 2)
@@ -150,12 +153,13 @@ def add_printer_marks_to_pdf(
                     (0.0, 0.65, 0.9), (0.85, 0.0, 0.5), (0.95, 0.85, 0.0), (0.1, 0.1, 0.1),
                     (0.3, 0.15, 0.6), (0.1, 0.6, 0.25), (0.85, 0.25, 0.1), (0.5, 0.5, 0.5)
                 ]
-                swatch_size = 6.0
-                start_x = tot_w - margin - len(colors) * (swatch_size + 2)
+                swatch_size = min(6.0 / unit, max(slug_pt * 0.6, 1.0 / unit))
+                gap_sw = 2.0 / unit
+                start_x = tot_w - margin - len(colors) * (swatch_size + gap_sw)
                 start_y = slug_pt / 2 - swatch_size / 2
                 for i, col in enumerate(colors):
-                    sx = start_x + i * (swatch_size + 2)
-                    sp.draw_rect(pymupdf.Rect(sx, start_y, sx + swatch_size, start_y + swatch_size), color=black, fill=col, width=0.25)
+                    sx = start_x + i * (swatch_size + gap_sw)
+                    sp.draw_rect(pymupdf.Rect(sx, start_y, sx + swatch_size, start_y + swatch_size), color=black, fill=col, width=0.25 / unit)
 
             # 4. Información de Trabajo (Slug) en tinta de registro /All
             info_text = f"{doc_name} · Pág {idx + 1}/{total_pages} · {now_str} · IntelliPrint-SalesianosUrnieta-CIFPMendizabalaLHII"
@@ -165,12 +169,15 @@ def add_printer_marks_to_pdf(
                 info_text = info_text[:-1]
             rp.insert_text(pymupdf.Point(margin, slug_pt / 2 + 2 / unit), info_text, fontsize=font_size, color=black)
 
-            # Código QR de Trazabilidad vectorial 100 % K puro para el Maquinista
+            # Código QR de Trazabilidad vectorial 100 % K puro en área Slug (fuera de BleedBox)
             if job_id:
                 try:
                     from traceability_engine import embed_traceability_qr
-                    qr_sz = slug_pt * 0.75
-                    qr_rect = pymupdf.Rect(margin - qr_sz - 4, slug_pt / 2 - qr_sz / 2, margin - 4, slug_pt / 2 + qr_sz / 2)
+                    pad = min(2.0 / unit, slug_pt * 0.1)
+                    qr_sz = max(4.0 / unit, min(slug_pt * 0.78, slug_pt - 2 * pad))
+                    qr_x0 = pad
+                    qr_y0 = max(pad, (slug_pt - qr_sz) / 2)
+                    qr_rect = pymupdf.Rect(qr_x0, qr_y0, qr_x0 + qr_sz, qr_y0 + qr_sz)
                     embed_traceability_qr(sp, qr_rect, job_id=job_id, base_url=base_url)
                 except Exception:
                     pass

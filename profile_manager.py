@@ -13,6 +13,7 @@ import copy
 import json
 import math
 import re
+import threading
 from pdf_utils import atomic_output
 import uuid
 from datetime import datetime
@@ -22,6 +23,7 @@ from typing import Dict, Any, List, Optional
 BASE_DIR = Path(__file__).parent
 CUSTOM_PROFILES_FILE = BASE_DIR / "custom_profiles.json"
 STANDARD_PROFILES_FILE = BASE_DIR / "IntelliPrint_perfiles_v1.json"
+_PROFILES_LOCK = threading.Lock()
 
 DEFAULT_BUILTIN_PROFILES = [
     {
@@ -179,10 +181,11 @@ def import_custom_profiles(profiles):
     ids = [p["id"] for p in incoming]
     if len(ids) != len(set(ids)):
         raise ValueError("Hay identificadores duplicados en la importacion.")
-    current = load_custom_profiles()
-    current_ids = {p["id"] for p in current}
-    additions = [p for p in incoming if p["id"] not in current_ids]
-    save_custom_profiles_to_disk(current + additions)
+    with _PROFILES_LOCK:
+        current = load_custom_profiles()
+        current_ids = {p["id"] for p in current}
+        additions = [p for p in incoming if p["id"] not in current_ids]
+        save_custom_profiles_to_disk(current + additions)
     return {"status": "success", "imported": len(additions), "total_custom": len(current) + len(additions)}
 
 
@@ -203,9 +206,11 @@ def get_profile_by_id(profile_id: str) -> Dict[str, Any]:
 
 
 def _numeric_value(data: Dict[str, Any], *keys: str, default):
-    """Keep explicit zero values; only skip missing or empty fields."""
+    """Keep explicit zero values; reject booleans passed in numeric profile fields."""
     for key in keys:
         value = data.get(key)
+        if isinstance(value, bool):
+            raise ValueError(f"El campo numérico '{key}' no acepta booleanos.")
         if value is not None and value != "":
             return value
     return default
@@ -234,50 +239,53 @@ def create_custom_profile(data: Dict[str, Any]) -> Dict[str, Any]:
         "created_at": datetime.now().strftime("%d/%m/%Y %H:%M")
     }
 
-    current = load_custom_profiles()
-    new_profile = validate_custom_profile(new_profile)
-    current.append(new_profile)
-    save_custom_profiles_to_disk(current)
+    with _PROFILES_LOCK:
+        current = load_custom_profiles()
+        new_profile = validate_custom_profile(new_profile)
+        current.append(new_profile)
+        save_custom_profiles_to_disk(current)
     return new_profile
 
 
 def update_custom_profile(profile_id: str, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Actualiza los parámetros de un perfil personalizado existente."""
-    current = load_custom_profiles()
-    target_idx = None
-    for idx, p in enumerate(current):
-        if p["id"] == profile_id:
-            target_idx = idx
-            break
+    with _PROFILES_LOCK:
+        current = load_custom_profiles()
+        target_idx = None
+        for idx, p in enumerate(current):
+            if p["id"] == profile_id:
+                target_idx = idx
+                break
 
-    if target_idx is None:
-        return None
+        if target_idx is None:
+            return None
 
-    p = current[target_idx]
-    p["name"] = data.get("name", p["name"]).strip()
-    p["destination"] = data.get("destination", p["destination"]).strip()
-    p["target_dpi"] = int(_numeric_value(data, "target_dpi", "dpi", default=p["target_dpi"]))
-    p["min_bleed_mm"] = float(_numeric_value(data, "min_bleed_mm", "bleed_mm", default=p["min_bleed_mm"]))
-    p["max_tac"] = int(_numeric_value(data, "max_tac", "tac_limit", "tac", default=p["max_tac"]))
-    p["min_hairline_pt"] = float(_numeric_value(data, "min_hairline_pt", "hairline_pt", default=p["min_hairline_pt"]))
-    p["safety_margin_mm"] = float(_numeric_value(data, "safety_margin_mm", "safety_margin", default=p["safety_margin_mm"]))
-    p["color_family"] = data.get("color_family", p["color_family"])
-    p["allow_spot_colors"] = data.get("allow_spot_colors", p["allow_spot_colors"])
-    p["require_fonts_embedded"] = data.get("require_fonts_embedded", p["require_fonts_embedded"])
-    p["updated_at"] = datetime.now().strftime("%d/%m/%Y %H:%M")
+        p = current[target_idx]
+        p["name"] = data.get("name", p["name"]).strip()
+        p["destination"] = data.get("destination", p["destination"]).strip()
+        p["target_dpi"] = int(_numeric_value(data, "target_dpi", "dpi", default=p["target_dpi"]))
+        p["min_bleed_mm"] = float(_numeric_value(data, "min_bleed_mm", "bleed_mm", default=p["min_bleed_mm"]))
+        p["max_tac"] = int(_numeric_value(data, "max_tac", "tac_limit", "tac", default=p["max_tac"]))
+        p["min_hairline_pt"] = float(_numeric_value(data, "min_hairline_pt", "hairline_pt", default=p["min_hairline_pt"]))
+        p["safety_margin_mm"] = float(_numeric_value(data, "safety_margin_mm", "safety_margin", default=p["safety_margin_mm"]))
+        p["color_family"] = data.get("color_family", p["color_family"])
+        p["allow_spot_colors"] = data.get("allow_spot_colors", p["allow_spot_colors"])
+        p["require_fonts_embedded"] = data.get("require_fonts_embedded", p["require_fonts_embedded"])
+        p["updated_at"] = datetime.now().strftime("%d/%m/%Y %H:%M")
 
-    p = validate_custom_profile(p)
-    current[target_idx] = p
-    save_custom_profiles_to_disk(current)
-    return p
+        p = validate_custom_profile(p)
+        current[target_idx] = p
+        save_custom_profiles_to_disk(current)
+        return p
 
 
 def delete_custom_profile(profile_id: str) -> bool:
     """Elimina un perfil personalizado."""
-    current = load_custom_profiles()
-    filtered = [p for p in current if p["id"] != profile_id]
-    if len(filtered) != len(current):
-        save_custom_profiles_to_disk(filtered)
-        return True
-    return False
+    with _PROFILES_LOCK:
+        current = load_custom_profiles()
+        filtered = [p for p in current if p["id"] != profile_id]
+        if len(filtered) != len(current):
+            save_custom_profiles_to_disk(filtered)
+            return True
+        return False
 

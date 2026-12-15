@@ -794,8 +794,9 @@ def submit_client_decision(
     }
 
 
-# Inicialización automática al cargar el módulo
-try:
-    init_auth_db()
-except Exception:
-    pass
+# Inicialización automática local al cargar el módulo (evitar bloqueo en arranque si Postgres remoto tarda)
+if not is_postgres_configured():
+    try:
+        init_auth_db()
+    except Exception:
+        pass

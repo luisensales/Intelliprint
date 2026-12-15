@@ -50,7 +50,7 @@ def resolve_color_space(reference, resources, seen=()):
                 raise ValueError('El perfil ICCBased no coincide con sus canales declarados.')
             return device, None
         if family == 'Indexed' and len(reference) >= 2:
-            return resolve_color_space(reference[1], resources, seen)
+            return 'Indexed', None
         if family == 'Separation':
             return family, str(reference[1]).lstrip('/')
         if family == 'DeviceN':
@@ -89,7 +89,8 @@ def minimum_scale(matrix):
 def new_graphics_state(page=None):
     unit = float(page.obj.get('/UserUnit', 1)) if page is not None else 1.
     return dict(op=False, OP=False, OPM=0, fill_cs=('DeviceGray', None),
-                stroke_cs=('DeviceGray', None), fill_color=(0.,), stroke_color=(0.,),
+                stroke_cs=('DeviceGray', None), fill_cs_name=None, stroke_cs_name=None,
+                fill_color=(0.,), stroke_color=(0.,),
                 text_render_mode=0, font_size=0., font_name='', line_width=1.,
                 ctm=(unit, 0., 0., unit, 0., 0.), ctm_scale=unit, text_linear=IDENTITY)
 
@@ -163,11 +164,13 @@ class GraphicsState:
             component = 'fill' if operator.islower() else 'stroke'
             family = {'g': 'DeviceGray', 'rg': 'DeviceRGB', 'k': 'DeviceCMYK'}[operator.lower()]
             state[component + '_cs'] = family, None
+            state[component + '_cs_name'] = None
             state[component + '_color'] = tuple(float(v) for v in operands)
         elif operator in ('cs', 'CS') and operands:
             component = 'fill' if operator == 'cs' else 'stroke'
             space = resolve_color_space(operands[0], resources)
             state[component + '_cs'] = space
+            state[component + '_cs_name'] = operands[0] if isinstance(operands[0], pikepdf.Name) else None
             state[component + '_color'] = initial_color(space)
         elif operator in ('sc', 'scn', 'SC', 'SCN'):
             component = 'fill' if operator.islower() else 'stroke'

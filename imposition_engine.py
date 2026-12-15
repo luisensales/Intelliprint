@@ -1274,24 +1274,23 @@ def render_imposition_preview_image(
             _preview_mode=True,
         )
 
-        doc = pymupdf.open(str(temp_out))
-        total_pages = len(doc)
-        target_idx = max(0, min(int(page) - 1, total_pages - 1))
-        indices_to_render = list(range(min(total_pages, 8)))
-        if target_idx not in indices_to_render:
-            indices_to_render.append(target_idx)
+        with pymupdf.open(str(temp_out)) as doc:
+            total_pages = len(doc)
+            target_idx = max(0, min(int(page) - 1, total_pages - 1))
+            indices_to_render = list(range(min(total_pages, 8)))
+            if target_idx not in indices_to_render:
+                indices_to_render.append(target_idx)
 
-        rendered_pages: Dict[int, bytes] = {}
-        for idx in indices_to_render:
-            page_obj = doc[idx]
-            zoom = bounded_render_dpi(page_obj.rect, dpi) / 72.0
-            mat = pymupdf.Matrix(zoom, zoom)
-            pix = page_obj.get_pixmap(matrix=mat, alpha=False)
-            rendered_pages[idx + 1] = pix.tobytes(output="jpeg")
-            del pix
+            rendered_pages: Dict[int, bytes] = {}
+            for idx in indices_to_render:
+                page_obj = doc[idx]
+                zoom = bounded_render_dpi(page_obj.rect, dpi) / 72.0
+                mat = pymupdf.Matrix(zoom, zoom)
+                pix = page_obj.get_pixmap(matrix=mat, alpha=False)
+                rendered_pages[idx + 1] = pix.tobytes(output="jpeg")
+                del pix
 
         img_bytes = rendered_pages[target_idx + 1]
-        doc.close()
         release_pdf_memory()
 
         if cache_key is not None:

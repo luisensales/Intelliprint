@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 import secrets
 import string
+import threading
 from typing import Any, Dict, List, Optional, Set
 
 import pymupdf
@@ -26,6 +27,7 @@ import pymupdf
 from auth_manager import get_db_cache_key, get_db_connection, init_auth_db
 
 _INITIALIZED_FP_KEYS: Set[str] = set()
+_FP_INIT_LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -155,6 +157,14 @@ def init_fp_db(db_path: Optional[Path] = None, force: bool = False) -> None:
     cache_key = get_db_cache_key(db_path)
     if not force and cache_key and cache_key in _INITIALIZED_FP_KEYS:
         return
+    with _FP_INIT_LOCK:
+        cache_key = get_db_cache_key(db_path)
+        if not force and cache_key and cache_key in _INITIALIZED_FP_KEYS:
+            return
+        _init_fp_db_locked(db_path, force=force)
+
+
+def _init_fp_db_locked(db_path: Optional[Path] = None, force: bool = False) -> None:
     init_auth_db(db_path, force=force)
     with get_db_connection(db_path) as conn:
         conn.execute("""
@@ -431,7 +441,7 @@ def _collect_decisions_timeline(job_data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _evaluate_expected_rules(job_data: Dict[str, Any], expected_rules: Optional[List[str]]) -> Optional[Dict[str, Any]]:
-    """Evaluate teacher-selected expected rules against final findings and rules_evaluated."""
+    """Evaluate teacher-selected expected rules against final findings, rules_evaluated, and vector color stats."""
     rules = normalize_expected_rules(expected_rules)
     if not rules:
         return None
@@ -440,19 +450,46 @@ def _evaluate_expected_rules(job_data: Dict[str, Any], expected_rules: Optional[
     for f in final_findings:
         if not isinstance(f, dict):
             continue
-        if f.get("severity") in ("ERROR", "WARNING"):
+        sev = str(f.get("severity", f.get("type", "")) or "").strip().upper()
+        if sev in ("ERROR", "WARNING", "CRITICAL", "FATAL"):
             for key in ("rule_id", "type"):
                 val = str(f.get(key) or "").strip().upper()
                 if val:
                     active_rule_ids.add(val)
 
-    rules_eval = ((job_data.get("job_summary") or {}).get("rules_evaluated") or {})
+    summary = job_data.get("job_summary") or {}
+    rules_eval = summary.get("rules_evaluated") or {}
+    vec_stats = summary.get("rgb_vector_stats") or {}
+    has_rgb_vectors = (
+        str(summary.get("required_color_family") or "").upper() == "CMYK"
+        and (int(vec_stats.get("rgb_text_ops") or 0) > 0 or int(vec_stats.get("rgb_vector_ops") or 0) > 0)
+    )
+    graphics_unverified = (
+        "GRAPHICS_NOT_VERIFIED" in active_rule_ids
+        or str(rules_eval.get("GRAPHICS_NOT_VERIFIED") or "").strip().upper() == "FAIL"
+    )
+    tac_unmeasured = (
+        "TAC_NOT_MEASURED" in active_rule_ids
+        or str(rules_eval.get("TAC_NOT_MEASURED") or "").strip().upper() == "FAIL"
+    )
+
     passed_rules: List[str] = []
     pending_rules: List[str] = []
     details: List[Dict[str, Any]] = []
     for rid in rules:
         eval_state = str(rules_eval.get(rid) or "").strip().upper()
-        failed = (rid in active_rule_ids) or (eval_state == "FAIL")
+        failed = (rid in active_rule_ids) or (eval_state in ("FAIL", "NOT_VERIFIED"))
+        if rid == "SOURCE_COLOR_DIAGNOSTIC" and has_rgb_vectors:
+            failed = True
+        elif rid == "SPOT_COLOR_NOT_ALLOWED" and (
+            "PANTONE_OVERPRINT" in active_rule_ids or "VARNISH_KNOCKOUT" in active_rule_ids
+        ):
+            failed = True
+        elif rid == "MAX_INK_COVERAGE" and tac_unmeasured:
+            failed = True
+        elif rid in ("BLACK_TEXT_KNOCKOUT_100", "WHITE_OVERPRINT", "HAIRLINE_DETECTED") and graphics_unverified:
+            failed = True
+
         if failed:
             pending_rules.append(rid)
         else:
@@ -843,6 +880,12 @@ def submit_job_for_assignment(
             raise ValueError("Esta práctica está cerrada y no admite nuevas entregas.")
 
         meta = job_data.get("job_meta", {}) if isinstance(job_data.get("job_meta"), dict) else {}
+        job_profile = str(meta.get("profile_id") or "").strip()
+        target_profile = str(asg.get("target_profile") or "").strip()
+        if target_profile and job_profile and job_profile != target_profile:
+            raise ValueError(
+                f"El trabajo fue analizado con el perfil '{job_profile}', pero esta práctica exige '{target_profile}'."
+            )
         decisions_check = _collect_decisions_timeline(job_data)
         used_batch = bool(
             decisions_check.get("used_batch_fix")

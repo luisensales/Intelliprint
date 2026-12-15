@@ -187,52 +187,55 @@ def convert_rgb_images_to_cmyk(
         result["errors"].append(f"No se pudo abrir el PDF con pikepdf: {e}")
         return result
 
-    for xref in rgb_xrefs:
-        try:
-            tmp_doc = pymupdf.open(str(pdf_path))
-            img_info = tmp_doc.extract_image(xref)
+    tmp_doc = None
+    try:
+        tmp_doc = pymupdf.open(str(pdf_path))
+        for xref in rgb_xrefs:
+            try:
+                img_info = tmp_doc.extract_image(xref)
+
+                raw_bytes = img_info.get("image")
+                if not raw_bytes:
+                    del img_info
+                    result["images_skipped"] += 1
+                    continue
+
+                cmyk_bytes, w, h = _image_to_cmyk_bytes(raw_bytes, transform)
+                del raw_bytes, img_info
+
+                obj = pike_doc.get_object(xref, 0)
+                if obj.get("/ImageMask"):
+                    result["images_skipped"] += 1
+                    continue
+                obj.write(cmyk_bytes, filter=pikepdf.Name("/DCTDecode"))
+                del cmyk_bytes
+                obj["/Width"] = w
+                obj["/Height"] = h
+                obj["/ColorSpace"] = pikepdf.Name("/DeviceCMYK")
+                obj["/BitsPerComponent"] = 8
+                obj["/Decode"] = pikepdf.Array([1, 0, 1, 0, 1, 0, 1, 0])
+
+                # Se conserva /SMask y /Mask cuando es stream; los Color Key Masks (Array RGB de 6 elems)
+                # son inválidos tras convertir a DeviceCMYK (4 canales).
+                if isinstance(obj.get("/Mask"), pikepdf.Array):
+                    del obj["/Mask"]
+                for key in ["/DecodeParms", "/Intent", "/Alternates"]:
+                    try:
+                        del obj[key]
+                    except KeyError:
+                        pass
+
+                result["images_converted"] += 1
+                release_pdf_memory()
+
+            except Exception as e:
+                err_msg = f"xref {xref}: {e}"
+                result["errors"].append(err_msg)
+                traceback.print_exc()
+                result["images_skipped"] += 1
+    finally:
+        if tmp_doc is not None:
             tmp_doc.close()
-            del tmp_doc
-
-            raw_bytes = img_info.get("image")
-            if not raw_bytes:
-                del img_info
-                result["images_skipped"] += 1
-                continue
-
-            cmyk_bytes, w, h = _image_to_cmyk_bytes(raw_bytes, transform)
-            del raw_bytes, img_info
-
-            obj = pike_doc.get_object(xref, 0)
-            if obj.get("/ImageMask"):
-                result["images_skipped"] += 1
-                continue
-            obj.write(cmyk_bytes, filter=pikepdf.Name("/DCTDecode"))
-            del cmyk_bytes
-            obj["/Width"] = w
-            obj["/Height"] = h
-            obj["/ColorSpace"] = pikepdf.Name("/DeviceCMYK")
-            obj["/BitsPerComponent"] = 8
-            obj["/Decode"] = pikepdf.Array([1, 0, 1, 0, 1, 0, 1, 0])
-
-            # Se conserva /SMask y /Mask cuando es stream; los Color Key Masks (Array RGB de 6 elems)
-            # son inválidos tras convertir a DeviceCMYK (4 canales).
-            if isinstance(obj.get("/Mask"), pikepdf.Array):
-                del obj["/Mask"]
-            for key in ["/DecodeParms", "/Intent", "/Alternates"]:
-                try:
-                    del obj[key]
-                except KeyError:
-                    pass
-
-            result["images_converted"] += 1
-            release_pdf_memory()
-
-        except Exception as e:
-            err_msg = f"xref {xref}: {e}"
-            result["errors"].append(err_msg)
-            traceback.print_exc()
-            result["images_skipped"] += 1
 
     try:
         with atomic_output(output_path) as temporary:
@@ -344,8 +347,54 @@ def _is_rgb_shading_cs(cs_obj) -> bool:
     return False
 
 
+def _can_convert_rgb_shading_function(fn_obj, seen_fns=None, depth: int = 0) -> bool:
+    """Validate recursively whether an RGB Shading function tree can be converted cleanly without partial mutation."""
+    if fn_obj is None or depth > 30:
+        return False
+    if seen_fns is None:
+        seen_fns = set()
+    if isinstance(fn_obj, pikepdf.Array) and len(fn_obj) == 3:
+        # Three scalar 1-in-1-out linear Type 2 functions [fnR, fnG, fnB]
+        for comp_fn in fn_obj:
+            if not isinstance(comp_fn, pikepdf.Dictionary) or int(comp_fn.get("/FunctionType", -1)) != 2:
+                return False
+            for k in ("/C0", "/C1"):
+                arr = comp_fn.get(k)
+                if arr is not None and len(arr) != 1:
+                    return False
+        return True
+    if not isinstance(fn_obj, (pikepdf.Dictionary, pikepdf.Stream)):
+        return False
+    identity = getattr(fn_obj, "objgen", None)
+    if identity is not None and identity != (0, 0):
+        if identity in seen_fns:
+            return True
+        seen_fns.add(identity)
+    fn_type = int(fn_obj.get("/FunctionType", -1))
+    if fn_type == 2:
+        c0 = fn_obj.get("/C0")
+        c1 = fn_obj.get("/C1")
+        return (c0 is None or len(c0) == 3) and (c1 is None or len(c1) == 3)
+    if fn_type == 3:
+        funcs = fn_obj.get("/Functions")
+        return isinstance(funcs, pikepdf.Array) and bool(funcs) and all(
+            _can_convert_rgb_shading_function(sub, seen_fns, depth + 1) for sub in funcs
+        )
+    if fn_type == 0 and isinstance(fn_obj, pikepdf.Stream):
+        bps = int(fn_obj.get("/BitsPerSample", 8))
+        rng = fn_obj.get("/Range")
+        if bps not in (8, 16) or (rng is not None and len(rng) != 6):
+            return False
+        raw = bytes(fn_obj.read_bytes())
+        step = 3 * (bps // 8)
+        return bool(raw) and len(raw) % step == 0
+    return False
+
+
 def _convert_rgb_shading_function(fn_obj, converter: "_RgbColorConverter", seen_fns=None, depth: int = 0) -> bool:
-    """Convert RGB outputs of PDF Shading functions (Type 0, 2, 3) to 4-channel CMYK."""
+    """Convert RGB outputs of PDF Shading functions (Type 0, 2, 3 or 3-tuple Type 2) to 4-channel CMYK."""
+    if depth == 0 and not _can_convert_rgb_shading_function(fn_obj):
+        return False
     if fn_obj is None or depth > 30:
         return False
     if seen_fns is None:
@@ -368,13 +417,18 @@ def _convert_rgb_shading_function(fn_obj, converter: "_RgbColorConverter", seen_
         c1_rgb = tuple(float(v) for v in c1) if c1 is not None else (1.0, 1.0, 1.0)
         fn_obj["/C0"] = pikepdf.Array(converter.convert(c0_rgb)[0])
         fn_obj["/C1"] = pikepdf.Array(converter.convert(c1_rgb)[0])
+        if "/Range" in fn_obj and len(fn_obj["/Range"]) == 6:
+            fn_obj["/Range"] = pikepdf.Array([0, 1, 0, 1, 0, 1, 0, 1])
         return True
 
     if fn_type == 3:
         funcs = fn_obj.get("/Functions")
         if not isinstance(funcs, pikepdf.Array) or not funcs:
             return False
-        return all(_convert_rgb_shading_function(sub, converter, seen_fns, depth + 1) for sub in funcs)
+        ok = all(_convert_rgb_shading_function(sub, converter, seen_fns, depth + 1) for sub in funcs)
+        if ok and "/Range" in fn_obj and len(fn_obj["/Range"]) == 6:
+            fn_obj["/Range"] = pikepdf.Array([0, 1, 0, 1, 0, 1, 0, 1])
+        return ok
 
     if fn_type == 0 and isinstance(fn_obj, pikepdf.Stream):
         bps = int(fn_obj.get("/BitsPerSample", 8))
@@ -447,7 +501,26 @@ def _convert_pdf_rgb_shadings(pdf: pikepdf.Pdf, converter: "_RgbColorConverter")
             if sh_type not in (1, 2, 3):
                 continue
             if _is_rgb_shading_cs(sh.get("/ColorSpace")) and "/Function" in sh:
-                if _convert_rgb_shading_function(sh["/Function"], converter, seen_fns=seen_fns):
+                fn_entry = sh["/Function"]
+                converted_fn = False
+                if isinstance(fn_entry, pikepdf.Array) and _can_convert_rgb_shading_function(fn_entry):
+                    c0_rgb = tuple(float((cf.get("/C0") or [0.0])[0]) for cf in fn_entry)
+                    c1_rgb = tuple(float((cf.get("/C1") or [1.0])[0]) for cf in fn_entry)
+                    sh["/Function"] = pikepdf.Dictionary({
+                        "/FunctionType": 2,
+                        "/Domain": pikepdf.Array([0, 1]),
+                        "/N": 1,
+                        "/C0": pikepdf.Array(converter.convert(c0_rgb)[0]),
+                        "/C1": pikepdf.Array(converter.convert(c1_rgb)[0]),
+                    })
+                    converted_fn = True
+                elif _convert_rgb_shading_function(fn_entry, converter, seen_fns=seen_fns):
+                    converted_fn = True
+
+                if converted_fn:
+                    bg = sh.get("/Background")
+                    if isinstance(bg, pikepdf.Array) and len(bg) == 3:
+                        sh["/Background"] = pikepdf.Array(converter.convert(tuple(float(v) for v in bg))[0])
                     sh["/ColorSpace"] = pikepdf.Name.DeviceCMYK
                     shadings_converted += 1
                     modified_pages.add(page_idx)
@@ -519,7 +592,11 @@ def convert_rgb_vectors_to_cmyk(
                         orig_fill = [float(v) for v in state["fill_color"][:3]]
                         cmyk_fill, kind = converter.convert(tuple(orig_fill))
                         before.append((cmyk_fill, pikepdf.Operator("k")))
-                        after.append((orig_fill, pikepdf.Operator("rg")))
+                        if state.get("fill_cs_name"):
+                            after.append(([state["fill_cs_name"]], pikepdf.Operator("cs")))
+                            after.append((orig_fill, pikepdf.Operator("scn")))
+                        else:
+                            after.append((orig_fill, pikepdf.Operator("rg")))
                         result[kind + "_ops"] += 1
                         converted_any = True
                         if overprint_black_text and is_text and kind == "pure_k" and not state["op"]:
@@ -529,7 +606,11 @@ def convert_rgb_vectors_to_cmyk(
                         orig_stroke = [float(v) for v in state["stroke_color"][:3]]
                         cmyk_stroke, kind = converter.convert(tuple(orig_stroke))
                         before.append((cmyk_stroke, pikepdf.Operator("K")))
-                        after.append((orig_stroke, pikepdf.Operator("RG")))
+                        if state.get("stroke_cs_name"):
+                            after.append(([state["stroke_cs_name"]], pikepdf.Operator("CS")))
+                            after.append((orig_stroke, pikepdf.Operator("SCN")))
+                        else:
+                            after.append((orig_stroke, pikepdf.Operator("RG")))
                         result[kind + "_ops"] += 1
                         converted_any = True
 

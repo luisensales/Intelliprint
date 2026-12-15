@@ -614,6 +614,107 @@ class DeepRegressionTests(unittest.TestCase):
             self.assertEqual(len(shadings.SH2.Function.Range), 8)
             self.assertEqual(len(bytes(shadings.SH2.Function.read_bytes())), 8)
 
+    def test_audit_safety_margin_rotate_indexed_shading_bg_qr_and_profiles(self):
+        import color_converter
+        import geometry_fixer
+        import issue_viewer
+        import pdf_graphics
+        import profile_manager
+
+        from preflight_engine import IntelliPrintEngine
+        engine = IntelliPrintEngine()
+        # 1. SAFETY_MARGIN_TRIMBOX on Rotate=90 must not double-rotate in issue_viewer
+        rot_pdf = self.root / 'safety_rot90.pdf'
+        with pikepdf.new() as pdf:
+            pg = pdf.add_blank_page(page_size=(200, 300))
+            pg.Rotate = 90
+            pg.Resources = pikepdf.Dictionary(
+                Font=pikepdf.Dictionary(F1=pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Helvetica))
+            )
+            # Word near bottom-left in unrotated coordinates -> edge text in rotated page
+            pg.Contents = pdf.make_stream(b'BT /F1 12 Tf 4 150 Td (BORDE) Tj ET')
+            pdf.save(rot_pdf)
+
+        rot_rep = engine.run_preflight(str(rot_pdf), 'OFFSET_300')
+        sm_findings = [f for f in rot_rep.get('findings', []) if f.get('rule_id') == 'SAFETY_MARGIN_TRIMBOX']
+        self.assertTrue(sm_findings, f'Expected SAFETY_MARGIN_TRIMBOX on rotated page, got {rot_rep.get("findings")}')
+        sm_idx = rot_rep['findings'].index(sm_findings[0])
+        rot_rep.setdefault('job_meta', {})['job_id'] = 'rot_sm'
+        inspected = issue_viewer.inspect_finding(str(rot_pdf), rot_rep, sm_idx)
+        self.assertEqual(inspected['location_status'], 'exact')
+        reg = inspected['regions'][0]
+        # Rotate=90 rotates unrotated left edge (x~4, mid y) -> top edge in visual space (small y < 0.15)
+        self.assertLess(reg['y'], 0.25, f'Expected top-edge region on Rotate=90 page without double rotation, got {reg}')
+
+        # 2. /Indexed colorspace must NOT unwrap index 0 as raw DeviceGray 0 g (false BLACK_TEXT_KNOCKOUT_100)
+        idx_pdf = self.root / 'indexed_white.pdf'
+        with pikepdf.new() as pdf:
+            pg = pdf.add_blank_page(page_size=(200, 200))
+            indexed_cs = pikepdf.Array([pikepdf.Name.Indexed, pikepdf.Name.DeviceGray, 1, pikepdf.String(b'\xff\x00')])
+            pg.Resources = pikepdf.Dictionary(
+                ColorSpace=pikepdf.Dictionary(CS1=indexed_cs),
+                Font=pikepdf.Dictionary(F1=pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Helvetica)),
+            )
+            pg.Contents = pdf.make_stream(b'/CS1 cs 0 scn BT /F1 12 Tf 40 100 Td (BLANCO) Tj ET')
+            pdf.save(idx_pdf)
+        idx_rep = engine.run_preflight(str(idx_pdf), 'OFFSET_300')
+        ko_findings = [f for f in idx_rep.get('findings', []) if f.get('rule_id') == 'BLACK_TEXT_KNOCKOUT_100']
+        self.assertEqual(ko_findings, [], 'Indexed palette index 0 (white) must not trigger BLACK_TEXT_KNOCKOUT_100')
+        with pikepdf.open(idx_pdf) as pdoc:
+            self.assertEqual(pdf_graphics.resolve_color_space(pikepdf.Name('/CS1'), pdoc.pages[0].Resources)[0], 'Indexed')
+
+        # 3. RGB Shading with /Range (6) + /Background (3) updates both to 4 channels CMYK cleanly
+        bg_pdf = self.root / 'rgb_grad_bg.pdf'
+        bg_out = self.root / 'rgb_grad_bg_out.pdf'
+        with pikepdf.new() as pdf:
+            pg = pdf.add_blank_page(page_size=(200, 200))
+            sh_bg = pikepdf.Dictionary(
+                ShadingType=2,
+                ColorSpace=pikepdf.Name.DeviceRGB,
+                Coords=pikepdf.Array([0, 0, 200, 0]),
+                Background=pikepdf.Array([1.0, 0.0, 0.0]),
+                Function=pikepdf.Dictionary(
+                    FunctionType=2,
+                    Domain=pikepdf.Array([0, 1]),
+                    Range=pikepdf.Array([0, 1, 0, 1, 0, 1]),
+                    C0=pikepdf.Array([1.0, 0.0, 0.0]),
+                    C1=pikepdf.Array([0.0, 0.0, 1.0]),
+                    N=1,
+                ),
+            )
+            pg.Resources = pikepdf.Dictionary(Shading=pikepdf.Dictionary(SB=sh_bg))
+            pg.Contents = pdf.make_stream(b'/SB sh')
+            pdf.save(bg_pdf)
+        dst_icc = Path(__file__).resolve().parent.parent / 'icc_profiles' / 'ISOcoated_v2_300_bas.icc'
+        res_bg = color_converter.convert_rgb_vectors_to_cmyk(bg_pdf, dst_icc_path=dst_icc, output_path=bg_out)
+        self.assertTrue(res_bg['success'], res_bg.get('errors'))
+        with pikepdf.open(bg_out) as bdoc:
+            out_sh = bdoc.pages[0].Resources.Shading.SB
+            self.assertEqual(len(out_sh.Background), 4)
+            self.assertEqual(len(out_sh.Function.Range), 8)
+
+        # 4. geometry_fixer respects inherited /MediaBox from parent /Pages node
+        inh_pdf = self.root / 'inherited_mb.pdf'
+        inh_out = self.root / 'inherited_mb_out.pdf'
+        with pikepdf.new() as pdf:
+            pg = pdf.add_blank_page(page_size=(300, 300))
+            pdf.Root.Pages.MediaBox = pikepdf.Array([0, 0, 300, 300])
+            del pg['/MediaBox']
+            pdf.save(inh_pdf)
+        geometry_fixer.fix_pdf_boxes_and_bleed(inh_pdf, inh_out, target_bleed_mm=3.0)
+        with pikepdf.open(inh_out) as gdoc:
+            tb = [float(v) for v in gdoc.pages[0].trimbox]
+            self.assertAlmostEqual(tb[2] - tb[0], 300.0, places=1)
+
+        # 5. profile_manager rejects booleans disguised as numeric fields
+        orig_file = profile_manager.CUSTOM_PROFILES_FILE
+        profile_manager.CUSTOM_PROFILES_FILE = self.root / 'custom_bool_test.json'
+        try:
+            with self.assertRaises(ValueError):
+                profile_manager.create_custom_profile({'name': 'BoolTest', 'max_tac': True})
+        finally:
+            profile_manager.CUSTOM_PROFILES_FILE = orig_file
+
 
 if __name__ == '__main__':
     unittest.main()

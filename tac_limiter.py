@@ -23,9 +23,10 @@ def _peak(samples):
 
 
 def _printable_clip_rect(page):
-    """Clip composite TAC measurement to BleedBox/TrimBox so outer registration marks are excluded."""
+    """Clip composite TAC measurement to BleedBox/TrimBox respecting CropBox origin and UserUnit."""
     rect = page.rect
     try:
+        cb = page.cropbox if (page.cropbox.width > 0 and page.cropbox.height > 0) else page.mediabox
         media = page.mediabox
         bleed = page.bleedbox
         trim = page.trimbox
@@ -39,7 +40,19 @@ def _printable_clip_rect(page):
         ):
             candidate = trim
         if candidate is not None:
-            inter = (candidate * page.rotation_matrix) & rect
+            unit = 1.0
+            try:
+                cb_rot = cb * page.rotation_matrix
+                if cb_rot.width > 0:
+                    ratio = float(rect.width / cb_rot.width)
+                    if math.isfinite(ratio) and ratio > 0:
+                        unit = ratio
+            except Exception:
+                pass
+            shifted = pymupdf.Rect(candidate.x0 - cb.x0, candidate.y0 - cb.y0, candidate.x1 - cb.x0, candidate.y1 - cb.y0)
+            rot = shifted * page.rotation_matrix
+            scaled = pymupdf.Rect(rot.x0 * unit, rot.y0 * unit, rot.x1 * unit, rot.y1 * unit)
+            inter = scaled & rect
             if not inter.is_empty and inter.width > 5.0 and inter.height > 5.0:
                 return inter
     except Exception:
@@ -67,10 +80,17 @@ def _clamp_cmyk_tuple(c, m, y, k, limit_frac):
     ]
 
 
-def _clamp_shading_function(fn_obj, limit_frac):
+def _clamp_shading_function(fn_obj, limit_frac, seen=None):
     clamped = 0
-    if not isinstance(fn_obj, pikepdf.Dictionary):
+    if not isinstance(fn_obj, (pikepdf.Dictionary, pikepdf.Stream)):
         return 0
+    if seen is None:
+        seen = set()
+    identity = getattr(fn_obj, "objgen", None)
+    if identity is not None and identity != (0, 0):
+        if identity in seen:
+            return 0
+        seen.add(identity)
     fn_type = int(fn_obj.get("/FunctionType", -1))
     if fn_type == 2:
         for key in ("/C0", "/C1"):
@@ -82,7 +102,38 @@ def _clamp_shading_function(fn_obj, limit_frac):
                     clamped += 1
     elif fn_type == 3 and "/Functions" in fn_obj:
         for sub in fn_obj["/Functions"]:
-            clamped += _clamp_shading_function(sub, limit_frac)
+            clamped += _clamp_shading_function(sub, limit_frac, seen)
+    elif fn_type == 0 and isinstance(fn_obj, pikepdf.Stream):
+        bps = int(fn_obj.get("/BitsPerSample", 8))
+        rng = fn_obj.get("/Range")
+        if bps in (8, 16) and (rng is None or len(rng) == 8):
+            raw = bytes(fn_obj.read_bytes())
+            step = 4 * (bps // 8)
+            if raw and len(raw) % step == 0:
+                decode = [float(v) for v in fn_obj.get("/Decode", [0.0, 1.0] * 4)]
+                if len(decode) != 8:
+                    decode = [0.0, 1.0] * 4
+                max_sample = float((1 << bps) - 1)
+                out = bytearray()
+                changed_stream = False
+                for off in range(0, len(raw), step):
+                    cmyk = []
+                    for ch in range(4):
+                        raw_val = raw[off + ch] if bps == 8 else (raw[off + 2 * ch] << 8) | raw[off + 2 * ch + 1]
+                        lo, hi = decode[2 * ch], decode[2 * ch + 1]
+                        cmyk.append(lo + (raw_val / max_sample) * (hi - lo))
+                    if sum(cmyk) > limit_frac + 1e-4:
+                        cmyk = _clamp_cmyk_tuple(*cmyk, limit_frac)
+                        changed_stream = True
+                    for v in cmyk:
+                        out.append(max(0, min(255, int(round(v * 255.0)))))
+                if changed_stream:
+                    fn_obj["/BitsPerSample"] = 8
+                    fn_obj["/Range"] = pikepdf.Array([0, 1, 0, 1, 0, 1, 0, 1])
+                    if "/Decode" in fn_obj:
+                        fn_obj["/Decode"] = pikepdf.Array([0, 1, 0, 1, 0, 1, 0, 1])
+                    fn_obj.write(bytes(out))
+                    clamped += 1
     return clamped
 
 
@@ -199,11 +250,20 @@ def limit_pdf_tac(pdf_path, output_path, max_tac_percent=300.0, include_vectors=
 
             if include_vectors:
                 seen_shadings = set()
+                seen_fns = set()
                 for _pidx, res in iter_resources(pdf):
-                    shadings = res.get("/Shading")
-                    if not isinstance(shadings, pikepdf.Dictionary):
+                    if not isinstance(res, pikepdf.Dictionary):
                         continue
-                    for sh in shadings.values():
+                    candidates = []
+                    shadings = res.get("/Shading")
+                    if isinstance(shadings, pikepdf.Dictionary):
+                        candidates.extend(shadings.values())
+                    patterns = res.get("/Pattern")
+                    if isinstance(patterns, pikepdf.Dictionary):
+                        for pat in patterns.values():
+                            if isinstance(pat, (pikepdf.Dictionary, pikepdf.Stream)) and int(pat.get("/PatternType", 0)) == 2 and "/Shading" in pat:
+                                candidates.append(pat["/Shading"])
+                    for sh in candidates:
                         if not isinstance(sh, pikepdf.Dictionary):
                             continue
                         if sh.objgen != (0, 0):
@@ -211,9 +271,9 @@ def limit_pdf_tac(pdf_path, output_path, max_tac_percent=300.0, include_vectors=
                                 continue
                             seen_shadings.add(sh.objgen)
                         if _is_cmyk_shading_cs(sh.get("/ColorSpace")) and "/Function" in sh:
-                            vectors_clamped += _clamp_shading_function(sh["/Function"], limit_frac)
+                            vectors_clamped += _clamp_shading_function(sh["/Function"], limit_frac, seen=seen_fns)
 
-                for page in pdf.pages:
+                for page_idx, page in enumerate(pdf.pages, 1):
                     def clamp_vec_op(operands, op, state, _res):
                         nonlocal vectors_clamped
                         fill, stroke = painting_components(op, operands, state)
@@ -225,21 +285,31 @@ def limit_pdf_tac(pdf_path, output_path, max_tac_percent=300.0, include_vectors=
                             if sum(orig) > limit_frac + 1e-4:
                                 clamped_vals = _clamp_cmyk_tuple(*orig, limit_frac)
                                 before.append((clamped_vals, pikepdf.Operator("k")))
-                                after.append((orig, pikepdf.Operator("k")))
+                                if state.get("fill_cs_name"):
+                                    after.append(([state["fill_cs_name"]], pikepdf.Operator("cs")))
+                                    after.append((orig, pikepdf.Operator("scn")))
+                                else:
+                                    after.append((orig, pikepdf.Operator("k")))
                                 vectors_clamped += 1
                         if stroke and state["stroke_cs"][0] == "DeviceCMYK" and len(state["stroke_color"]) >= 4:
                             orig = [float(v) for v in state["stroke_color"][:4]]
                             if sum(orig) > limit_frac + 1e-4:
                                 clamped_vals = _clamp_cmyk_tuple(*orig, limit_frac)
                                 before.append((clamped_vals, pikepdf.Operator("K")))
-                                after.append((orig, pikepdf.Operator("K")))
+                                if state.get("stroke_cs_name"):
+                                    after.append(([state["stroke_cs_name"]], pikepdf.Operator("CS")))
+                                    after.append((orig, pikepdf.Operator("SCN")))
+                                else:
+                                    after.append((orig, pikepdf.Operator("K")))
                                 vectors_clamped += 1
                         return before, after
 
                     try:
                         rewrite_page_graphics(pdf, page, clamp_vec_op)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        errors.append(f"vector page {page_idx}: {exc}")
+                if errors:
+                    raise ValueError("; ".join(errors))
 
             if clamped or vectors_clamped:
                 pdf.save(temporary)

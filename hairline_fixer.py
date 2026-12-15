@@ -74,7 +74,7 @@ def fix_hairlines(
                             return [], []
                         effective_w = raw_w * scale
                         if effective_w < float(hairline_threshold) - 1e-6:
-                            needed_raw = round(float(target_width) / scale, 4)
+                            needed_raw = max(1e-6, math.ceil((float(target_width) / scale) * 1e6) / 1e6)
                             orig_raw = round(raw_w, 6)
                             page_fixed[0] += 1
                             return (
@@ -110,7 +110,7 @@ def fix_hairlines(
         }
 
     return {
-        "success": True,
+        "success": len(errors) == 0,
         "pages_modified": pages_modified,
         "lines_fixed": lines_fixed,
         "errors": errors,

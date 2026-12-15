@@ -151,28 +151,26 @@ def validate_pdf_gwg(
     job_data = job_data or {}
 
     checks: List[Dict[str, Any]] = []
-    doc = pymupdf.open(str(pdf_file))
-    total_pages = len(doc)
+    with pymupdf.open(str(pdf_file)) as doc:
+        total_pages = len(doc)
 
-    # 1. COMPROBACIÓN: ESTRUCTURA Y CAJAS DE PÁGINA (GEOMETRY & BOXES)
-    _check_geometry_and_boxes(doc, std, checks, job_data=job_data)
+        # 1. COMPROBACIÓN: ESTRUCTURA Y CAJAS DE PÁGINA (GEOMETRY & BOXES)
+        _check_geometry_and_boxes(doc, std, checks, job_data=job_data)
 
-    # 2. COMPROBACIÓN: INTENCIÓN DE SALIDA Y PERFILES (OUTPUTINTENT & COLOR)
-    _check_output_intent_and_color(doc, std, job_data, checks)
+        # 2. COMPROBACIÓN: INTENCIÓN DE SALIDA Y PERFILES (OUTPUTINTENT & COLOR)
+        _check_output_intent_and_color(doc, std, job_data, checks)
 
-    # 3. COMPROBACIÓN: TIPOGRAFÍA Y FUENTES (FONTS & EMBEDDING)
-    _check_fonts_embedding(doc, std, checks)
+        # 3. COMPROBACIÓN: TIPOGRAFÍA Y FUENTES (FONTS & EMBEDDING)
+        _check_fonts_embedding(doc, std, checks)
 
-    # 4. COMPROBACIÓN: IMÁGENES Y RESOLUCIÓN (RASTER RESOLUTION & PPI)
-    _check_image_resolutions(doc, std, checks)
+        # 4. COMPROBACIÓN: IMÁGENES Y RESOLUCIÓN (RASTER RESOLUTION & PPI)
+        _check_image_resolutions(doc, std, checks)
 
-    # 5. COMPROBACIÓN: SOBREIMPRESIÓN Y BLANCO CALADO (OVERPRINT & KNOCKOUT)
-    _check_overprint_and_transparency(doc, std, checks, job_data=job_data)
+        # 5. COMPROBACIÓN: SOBREIMPRESIÓN Y BLANCO CALADO (OVERPRINT & KNOCKOUT)
+        _check_overprint_and_transparency(doc, std, checks, job_data=job_data)
 
-    # 6. COMPROBACIÓN: FILETES Y TRAZOS FINOS (HAIRLINES)
-    _check_hairlines(doc, std, checks)
-
-    doc.close()
+        # 6. COMPROBACIÓN: FILETES Y TRAZOS FINOS (HAIRLINES)
+        _check_hairlines(doc, std, checks)
 
     # Cálculo de métricas globales y dictamen de taller
     passed_count = sum(1 for c in checks if c["status"] == "PASS")
@@ -902,6 +900,8 @@ _GWG_CERT_STRINGS: Dict[str, Dict[str, Any]] = {
         "op_sign": "Firma Operador: ______________________",
         "press_title": "Jefe de Producción / Maquinista Offset:",
         "press_desc": "Aprobado para tirada en prensa según norma {std}.",
+        "press_desc_warn": "Aprobado con observaciones técnicas ({std}).",
+        "press_desc_fail": "NO APTO para prensa hasta subsanar errores ({std}).",
         "press_sign": "Visto Bueno Prensa: ___________________",
         "footer": "IntelliPrint v2.0 · Certificación conforme a directrices Ghent Workgroup (GWG) e ISO 15930 · Huella criptográfica no alterable",
         "verdict_map": {},
@@ -934,9 +934,14 @@ _GWG_CERT_STRINGS: Dict[str, Dict[str, Any]] = {
         "op_sign": "Operadore Sinadura: __________________",
         "press_title": "Ekoizpen Burua / Offset Makinista:",
         "press_desc": "Tiraldirako prestatua ({std}).",
+        "press_desc_warn": "Ohar teknikoekin onartua ({std}).",
+        "press_desc_fail": "BAZTERTUA: erroreak zuzendu arte ez inprimatu ({std}).",
         "press_sign": "Prentsa Oniritzia: ___________________",
         "footer": "IntelliPrint v2.0 · Ghent Workgroup (GWG) eta ISO 15930 irizpideen araberako ziurtagiria · Aztarna kriptografiko aldaezina",
         "verdict_map": {
+            "CONFORME (CERTIFICADO GWG)": "EGOKIA (GWG ZIURTAGIRIA)",
+            "CONFORME CON OBSERVACIONES": "OHARREKIN ONARTUA",
+            "NO CONFORME PARA TIRO": "PRENTSARAKO EZ-EGOKIA",
             "APROBADO PARA PRODUCCIÓN": "EKOIZPENERAKO ONARTUA",
             "APROBADO CON RESERVAS": "OHARREKIN ONARTUA",
             "RECHAZADO PARA PRENSA": "PRENTSARAKO BAZTERTUA",
@@ -973,9 +978,14 @@ _GWG_CERT_STRINGS: Dict[str, Dict[str, Any]] = {
         "op_sign": "Operator Signature: __________________",
         "press_title": "Production Manager / Press Operator:",
         "press_desc": "Cleared for press under {std}.",
+        "press_desc_warn": "Approved with technical warnings ({std}).",
+        "press_desc_fail": "HOLD FOR PRESS: resolve critical errors first ({std}).",
         "press_sign": "Press Sign-off: ______________________",
         "footer": "IntelliPrint v2.0 · Certified under Ghent Workgroup (GWG) & ISO 15930 guidelines · Tamper-evident cryptographic hash",
         "verdict_map": {
+            "CONFORME (CERTIFICADO GWG)": "COMPLIANT (GWG CERTIFIED)",
+            "CONFORME CON OBSERVACIONES": "COMPLIANT WITH WARNINGS",
+            "NO CONFORME PARA TIRO": "NOT COMPLIANT FOR PRESS",
             "APROBADO PARA PRODUCCIÓN": "APPROVED FOR PRODUCTION",
             "APROBADO CON RESERVAS": "APPROVED WITH WARNINGS",
             "RECHAZADO PARA PRENSA": "REJECTED FOR PRESS",
@@ -985,6 +995,37 @@ _GWG_CERT_STRINGS: Dict[str, Dict[str, Any]] = {
         },
     },
 }
+
+
+def _pdf_safe_text(text: Any) -> str:
+    """Normalize Unicode symbols unsupported by Base-14 WinAnsi fonts so glyphs never corrupt."""
+    return (
+        str(text or "")
+        .replace("\u2265", ">=")
+        .replace("\u2264", "<=")
+        .replace("\u2022", "-")
+        .replace("\u2713", "[OK]")
+        .replace("\u2715", "[X]")
+        .replace("\u26a0", "[!]")
+    )
+
+
+def _fit_pdf_text(text: Any, max_width: float, fontname: str, fontsize: float) -> str:
+    cleaned = _pdf_safe_text(text)
+    if max_width <= 0 or not cleaned:
+        return ""
+    if pymupdf.get_text_length(cleaned, fontname=fontname, fontsize=fontsize) <= max_width:
+        return cleaned
+    ellipsis = "..."
+    lo, hi = 0, len(cleaned)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        cand = cleaned[:mid] + ellipsis
+        if pymupdf.get_text_length(cand, fontname=fontname, fontsize=fontsize) <= max_width:
+            lo = mid
+        else:
+            hi = mid - 1
+    return (cleaned[:lo] + ellipsis) if lo > 0 else ""
 
 
 def generate_gwg_certificate_pdf(
@@ -1010,140 +1051,172 @@ def generate_gwg_certificate_pdf(
     std = validation_report["standard"]
     raw_verdict = str(validation_report["overall_verdict"])
     verdict = loc["verdict_map"].get(raw_verdict.upper(), raw_verdict)
+    overall_status = str(validation_report.get("overall_status") or "").upper()
     color_type = validation_report["verdict_color"]
     stats = validation_report["stats"]
 
     # Dimensiones DIN A4 Vertical: 595.28 × 841.89 pt
     doc = pymupdf.open()
-    page = doc.new_page(width=595.28, height=841.89)
+    try:
+        page = doc.new_page(width=595.28, height=841.89)
 
-    # Paleta gráfica pericial
-    c_navy = (0.08, 0.15, 0.28)
-    c_slate = (0.35, 0.42, 0.50)
-    c_white = (1.0, 1.0, 1.0)
-    c_bg_light = (0.96, 0.97, 0.99)
-    c_border = (0.80, 0.84, 0.90)
+        # Paleta gráfica pericial
+        c_navy = (0.08, 0.15, 0.28)
+        c_slate = (0.35, 0.42, 0.50)
+        c_white = (1.0, 1.0, 1.0)
+        c_bg_light = (0.96, 0.97, 0.99)
+        c_border = (0.80, 0.84, 0.90)
 
-    if color_type == "green":
-        c_verdict_bg = (0.88, 0.96, 0.90)
-        c_verdict_fg = (0.08, 0.52, 0.20)
-        c_verdict_border = (0.30, 0.75, 0.40)
-    elif color_type == "amber":
-        c_verdict_bg = (0.98, 0.94, 0.85)
-        c_verdict_fg = (0.75, 0.45, 0.05)
-        c_verdict_border = (0.85, 0.65, 0.25)
-    else:
-        c_verdict_bg = (0.98, 0.88, 0.88)
-        c_verdict_fg = (0.75, 0.15, 0.15)
-        c_verdict_border = (0.85, 0.35, 0.35)
-
-    y = 35
-
-    # 1. ENCABEZADO OFICIAL
-    page.draw_rect(pymupdf.Rect(35, y, 560, y + 65), color=None, fill=c_navy)
-    page.insert_text(pymupdf.Point(48, y + 25), loc["header_title"], fontsize=11, color=c_white, fontname="hebo")
-    page.insert_text(pymupdf.Point(48, y + 42), loc["header_sub"], fontsize=8.5, color=(0.75, 0.82, 0.92), fontname="helv")
-    page.insert_text(pymupdf.Point(48, y + 55), f"{loc['audited_std']}: {std['name']} ({std['iso_reference']})", fontsize=7.5, color=(0.60, 0.70, 0.85), fontname="helv")
-
-    y += 75
-
-    # 2. SELLO DE DICTAMEN DE CONFORMIDAD
-    page.draw_rect(pymupdf.Rect(35, y, 560, y + 55), color=c_verdict_border, fill=c_verdict_bg, width=1.2)
-    page.insert_text(pymupdf.Point(48, y + 23), loc["verdict_title"], fontsize=8.5, color=c_verdict_fg, fontname="hebo")
-    page.insert_text(pymupdf.Point(48, y + 43), verdict, fontsize=14, color=c_verdict_fg, fontname="hebo")
-
-    # Estadísticas a la derecha del sello
-    page.insert_text(pymupdf.Point(345, y + 22), f"{loc['quality_score']}: {validation_report['score_percent']}%", fontsize=9.5, color=c_verdict_fg, fontname="hebo")
-    page.insert_text(
-        pymupdf.Point(345, y + 40),
-        f"{stats['passed']} {loc['passed_lbl']} · {stats['warnings']} {loc['warnings_lbl']} · {stats['errors']} {loc['errors_lbl']}",
-        fontsize=8.2,
-        color=c_slate,
-        fontname="helv",
-    )
-
-    y += 65
-
-    # 3. METADATOS DEL DOCUMENTO
-    page.draw_rect(pymupdf.Rect(35, y, 560, y + 55), color=c_border, fill=c_bg_light, width=0.8)
-    page.insert_text(pymupdf.Point(45, y + 18), loc["file_lbl"], fontsize=8, color=c_slate, fontname="hebo")
-    page.insert_text(pymupdf.Point(125, y + 18), str(filename)[:45], fontsize=8, color=c_navy, fontname="hebo")
-
-    page.insert_text(pymupdf.Point(360, y + 18), loc["id_lbl"], fontsize=8, color=c_slate, fontname="hebo")
-    page.insert_text(pymupdf.Point(430, y + 18), str(job_id), fontsize=8, color=c_navy, fontname="helv")
-
-    page.insert_text(pymupdf.Point(45, y + 34), loc["sha_lbl"], fontsize=8, color=c_slate, fontname="hebo")
-    page.insert_text(pymupdf.Point(125, y + 34), f"{sha256[:32]}...{sha256[-12:]}" if len(sha256) > 40 else sha256, fontsize=7.5, color=c_navy, fontname="cour")
-
-    page.insert_text(pymupdf.Point(360, y + 34), loc["date_lbl"], fontsize=8, color=c_slate, fontname="hebo")
-    page.insert_text(pymupdf.Point(450, y + 34), evaluated_at[:19].replace("T", " ") + " UTC", fontsize=7.5, color=c_navy, fontname="helv")
-
-    y += 65
-
-    # 4. TABLA PERICIAL DE EVIDENCIAS Y CONSECUENCIAS EN TALLER
-    page.draw_rect(pymupdf.Rect(35, y, 560, y + 20), color=None, fill=c_navy)
-    page.insert_text(pymupdf.Point(45, y + 14), loc["matrix_title"], fontsize=8.5, color=c_white, fontname="hebo")
-
-    y += 24
-
-    for chk in validation_report["checks"]:
-        chk_st = chk["status"]
-        if chk_st == "PASS":
-            c_icon = (0.1, 0.6, 0.2)
-            icon_txt = loc["tag_pass"]
-        elif chk_st == "WARNING":
-            c_icon = (0.8, 0.5, 0.1)
-            icon_txt = loc["tag_warn"]
+        if color_type == "green":
+            c_verdict_bg = (0.88, 0.96, 0.90)
+            c_verdict_fg = (0.08, 0.52, 0.20)
+            c_verdict_border = (0.30, 0.75, 0.40)
+        elif color_type == "amber":
+            c_verdict_bg = (0.98, 0.94, 0.85)
+            c_verdict_fg = (0.75, 0.45, 0.05)
+            c_verdict_border = (0.85, 0.65, 0.25)
         else:
-            c_icon = (0.8, 0.1, 0.1)
-            icon_txt = loc["tag_fail"]
+            c_verdict_bg = (0.98, 0.88, 0.88)
+            c_verdict_fg = (0.75, 0.15, 0.15)
+            c_verdict_border = (0.85, 0.35, 0.35)
 
-        page.draw_rect(pymupdf.Rect(35, y, 560, y + 42), color=c_border, fill=c_white, width=0.5)
+        def draw_footer(target_page, page_num: int = 1):
+            suffix = f" ({page_num})" if page_num > 1 else ""
+            target_page.insert_text(pymupdf.Point(35, 825), _pdf_safe_text(loc["footer"] + suffix), fontsize=7, color=(0.55, 0.60, 0.68), fontname="helv")
 
-        # Fila superior: Estado, Título y Categoría
-        page.insert_text(pymupdf.Point(42, y + 13), icon_txt, fontsize=8, color=c_icon, fontname="hebo")
-        page.insert_text(pymupdf.Point(92, y + 13), chk["title"][:46], fontsize=8.5, color=c_navy, fontname="hebo")
-        page.insert_text(pymupdf.Point(380, y + 13), f"{loc['cat_lbl']}: {chk['category']}", fontsize=7.5, color=c_slate, fontname="helv")
+        y = 35
+        page_idx = 1
 
-        # Fila intermedia: Criterio vs Evidencia encontrada
-        ev_sum = chk.get("evidence", {}).get("summary", loc["no_obs"])
-        page.insert_text(pymupdf.Point(42, y + 25), f"• {loc['crit_lbl']}: {chk['standard_criterion'][:58]}", fontsize=7.5, color=c_slate, fontname="helv")
-        page.insert_text(pymupdf.Point(42, y + 36), f"• {loc['ev_lbl']}: {ev_sum[:63]}", fontsize=7.5, color=c_navy, fontname="helv")
+        # 1. ENCABEZADO OFICIAL
+        page.draw_rect(pymupdf.Rect(35, y, 560, y + 65), color=None, fill=c_navy)
+        page.insert_text(pymupdf.Point(48, y + 25), _pdf_safe_text(loc["header_title"]), fontsize=11, color=c_white, fontname="hebo")
+        page.insert_text(pymupdf.Point(48, y + 42), _pdf_safe_text(loc["header_sub"]), fontsize=8.5, color=(0.75, 0.82, 0.92), fontname="helv")
+        page.insert_text(pymupdf.Point(48, y + 55), _fit_pdf_text(f"{loc['audited_std']}: {std['name']} ({std['iso_reference']})", 500, "helv", 7.5), fontsize=7.5, color=(0.60, 0.70, 0.85), fontname="helv")
 
-        # Consecuencia en taller a la derecha
-        impact = chk.get("workshop_impact", "")[:48]
-        page.insert_text(pymupdf.Point(340, y + 30), f"{loc['imp_lbl']}: {impact}", fontsize=7, color=(0.4, 0.3, 0.1), fontname="helv")
+        y += 75
 
-        y += 45
+        # 2. SELLO DE DICTAMEN DE CONFORMIDAD
+        page.draw_rect(pymupdf.Rect(35, y, 560, y + 55), color=c_verdict_border, fill=c_verdict_bg, width=1.2)
+        page.insert_text(pymupdf.Point(48, y + 23), _pdf_safe_text(loc["verdict_title"]), fontsize=8.5, color=c_verdict_fg, fontname="hebo")
+        page.insert_text(pymupdf.Point(48, y + 43), _fit_pdf_text(verdict, 285, "hebo", 14), fontsize=14, color=c_verdict_fg, fontname="hebo")
 
-    y += 10
+        # Estadísticas a la derecha del sello
+        page.insert_text(pymupdf.Point(345, y + 22), _pdf_safe_text(f"{loc['quality_score']}: {validation_report['score_percent']}%"), fontsize=9.5, color=c_verdict_fg, fontname="hebo")
+        page.insert_text(
+            pymupdf.Point(345, y + 40),
+            _fit_pdf_text(f"{stats['passed']} {loc['passed_lbl']} · {stats['warnings']} {loc['warnings_lbl']} · {stats['errors']} {loc['errors_lbl']}", 205, "helv", 8.2),
+            fontsize=8.2,
+            color=c_slate,
+            fontname="helv",
+        )
 
-    # 5. RECOMENDACIÓN DE TALLER Y FIRMAS DE RESPONSABILIDAD
-    box_h = 80
-    page.draw_rect(pymupdf.Rect(35, y, 560, y + box_h), color=c_border, fill=c_bg_light, width=0.8)
-    page.draw_rect(pymupdf.Rect(35, y, 560, y + 18), color=None, fill=(0.90, 0.92, 0.96))
-    page.insert_text(pymupdf.Point(45, y + 13), loc["sign_title"], fontsize=8.5, color=c_navy, fontname="hebo")
+        y += 65
 
-    # Dos columnas de firma
-    col_w = (560 - 35) / 2.0
-    mid_x = 35 + col_w
-    page.draw_line(pymupdf.Point(mid_x, y + 18), pymupdf.Point(mid_x, y + box_h), color=c_border, width=0.5)
+        # 3. METADATOS DEL DOCUMENTO
+        page.draw_rect(pymupdf.Rect(35, y, 560, y + 55), color=c_border, fill=c_bg_light, width=0.8)
+        page.insert_text(pymupdf.Point(45, y + 18), _pdf_safe_text(loc["file_lbl"]), fontsize=8, color=c_slate, fontname="hebo")
+        page.insert_text(pymupdf.Point(125, y + 18), _fit_pdf_text(filename, 225, "hebo", 8), fontsize=8, color=c_navy, fontname="hebo")
 
-    # Columna 1: Operador de Preimpresión
-    page.insert_text(pymupdf.Point(45, y + 32), loc["op_title"], fontsize=8, color=c_navy, fontname="hebo")
-    page.insert_text(pymupdf.Point(45, y + 45), loc["op_desc"], fontsize=7.5, color=c_slate, fontname="helv")
-    page.insert_text(pymupdf.Point(45, y + 68), loc["op_sign"], fontsize=7.5, color=c_slate, fontname="helv")
+        page.insert_text(pymupdf.Point(360, y + 18), _pdf_safe_text(loc["id_lbl"]), fontsize=8, color=c_slate, fontname="hebo")
+        page.insert_text(pymupdf.Point(432, y + 18), _fit_pdf_text(job_id, 120, "helv", 8), fontsize=8, color=c_navy, fontname="helv")
 
-    # Columna 2: Jefe de Taller / Prensa
-    page.insert_text(pymupdf.Point(mid_x + 15, y + 32), loc["press_title"], fontsize=8, color=c_navy, fontname="hebo")
-    page.insert_text(pymupdf.Point(mid_x + 15, y + 45), loc["press_desc"].format(std=std["name"][:25]), fontsize=7.5, color=c_slate, fontname="helv")
-    page.insert_text(pymupdf.Point(mid_x + 15, y + 68), loc["press_sign"], fontsize=7.5, color=c_slate, fontname="helv")
+        page.insert_text(pymupdf.Point(45, y + 34), _pdf_safe_text(loc["sha_lbl"]), fontsize=8, color=c_slate, fontname="hebo")
+        sha_disp = f"{sha256[:28]}...{sha256[-10:]}" if len(sha256) > 40 else sha256
+        page.insert_text(pymupdf.Point(125, y + 34), _fit_pdf_text(sha_disp, 225, "cour", 7.5), fontsize=7.5, color=c_navy, fontname="cour")
 
-    # Pie de página pericial
-    page.insert_text(pymupdf.Point(35, 825), loc["footer"], fontsize=7, color=(0.55, 0.60, 0.68), fontname="helv")
+        page.insert_text(pymupdf.Point(360, y + 34), _pdf_safe_text(loc["date_lbl"]), fontsize=8, color=c_slate, fontname="hebo")
+        page.insert_text(pymupdf.Point(445, y + 34), _fit_pdf_text(evaluated_at[:19].replace("T", " ") + " UTC", 108, "helv", 7.5), fontsize=7.5, color=c_navy, fontname="helv")
 
-    with atomic_output(out_file) as temp_out:
-        doc.save(str(temp_out), garbage=4, deflate=True)
-    doc.close()
+        y += 65
+
+        # 4. TABLA PERICIAL DE EVIDENCIAS Y CONSECUENCIAS EN TALLER
+        page.draw_rect(pymupdf.Rect(35, y, 560, y + 20), color=None, fill=c_navy)
+        page.insert_text(pymupdf.Point(45, y + 14), _pdf_safe_text(loc["matrix_title"]), fontsize=8.5, color=c_white, fontname="hebo")
+
+        y += 24
+
+        for chk in validation_report["checks"]:
+            if y + 45 > 798:
+                draw_footer(page, page_idx)
+                page_idx += 1
+                page = doc.new_page(width=595.28, height=841.89)
+                y = 40
+                page.draw_rect(pymupdf.Rect(35, y, 560, y + 20), color=None, fill=c_navy)
+                page.insert_text(pymupdf.Point(45, y + 14), _pdf_safe_text(loc["matrix_title"]), fontsize=8.5, color=c_white, fontname="hebo")
+                y += 24
+
+            chk_st = chk["status"]
+            if chk_st == "PASS":
+                c_icon = (0.1, 0.6, 0.2)
+                icon_txt = loc["tag_pass"]
+            elif chk_st == "WARNING":
+                c_icon = (0.8, 0.5, 0.1)
+                icon_txt = loc["tag_warn"]
+            else:
+                c_icon = (0.8, 0.1, 0.1)
+                icon_txt = loc["tag_fail"]
+
+            page.draw_rect(pymupdf.Rect(35, y, 560, y + 42), color=c_border, fill=c_white, width=0.5)
+
+            # Fila superior: Estado, Título y Categoría
+            page.insert_text(pymupdf.Point(42, y + 13), icon_txt, fontsize=8, color=c_icon, fontname="hebo")
+            page.insert_text(pymupdf.Point(92, y + 13), _fit_pdf_text(chk["title"], 275, "hebo", 8.5), fontsize=8.5, color=c_navy, fontname="hebo")
+            page.insert_text(pymupdf.Point(375, y + 13), _fit_pdf_text(f"{loc['cat_lbl']}: {chk['category']}", 178, "helv", 7.5), fontsize=7.5, color=c_slate, fontname="helv")
+
+            # Fila intermedia: Criterio vs Evidencia encontrada
+            ev_sum = chk.get("evidence", {}).get("summary", loc["no_obs"])
+            page.insert_text(pymupdf.Point(42, y + 25), _fit_pdf_text(f"- {loc['crit_lbl']}: {chk['standard_criterion']}", 290, "helv", 7.5), fontsize=7.5, color=c_slate, fontname="helv")
+            page.insert_text(pymupdf.Point(42, y + 36), _fit_pdf_text(f"- {loc['ev_lbl']}: {ev_sum}", 290, "helv", 7.5), fontsize=7.5, color=c_navy, fontname="helv")
+
+            # Consecuencia en taller a la derecha
+            impact = chk.get("workshop_impact", "")
+            page.insert_text(pymupdf.Point(340, y + 30), _fit_pdf_text(f"{loc['imp_lbl']}: {impact}", 212, "helv", 7), fontsize=7, color=(0.4, 0.3, 0.1), fontname="helv")
+
+            y += 45
+
+        y += 10
+        box_h = 80
+        if y + box_h > 805:
+            draw_footer(page, page_idx)
+            page_idx += 1
+            page = doc.new_page(width=595.28, height=841.89)
+            y = 40
+
+        # 5. RECOMENDACIÓN DE TALLER Y FIRMAS DE RESPONSABILIDAD
+        page.draw_rect(pymupdf.Rect(35, y, 560, y + box_h), color=c_border, fill=c_bg_light, width=0.8)
+        page.draw_rect(pymupdf.Rect(35, y, 560, y + 18), color=None, fill=(0.90, 0.92, 0.96))
+        page.insert_text(pymupdf.Point(45, y + 13), _pdf_safe_text(loc["sign_title"]), fontsize=8.5, color=c_navy, fontname="hebo")
+
+        # Dos columnas de firma
+        col_w = (560 - 35) / 2.0
+        mid_x = 35 + col_w
+        page.draw_line(pymupdf.Point(mid_x, y + 18), pymupdf.Point(mid_x, y + box_h), color=c_border, width=0.5)
+
+        # Columna 1: Operador de Preimpresión
+        page.insert_text(pymupdf.Point(45, y + 32), _fit_pdf_text(loc["op_title"], col_w - 20, "hebo", 8), fontsize=8, color=c_navy, fontname="hebo")
+        page.insert_text(pymupdf.Point(45, y + 45), _fit_pdf_text(loc["op_desc"], col_w - 20, "helv", 7.5), fontsize=7.5, color=c_slate, fontname="helv")
+        page.insert_text(pymupdf.Point(45, y + 68), _fit_pdf_text(loc["op_sign"], col_w - 20, "helv", 7.5), fontsize=7.5, color=c_slate, fontname="helv")
+
+        # Columna 2: Jefe de Taller / Prensa (condicional al dictamen)
+        if overall_status == "FAIL" or color_type == "red":
+            press_tpl = loc.get("press_desc_fail", loc["press_desc"])
+            press_color = (0.75, 0.15, 0.15)
+        elif overall_status == "WARNING" or color_type == "amber":
+            press_tpl = loc.get("press_desc_warn", loc["press_desc"])
+            press_color = c_slate
+        else:
+            press_tpl = loc["press_desc"]
+            press_color = c_slate
+        press_msg = press_tpl.format(std=std["name"])
+        page.insert_text(pymupdf.Point(mid_x + 15, y + 32), _fit_pdf_text(loc["press_title"], col_w - 25, "hebo", 8), fontsize=8, color=c_navy, fontname="hebo")
+        page.insert_text(pymupdf.Point(mid_x + 15, y + 45), _fit_pdf_text(press_msg, col_w - 25, "helv", 7.5), fontsize=7.5, color=press_color, fontname="helv")
+        page.insert_text(pymupdf.Point(mid_x + 15, y + 68), _fit_pdf_text(loc["press_sign"], col_w - 25, "helv", 7.5), fontsize=7.5, color=c_slate, fontname="helv")
+
+        draw_footer(page, page_idx)
+
+        with atomic_output(out_file) as temp_out:
+            doc.save(str(temp_out), garbage=4, deflate=True)
+    finally:
+        doc.close()
 
     return out_file

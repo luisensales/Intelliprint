@@ -154,12 +154,35 @@ class GwgValidatorTests(unittest.TestCase):
             with pymupdf.open(stream=resp_cert_eu.content, filetype="pdf") as doc_eu:
                 txt_eu = "\n".join(p.get_text() for p in doc_eu)
             self.assertIn("ADOSTASUN-ZIURTAGIRI", txt_eu)
+            self.assertTrue(
+                any(v in txt_eu for v in ("PRENTSARAKO EZ-EGOKIA", "OHARREKIN ONARTUA", "EGOKIA (GWG ZIURTAGIRIA)")),
+                f"Expected Basque verdict in PDF, got: {txt_eu[:400]}",
+            )
 
             resp_cert_en = client.get(f"/api/validation/certificate/{job_id}?lang=en")
             self.assertEqual(resp_cert_en.status_code, 200)
             with pymupdf.open(stream=resp_cert_en.content, filetype="pdf") as doc_en:
                 txt_en = "\n".join(p.get_text() for p in doc_en)
             self.assertIn("CONFORMANCE CERTIFICATE", txt_en)
+            self.assertTrue(
+                any(v in txt_en for v in ("NOT COMPLIANT FOR PRESS", "COMPLIANT WITH WARNINGS", "COMPLIANT (GWG CERTIFIED)")),
+                f"Expected English verdict in PDF, got: {txt_en[:400]}",
+            )
+            self.assertNotIn("\u2265", txt_en)
+            self.assertIn("HOLD FOR PRESS", txt_en)
+
+            # Pagination handles >= 12 checks onto page 2 cleanly without clipping off A4
+            many_checks = dict(data)
+            many_checks["checks"] = (data.get("checks") or []) * 3
+            paged_pdf = self.jobs_dir / "cert_paged.pdf"
+            gwg_validator.generate_gwg_certificate_pdf(
+                {"job_meta": {"job_id": job_id, "filename": "Nombre_Largo_" * 6 + ".pdf"}},
+                many_checks,
+                paged_pdf,
+                lang="en",
+            )
+            with pymupdf.open(paged_pdf) as pdoc:
+                self.assertGreaterEqual(len(pdoc), 2)
         finally:
             app.JOBS_DIR = orig_jobs
 

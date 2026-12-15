@@ -1288,7 +1288,7 @@ class IntelliPrintEngine:
                             "category": "Geometría",
                             "title": f"Texto próximo al corte de guillotina (< {req_m:.1f} mm)",
                             "message": f"Texto '{txt_val}' a solo {dist_val:.1f} mm del borde de corte {side_es} (pág {p_num}). Mínimo recomendado: {req_m:.1f} mm (riesgo de ser guillotinado).",
-                            "bbox": iss.get("rect_pt"),
+                            "bbox": iss.get("unrot_rect_pt") or iss.get("rect_pt"),
                             "side": side_name,
                             "distance_mm": dist_val,
                             "element_content": txt_val,

@@ -52,8 +52,11 @@ def generate_traceability_qr_bytes(
     Genera el archivo de imagen PNG en escala de grises del código QR de trazabilidad
     codificando la URL de verificación del trabajo (sin canales RGB).
     """
+    from PIL import Image
     qr = _build_qr(job_id=job_id, base_url=base_url)
     img = qr.make_image(fill_color="black", back_color="white").convert("L")
+    if size_pixels and size_pixels > 0:
+        img = img.resize((int(size_pixels), int(size_pixels)), Image.Resampling.NEAREST)
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
@@ -68,6 +71,7 @@ def embed_traceability_qr(
     """
     Inyecta el código QR de trazabilidad de forma vectorial en negro puro 100 % K (DeviceCMYK)
     sobre la página del pliego o marcas de imprenta en las coordenadas especificadas (rect_pt).
+    Fusiona celdas negras adyacentes por fila para evitar microcosturas en el RIP.
     """
     qr = _build_qr(job_id=job_id, base_url=base_url)
     matrix = qr.get_matrix()
@@ -85,11 +89,18 @@ def embed_traceability_qr(
     for r_idx, row in enumerate(matrix):
         y0 = rect_pt.y0 + r_idx * mod_h
         y1 = y0 + mod_h
-        for c_idx, cell in enumerate(row):
-            if cell:
-                x0 = rect_pt.x0 + c_idx * mod_w
-                shape.draw_rect(pymupdf.Rect(x0, y0, x0 + mod_w, y1))
-                has_dark = True
+        c_idx = 0
+        while c_idx < len(row):
+            if not row[c_idx]:
+                c_idx += 1
+                continue
+            run_start = c_idx
+            while c_idx < len(row) and row[c_idx]:
+                c_idx += 1
+            x0 = rect_pt.x0 + run_start * mod_w
+            x1 = rect_pt.x0 + c_idx * mod_w
+            shape.draw_rect(pymupdf.Rect(x0, y0, x1, y1))
+            has_dark = True
 
     if has_dark:
         shape.finish(color=None, fill=(0.0, 0.0, 0.0, 1.0))

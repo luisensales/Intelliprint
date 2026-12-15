@@ -340,6 +340,8 @@ def render_version_diff_image(job_data, jobs_dir, version_id_a, version_id_b, pa
     path_b = _blob_path(folder, entry_b)
 
     with pymupdf.open(path_a) as doc_a, pymupdf.open(path_b) as doc_b:
+        if len(doc_a) == 0 or len(doc_b) == 0:
+            raise VersionHistoryError("La versión no contiene páginas renderizables.")
         safe_a = max(0, min(page_num - 1, len(doc_a) - 1))
         safe_b = max(0, min(page_num - 1, len(doc_b) - 1))
 

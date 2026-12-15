@@ -8,13 +8,7 @@ import pikepdf
 from pdf_utils import atomic_output, add_form_resource, pdf_numbers, rect_clip
 
 
-def _page_has_transparency(page: pikepdf.Page) -> bool:
-    """Detect whether the page uses PDF transparency groups, blend modes, alpha, or soft masks."""
-    if '/Group' in page.obj:
-        group = page.obj.get('/Group')
-        if isinstance(group, pikepdf.Dictionary) and str(group.get('/S', '')) == '/Transparency':
-            return True
-    resources = page.obj.get('/Resources')
+def _resources_have_transparency(resources, seen_forms: set) -> bool:
     if not isinstance(resources, pikepdf.Dictionary):
         return False
     ext_gs = resources.get('/ExtGState')
@@ -39,9 +33,27 @@ def _page_has_transparency(page: pikepdf.Page) -> bool:
     if isinstance(xobjs, pikepdf.Dictionary):
         for xo in xobjs.values():
             if isinstance(xo, pikepdf.Stream):
-                if '/SMask' in xo or ('/Group' in xo and str(xo.get('/Group', {}).get('/S', '')) == '/Transparency'):
+                if '/SMask' in xo:
                     return True
+                grp = xo.get('/Group')
+                if isinstance(grp, pikepdf.Dictionary) and str(grp.get('/S', '')) == '/Transparency':
+                    return True
+                if str(xo.get('/Subtype', '')) == '/Form':
+                    id_tup = getattr(xo, 'objgen', None)
+                    if id_tup not in seen_forms:
+                        if id_tup is not None and id_tup != (0, 0):
+                            seen_forms.add(id_tup)
+                        if _resources_have_transparency(xo.get('/Resources'), seen_forms):
+                            return True
     return False
+
+
+def _page_has_transparency(page: pikepdf.Page) -> bool:
+    """Detect whether the page (including nested Form XObjects) uses PDF transparency."""
+    group = page.obj.get('/Group')
+    if isinstance(group, pikepdf.Dictionary) and str(group.get('/S', '')) == '/Transparency':
+        return True
+    return _resources_have_transparency(page.obj.get('/Resources'), set())
 
 
 def generate_mirror_bleed(pdf_path: str, output_path: str, bleed_mm: float = 3.0,

@@ -221,6 +221,7 @@ def inspect_safety_margins(
                         "distance_mm": round(dist_mm, 2),
                         "required_mm": min_req,
                         "rect_pt": [round(wx0, 1), round(wy0, 1), round(wx1, 1), round(wy1, 1)],
+                        "unrot_rect_pt": [round(float(w[0]), 1), round(float(w[1]), 1), round(float(w[2]), 1), round(float(w[3]), 1)],
                         "severity": severity,
                         "description": desc,
                     })

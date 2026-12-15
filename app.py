@@ -1,5 +1,6 @@
 import os
 import io
+import re
 import html
 import zipfile
 import shutil
@@ -303,22 +304,40 @@ def _set_job_progress(
         "updated_at": now,
     }
     with _JOB_PROGRESS_LOCK:
-        if len(_JOB_PROGRESS) > 256:
-            stale = [
-                k for k, v in _JOB_PROGRESS.items()
-                if now - float(v.get("updated_at") or 0.0) > 900.0
-            ]
-            for k in stale:
-                _JOB_PROGRESS.pop(k, None)
+        # Purgar entradas finalizadas > 180s en cada escritura y acotar el tamaño total.
+        expired = [
+            k for k, v in _JOB_PROGRESS.items()
+            if (v.get("status") in ("done", "error") and now - float(v.get("updated_at") or 0.0) > 180.0)
+            or (now - float(v.get("updated_at") or 0.0) > 900.0)
+        ]
+        for k in expired:
+            _JOB_PROGRESS.pop(k, None)
+        while len(_JOB_PROGRESS) >= 256 and job_id not in _JOB_PROGRESS:
+            oldest_key = min(_JOB_PROGRESS, key=lambda k: float(_JOB_PROGRESS[k].get("updated_at") or 0.0))
+            _JOB_PROGRESS.pop(oldest_key, None)
         _JOB_PROGRESS[job_id] = payload
         return dict(payload)
 
 
-def _get_job_progress(job_id: str) -> dict:
+def _get_job_progress(job_id: str, after_ts: Optional[float] = None) -> dict:
     """Devuelve la instantánea más reciente del progreso de una operación para job_id."""
     with _JOB_PROGRESS_LOCK:
         entry = _JOB_PROGRESS.get(job_id)
         if not entry:
+            return {
+                "job_id": job_id,
+                "operation": None,
+                "status": "idle",
+                "step": 0,
+                "total_steps": 0,
+                "percent": 0,
+                "label": "",
+            }
+        if (
+            after_ts is not None
+            and entry.get("status") in ("done", "error")
+            and float(entry.get("updated_at") or 0.0) <= float(after_ts)
+        ):
             return {
                 "job_id": job_id,
                 "operation": None,
@@ -430,8 +449,11 @@ def get_job_json_path(job_id: str) -> Path:
         sc_id = None
         if safe_id.startswith("fp_"):
             cand = safe_id[3:]
+            cand_base = re.sub(r"_[0-9a-f]{6}$", "", cand)
             if cand in known_ids:
                 sc_id = cand
+            elif cand_base in known_ids:
+                sc_id = cand_base
             else:
                 up_dir = UPLOAD_DIR / safe_id
                 if up_dir.exists():
@@ -477,10 +499,15 @@ engine = IntelliPrintEngine()
 
 
 @app.get("/api/jobs/{job_id}/progress")
-def get_job_progress_endpoint(job_id: str):
+def get_job_progress_endpoint(
+    job_id: str,
+    request: Request,
+    after_ts: Optional[float] = None,
+):
     """Devuelve el progreso por pasos de la operación en curso para un trabajo."""
+    _require_optional_permission(request, "view_job")
     safe_id = safe_job_id(job_id)
-    return _get_job_progress(safe_id)
+    return _get_job_progress(safe_id, after_ts=after_ts)
 
 # ---------------------------------------------------------------------------
 # Limpieza automática de jobs antiguos
@@ -608,11 +635,12 @@ def get_icc_catalog():
     }
 
 @app.post("/api/inspect-pdf")
-def inspect_pdf(file: UploadFile = File(...)):
+def inspect_pdf(request: Request, file: UploadFile = File(...)):
     """
     Lightweight instant inspection of uploaded PDF:
     Returns page count, file size, dimensions, and embedded OutputIntent / ICC profile.
     """
+    _require_optional_permission(request, "upload_pdf")
     try:
         validate_pdf_filename(file.filename)
     except ValueError as e:
@@ -659,12 +687,14 @@ def inspect_pdf(file: UploadFile = File(...)):
 
 @app.post("/api/check")
 def check_pdf(
+    request: Request,
     file: UploadFile = File(...),
     profile_id: str = Form("OFFSET_300"),
     icc_option: str = Form("preserve"),
     selected_icc: Optional[str] = Form(None),
     reuse_job_id: Optional[str] = Form(None),
 ):
+    _require_optional_permission(request, "upload_pdf")
     try:
         validate_pdf_filename(file.filename)
     except ValueError as e:
@@ -731,11 +761,13 @@ def check_pdf(
 
 @app.post("/api/proofreading/action")
 def handle_proofreading_action(
+    request: Request,
     job_id: str = Form(...),
     suggestion_id: str = Form(...),
     action: str = Form(...), # accept, ignore, add_to_glossary
     word: str = Form(...)
 ):
+    _require_optional_permission(request, "apply_fixes")
     job_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(job_id)
     if not job_json_path.exists():
@@ -759,8 +791,7 @@ def handle_proofreading_action(
     else:
         job_data["triple_result"]["content"]["label"] = f"Revisión editorial pendiente ({pending_count} restantes)"
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, save_cloud=True)
 
     return {
         "status": "success",
@@ -1084,6 +1115,7 @@ def apply_production_order_endpoint(job_id: str, request: Request, body: dict = 
     - Valida conformidad contra el PDF
     - Genera la Hoja de Ruta de Taller (Job Ticket PDF)
     """
+    _require_optional_permission(request, "create_production_order")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -1155,8 +1187,7 @@ def apply_production_order_endpoint(job_id: str, request: Request, body: dict = 
         except Exception as exc:
             print(f"[production_order] Aviso generación imposición: {exc}")
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=target_pdf, save_cloud=True)
 
     return {
         "status": "ok",
@@ -1204,6 +1235,7 @@ def validation_standards_endpoint():
 @app.post("/api/validation/verify/{job_id}")
 def verify_production_endpoint(job_id: str, request: Request, body: dict = Body(default={})):
     """Ejecuta una auditoría pericial contra la norma GWG o PDF/X elegida con evidencias exactas."""
+    _require_optional_permission(request, "validate_gwg")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -1217,6 +1249,9 @@ def verify_production_endpoint(job_id: str, request: Request, body: dict = Body(
     target_pdf = get_latest_cumulative_pdf(meta) or meta.get("file_path")
     if not target_pdf or not Path(target_pdf).exists():
         if restore_cloud_job_snapshot(safe_id, JOBS_DIR, UPLOAD_DIR):
+            with open(job_json_path, "r", encoding="utf-8") as f:
+                job_data = json.load(f)
+            meta = job_data.get("job_meta", {})
             target_pdf = get_latest_cumulative_pdf(meta) or meta.get("file_path")
     if not target_pdf or not Path(target_pdf).exists():
         raise HTTPException(status_code=404, detail="Archivo PDF de origen no encontrado.")
@@ -1255,9 +1290,9 @@ def verify_production_endpoint(job_id: str, request: Request, body: dict = Body(
         _write_job_json(job_json_path, job_data, pdf_path_for_cloud=target_pdf, save_cloud=True)
 
         report["certificate_url"] = (
-            f"/api/validation/certificate/{job_id}?lang={lang}"
+            f"/api/validation/certificate/{safe_id}?lang={lang}"
             if lang != "es"
-            else f"/api/validation/certificate/{job_id}"
+            else f"/api/validation/certificate/{safe_id}"
         )
         return report
     except Exception as exc:
@@ -1270,7 +1305,8 @@ def download_validation_certificate_endpoint(job_id: str, lang: Optional[str] = 
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
-        raise HTTPException(status_code=404, detail="Trabajo no encontrado.")
+        if not restore_cloud_job_snapshot(safe_id, JOBS_DIR, UPLOAD_DIR):
+            raise HTTPException(status_code=404, detail="Trabajo no encontrado.")
 
     cert_lang = (lang or "es").strip().lower()
     if cert_lang not in ("es", "eu", "en"):
@@ -1282,13 +1318,32 @@ def download_validation_certificate_endpoint(job_id: str, lang: Optional[str] = 
             job_data = json.load(f)
         meta = job_data.get("job_meta", {})
         target_pdf = get_latest_cumulative_pdf(meta) or meta.get("file_path")
-        report = job_data.get("production_validation") or validate_pdf_gwg(target_pdf, "gwg_2015_sheetfed", job_data)
+        report = job_data.get("production_validation")
+        if not report:
+            if not target_pdf or not Path(target_pdf).exists():
+                if restore_cloud_job_snapshot(safe_id, JOBS_DIR, UPLOAD_DIR):
+                    with open(job_json_path, "r", encoding="utf-8") as f:
+                        job_data = json.load(f)
+                    meta = job_data.get("job_meta", {})
+                    target_pdf = get_latest_cumulative_pdf(meta) or meta.get("file_path")
+            if not target_pdf or not Path(target_pdf).exists():
+                raise HTTPException(status_code=404, detail="Archivo PDF de origen no encontrado.")
+            report = validate_pdf_gwg(target_pdf, "gwg_2015_sheetfed", job_data)
         generate_gwg_certificate_pdf(job_data, report, cert_path, lang=cert_lang)
 
+    prefix_by_lang = {
+        "es": "Certificado_Conformidad_GWG",
+        "eu": "Adostasun_Ziurtagiria_GWG",
+        "en": "GWG_Conformance_Certificate",
+    }
+    dl_name = sanitize_download_filename(
+        f"{prefix_by_lang.get(cert_lang, 'Certificado_Conformidad_GWG')}_{safe_id[:8]}.pdf",
+        "Certificado_Conformidad_GWG.pdf",
+    )
     return FileResponse(
         path=str(cert_path),
         media_type="application/pdf",
-        filename=f"Certificado_Conformidad_GWG_{safe_id[:8]}.pdf",
+        filename=dl_name,
     )
 
 
@@ -1671,7 +1726,11 @@ def fp_teacher_upload_challenge_endpoint(
 
     challenge_id = f"custom_{uuid.uuid4().hex[:10]}"
     dest_path = CUSTOM_CHALLENGES_DIR / f"{challenge_id}.pdf"
-    _, pdf_sha256 = save_bounded_upload(file, dest_path)
+    try:
+        _, pdf_sha256 = save_bounded_upload(file, dest_path)
+    except ResourceLimitError as exc:
+        dest_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
 
     try:
         with open(dest_path, "rb") as f:
@@ -2348,6 +2407,22 @@ def get_latest_cumulative_pdf(job_meta: dict) -> Optional[str]:
     return None
 
 
+def _invalidate_gwg_cache(job_data: dict) -> None:
+    """Invalida la validación GWG y borra certificados GWG en caché tras mutar o restaurar el PDF."""
+    job_data.pop("production_validation", None)
+    meta = job_data.get("job_meta")
+    if isinstance(meta, dict):
+        meta.pop("production_validation_certificate_path", None)
+        jid = meta.get("job_id")
+        if jid:
+            try:
+                sid = safe_job_id(str(jid))
+                for suffix in ("", "_es", "_eu", "_en"):
+                    (JOBS_DIR / f"{sid}_certificado_gwg{suffix}.pdf").unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
 def register_cumulative_fix(job_data: dict, output_path: str | Path, fix_name: str) -> None:
     """
     Registra de forma centralizada la nueva versión del PDF acumulado, actualizando
@@ -2356,6 +2431,7 @@ def register_cumulative_fix(job_data: dict, output_path: str | Path, fix_name: s
     ensure_original_analysis(job_data, engine.run_preflight, (UPLOAD_DIR, APPROVED_DIR, REJECTED_DIR))
     job_meta = job_data.setdefault("job_meta", {})
     clear_pdf_authorization(job_data)
+    _invalidate_gwg_cache(job_data)
     current_sha256 = update_pdf_identity(job_data, output_path)
     job_meta["last_fixed_pdf_path"] = str(output_path)
     job_meta[f"has_{fix_name}"] = True
@@ -2422,6 +2498,9 @@ def download_pdf_file(job_id: str):
     pdf_p = get_latest_cumulative_pdf(meta)
     if not pdf_p or not os.path.exists(pdf_p):
         if restore_cloud_job_snapshot(job_id, JOBS_DIR, UPLOAD_DIR):
+            with open(job_json_path, "r", encoding="utf-8") as f:
+                job_data = json.load(f)
+            meta = job_data.get("job_meta", {})
             pdf_p = get_latest_cumulative_pdf(meta)
     if not pdf_p or not os.path.exists(pdf_p):
         raise HTTPException(status_code=404, detail="Archivo PDF no encontrado en el servidor.")
@@ -2502,6 +2581,7 @@ async def convert_images_to_cmyk(
     - use_embedded_icc=true  → usa el OutputIntent embebido en el PDF (o fallback FOGRA39)
     - use_embedded_icc=false → usa custom_icc (nombre de archivo en icc_profiles/)
     """
+    _require_optional_permission(request, "apply_fixes")
     use_embedded_icc, custom_icc = await _parse_icc_form_options(request, use_embedded_icc, custom_icc)
     return await run_in_threadpool(_convert_images_to_cmyk_sync, job_id, use_embedded_icc, custom_icc)
 
@@ -2585,6 +2665,7 @@ async def convert_vectors_to_cmyk_endpoint(
     custom_icc: Optional[str] = None,
 ):
     """Convierte textos y gráficos vectoriales RGB a CMYK / 100% K puro con sobreimpresión."""
+    _require_optional_permission(request, "apply_fixes")
     use_embedded_icc, custom_icc = await _parse_icc_form_options(request, use_embedded_icc, custom_icc)
     return await run_in_threadpool(_convert_vectors_to_cmyk_sync, job_id, use_embedded_icc, custom_icc)
 
@@ -2710,11 +2791,12 @@ def download_cmyk_pdf(job_id: str):
 # ---------------------------------------------------------------------------
 
 @app.post("/api/convert-spots-to-cmyk/{job_id}")
-def convert_spots_to_cmyk_endpoint(job_id: str, target_spots: Optional[str] = Form(None)):
+def convert_spots_to_cmyk_endpoint(request: Request, job_id: str, target_spots: Optional[str] = Form(None)):
     """
     Convierte tintas planas / directas (Pantone, directas) a cuatricromía (CMYK de proceso).
     Preserva intactas las tintas técnicas como barnices, lacas y troqueles.
     """
+    _require_optional_permission(request, "apply_fixes")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -2803,10 +2885,11 @@ def convert_spots_to_cmyk_endpoint(job_id: str, target_spots: Optional[str] = Fo
 # ---------------------------------------------------------------------------
 
 @app.post("/api/apply-overprint/{job_id}")
-def apply_overprint_fix(job_id: str, mode: str = "k100"):
+def apply_overprint_fix(request: Request, job_id: str, mode: str = "k100"):
     """
     Aplica sobreimpresión automática exclusivamente a textos negros 100% K en calado.
     """
+    _require_optional_permission(request, "apply_fixes")
     # Validar job_id para evitar path traversal
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
@@ -2955,10 +3038,11 @@ def apply_overprint_fix(job_id: str, mode: str = "k100"):
 
 
 @app.post("/api/fix-hairlines/{job_id}")
-def fix_hairlines_endpoint(job_id: str, target_width: float = 0.30):
+def fix_hairlines_endpoint(request: Request, job_id: str, target_width: float = 0.30):
     """
     Fase 2: Engrosa trazos finos (< 0.25 pt / hairline) a un grosor seguro (0.30 pt).
     """
+    _require_optional_permission(request, "apply_fixes")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -3065,10 +3149,11 @@ def download_hairline_pdf(job_id: str):
 
 
 @app.post("/api/fix-output-intent/{job_id}")
-def fix_output_intent_endpoint(job_id: str, icc_profile: Optional[str] = None):
+def fix_output_intent_endpoint(request: Request, job_id: str, icc_profile: Optional[str] = None):
     """
     Fase 2: Incrusta un OutputIntent estándar (FOGRA39 / ISO Coated v2) para certificar la condición de impresión.
     """
+    _require_optional_permission(request, "apply_fixes")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -3188,10 +3273,11 @@ def download_icc_pdf(job_id: str):
 
 
 @app.post("/api/fix-bleed-geometry/{job_id}")
-def fix_bleed_geometry_endpoint(job_id: str, bleed_mm: float = 3.0):
+def fix_bleed_geometry_endpoint(request: Request, job_id: str, bleed_mm: float = 3.0):
     """
     Fase 2: Ajuste de Cajas (TrimBox y BleedBox) y normalización de sangrado a 3 mm.
     """
+    _require_optional_permission(request, "apply_fixes")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -3292,10 +3378,11 @@ def download_bleed_pdf(job_id: str):
 
 
 @app.post("/api/outline-fonts/{job_id}")
-def outline_fonts_endpoint(job_id: str, pages: Optional[str] = None):
+def outline_fonts_endpoint(request: Request, job_id: str, pages: Optional[str] = None):
     """
     Fase 2: Traza tipografías no incrustadas a curvas vectoriales directas (<path>).
     """
+    _require_optional_permission(request, "apply_fixes")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -3406,10 +3493,11 @@ def download_outlined_fonts_pdf(job_id: str):
 
 
 @app.post("/api/generate-mirror-bleed/{job_id}")
-def generate_mirror_bleed_endpoint(job_id: str, bleed_mm: float = 3.0):
+def generate_mirror_bleed_endpoint(request: Request, job_id: str, bleed_mm: float = 3.0):
     """
     Fase 3: Genera sangrado sintético por reflejo de 3.0 mm en los bordes de la página.
     """
+    _require_optional_permission(request, "apply_fixes")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -3533,6 +3621,7 @@ def add_printer_marks_endpoint(
     """
     Fase 3: Añade marcas de imprenta profesionales (corte, registro, tiras CMYK e información).
     """
+    _require_optional_permission(request, "apply_fixes")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -3615,6 +3704,7 @@ def download_printer_marks_pdf(job_id: str):
 
 @app.post("/api/limit-tac/{job_id}")
 def limit_tac_endpoint(
+    request: Request,
     job_id: str,
     max_tac: Optional[float] = None,
     include_vectors: bool = False,
@@ -3622,6 +3712,7 @@ def limit_tac_endpoint(
     """
     Limita las imágenes CMYK (y opcionalmente vectores/degradados CMYK) al máximo del perfil o al indicado y reanaliza el PDF.
     """
+    _require_optional_permission(request, "apply_fixes")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -3653,33 +3744,35 @@ def limit_tac_endpoint(
             max_tac_percent=max_tac,
             include_vectors=include_vectors,
         )
+        if not result.get("success"):
+            raise ValueError("No se pudo limitar la tinta de todas las imagenes.")
+
+        job_meta["has_tac_limited"] = True
+        job_meta["tac_limited_max_percent"] = max_tac
+        job_meta["tac_limited_pdf_path"] = str(output_path)
+        register_cumulative_fix(job_data, output_path, "tac_limited")
+
+        # Regenerar certificado técnico PDF
+        _set_job_progress(safe_id, "tac", 2, 3, "Re-analizando PDF y verificando cobertura TAC final...", percent=70)
+        refresh_job_analysis(job_data, get_latest_cumulative_pdf(job_meta))
+        _set_job_progress(safe_id, "tac", 3, 3, "Actualizando ficha técnica e historial...", percent=90)
+        cert_path = JOBS_DIR / f"{safe_id}_ficha_tecnica.pdf"
+        try:
+            generate_preflight_certificate_pdf(job_data, cert_path)
+        except Exception as e:
+            print(f"[limit-tac] Error regenerando certificado: {e}")
+
+        _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
+        _set_job_progress(safe_id, "tac", 3, 3, f"Limitación TAC a {int(round(max_tac))} % completada.", status="done", percent=100)
     except ValueError as exc:
         _set_job_progress(safe_id, "tac", 1, 3, "Error al limitar la tinta TAC.", status="error", percent=100)
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except HTTPException:
+        _set_job_progress(safe_id, "tac", 2, 3, "Error al verificar el TAC final.", status="error", percent=100)
+        raise
     except Exception:
         _set_job_progress(safe_id, "tac", 1, 3, "Error al limitar la tinta TAC.", status="error", percent=100)
         raise
-    if not result.get("success"):
-        _set_job_progress(safe_id, "tac", 1, 3, "No se pudo limitar la tinta de todas las imágenes.", status="error", percent=100)
-        raise HTTPException(status_code=422, detail="No se pudo limitar la tinta de todas las imagenes.")
-
-    job_meta["has_tac_limited"] = True
-    job_meta["tac_limited_max_percent"] = max_tac
-    job_meta["tac_limited_pdf_path"] = str(output_path)
-    register_cumulative_fix(job_data, output_path, "tac_limited")
-
-    # Regenerar certificado técnico PDF
-    _set_job_progress(safe_id, "tac", 2, 3, "Re-analizando PDF y verificando cobertura TAC final...", percent=70)
-    refresh_job_analysis(job_data, get_latest_cumulative_pdf(job_meta))
-    _set_job_progress(safe_id, "tac", 3, 3, "Actualizando ficha técnica e historial...", percent=90)
-    cert_path = JOBS_DIR / f"{safe_id}_ficha_tecnica.pdf"
-    try:
-        generate_preflight_certificate_pdf(job_data, cert_path)
-    except Exception as e:
-        print(f"[limit-tac] Error regenerando certificado: {e}")
-
-    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
-    _set_job_progress(safe_id, "tac", 3, 3, f"Limitación TAC a {int(round(max_tac))} % completada.", status="done", percent=100)
 
     return {
         "report": job_data,
@@ -3761,11 +3854,12 @@ def download_overprint_pdf(job_id: str):
 # ---------------------------------------------------------------------------
 
 @app.post("/api/apply-varnish-overprint/{job_id}")
-def apply_varnish_overprint_endpoint(job_id: str, target_spots: Optional[str] = Form(None)):
+def apply_varnish_overprint_endpoint(request: Request, job_id: str, target_spots: Optional[str] = Form(None)):
     """
     Aplica sobreimpresión obligatoria (/IP_OP) a las capas técnicas (barnices UV,
     brillos, troqueles) que se encuentren en calado (knockout).
     """
+    _require_optional_permission(request, "apply_fixes")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -4129,6 +4223,7 @@ def render_comparison_endpoint(
 
 @app.post("/api/batch-fix/{job_id}")
 def batch_fix_endpoint(
+    request: Request,
     job_id: str,
     trapping: bool = True,
     hairlines: bool = True,
@@ -4147,6 +4242,7 @@ def batch_fix_endpoint(
     Fase 3: Lote de Acciones en 1 Clic (One-Click Batch Fixer).
     Ejecuta secuencial y acumulativamente las correcciones estándar seleccionadas.
     """
+    _require_optional_permission(request, "apply_fixes")
     try:
         if assignment_id is not None:
             asg = next((a for a in fp_list_assignments() if int(a["id"]) == int(assignment_id)), None)
@@ -4164,6 +4260,19 @@ def batch_fix_endpoint(
             job_data = json.load(f)
 
         job_meta = job_data.get("job_meta", {}) or {}
+        if job_meta.get("exam_mode") or job_meta.get("strict_exam_mode"):
+            raise HTTPException(
+                status_code=403,
+                detail="Modo Examen activo: Taller en 1 Clic está deshabilitado para este trabajo.",
+            )
+        bound_asg_id = job_meta.get("assignment_id")
+        if bound_asg_id is not None:
+            asg = next((a for a in fp_list_assignments() if int(a["id"]) == int(bound_asg_id)), None)
+            if asg and (asg.get("exam_mode") or asg.get("strict_exam_mode")):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Modo Examen activo: Taller en 1 Clic está deshabilitado para esta práctica.",
+                )
         profile = get_profile_by_id(job_meta.get("profile_id", "OFFSET_300"))
         source_pdf = get_latest_cumulative_pdf(job_meta)
         if not source_pdf or not Path(source_pdf).exists():
@@ -4539,26 +4648,29 @@ def batch_fix_endpoint(
                         pass
             release_pdf_memory()
 
-        # Registrar en job_meta de manera acumulativa
-        job_meta = job_data.setdefault("job_meta", {}) or {}
-        job_meta["used_batch_fix"] = True
-        job_meta["batch_fixed_pdf_path"] = str(final_batch_path)
-        job_meta["batch_steps_applied"] = steps_applied
-        register_cumulative_fix(job_data, final_batch_path, "batch_fixed")
+        # Registrar en job_meta de manera acumulativa y verificar preflight final
+        try:
+            job_meta = job_data.setdefault("job_meta", {}) or {}
+            job_meta["used_batch_fix"] = True
+            job_meta["batch_fixed_pdf_path"] = str(final_batch_path)
+            job_meta["batch_steps_applied"] = steps_applied
+            register_cumulative_fix(job_data, final_batch_path, "batch_fixed")
 
-        # Verify every rule against the final cumulative PDF.
-        _advance_batch_progress("Verificando preflight final y generando ficha técnica...")
-        refresh_job_analysis(job_data, final_batch_path)
-        all_findings = job_data["findings"]
-        tech = job_data["triple_result"]["technical"]
-        errs = tech["errors_count"]
-        warns = tech["warnings_count"]
-        tech["verdict"] = "RECHAZADO" if errs else ("CON OBSERVACIONES" if warns else "CORRECTO")
-        cert_path = JOBS_DIR / f"{safe_id}_ficha_tecnica.pdf"
-        generate_preflight_certificate_pdf(job_data, cert_path)
+            _advance_batch_progress("Verificando preflight final y generando ficha técnica...")
+            refresh_job_analysis(job_data, final_batch_path)
+            all_findings = job_data["findings"]
+            tech = job_data["triple_result"]["technical"]
+            errs = tech["errors_count"]
+            warns = tech["warnings_count"]
+            tech["verdict"] = "RECHAZADO" if errs else ("CON OBSERVACIONES" if warns else "CORRECTO")
+            cert_path = JOBS_DIR / f"{safe_id}_ficha_tecnica.pdf"
+            generate_preflight_certificate_pdf(job_data, cert_path)
 
-        _write_job_json(job_json_path, job_data, pdf_path_for_cloud=final_batch_path, save_cloud=True)
-        _set_job_progress(safe_id, "batch_fix", batch_total_steps, batch_total_steps, "Taller en 1 Clic completado.", status="done", percent=100)
+            _write_job_json(job_json_path, job_data, pdf_path_for_cloud=final_batch_path, save_cloud=True)
+            _set_job_progress(safe_id, "batch_fix", batch_total_steps, batch_total_steps, "Taller en 1 Clic completado.", status="done", percent=100)
+        except Exception:
+            _set_job_progress(safe_id, "batch_fix", max(1, batch_step_idx), batch_total_steps, "Error verificando el PDF tras el lote.", status="error", percent=100)
+            raise
 
 
         pending_errors = [
@@ -4684,6 +4796,7 @@ def _navigate_history(job_id: str, operation: str, version_id: str = None):
     else:
         clear_pdf_authorization(job_data)
 
+    _invalidate_gwg_cache(job_data)
     refresh_job_analysis(job_data, new_pdf)
 
     hist = public_history(job_data, JOBS_DIR)
@@ -4866,6 +4979,7 @@ def calculate_imposition_endpoint(job_id: str, request: Request, body: dict = Bo
 @app.post("/api/imposition/generate/{job_id}")
 def generate_imposition_endpoint(job_id: str, request: Request, body: dict = Body(default={})):
     """Genera el pliego de imposición montado en formato PDF de alta resolución."""
+    _require_optional_permission(request, "run_imposition")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -4921,12 +5035,10 @@ def generate_imposition_endpoint(job_id: str, request: Request, body: dict = Bod
         job_meta["imposed_pdf_path"] = str(output_pdf)
         job_meta["imposition_source_sha256"] = job_meta.get("current_sha256") or job_meta.get("sha256")
         job_meta["last_imposition_plan"] = result
-        with open(job_json_path, "w", encoding="utf-8") as f:
-            json.dump(job_data, f, ensure_ascii=False, indent=2)
+        _write_job_json(job_json_path, job_data, pdf_path_for_cloud=target_pdf, save_cloud=True)
 
-
-        result["download_url"] = f"/api/imposition/download/{job_id}"
-        result["preview_url"] = f"/api/imposition/preview/{job_id}?sheet_size={sheet_size}&orientation={orientation}&mode={mode}&gap_mm={gap_mm}&gap_x_mm={gap_x_mm}&gap_y_mm={gap_y_mm}&t={int(time.time())}"
+        result["download_url"] = f"/api/imposition/download/{safe_id}"
+        result["preview_url"] = f"/api/imposition/preview/{safe_id}?sheet_size={sheet_size}&orientation={orientation}&mode={mode}&gap_mm={gap_mm}&gap_x_mm={gap_x_mm}&gap_y_mm={gap_y_mm}&t={int(time.time())}"
         _set_job_progress(safe_id, "imposition", 3, 3, f"Pliego {sheet_size} generado correctamente.", status="done", percent=100)
         return result
     except ValueError as e:
@@ -5030,6 +5142,7 @@ def calculate_cip3_endpoint(job_id: str, request: Request, body: dict = Body(def
     Calcula la cobertura de tinta CMYK por franjas longitudinales (zonas de tintero)
     y precalcula los archivos de salida CIP3 (.ppf) y Ficha de Tinteros (PDF).
     """
+    _require_optional_permission(request, "generate_cip3")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -5116,8 +5229,7 @@ def calculate_cip3_endpoint(job_id: str, request: Request, body: dict = Body(def
             "source_pdf_path": str(target_pdf),
             "updated_at": datetime.now().isoformat()
         }
-        with open(job_json_path, "w", encoding="utf-8") as f:
-            json.dump(job_data, f, ensure_ascii=False, indent=2)
+        _write_job_json(job_json_path, job_data, pdf_path_for_cloud=target_pdf, save_cloud=True)
 
 
         return cip3_result
@@ -5247,6 +5359,7 @@ def inspect_barcodes_endpoint(job_id: str):
 @app.post("/api/barcodes/fix/{job_id}")
 def fix_barcodes_endpoint(job_id: str, request: Request, body: dict = Body(default={})):
     """Corrige códigos de barras y QR forzándolos a 100% K puro e inyectando reserva blanca opaca."""
+    _require_optional_permission(request, "apply_fixes")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -5332,12 +5445,14 @@ def preview_barcode_endpoint(
 
 @app.post("/api/batch/upload")
 def batch_upload_endpoint(
+    request: Request,
     files: List[UploadFile] = File(...),
     profile_id: str = Form("OFFSET_300"),
     icc_option: str = Form("preserve"),
     selected_icc: Optional[str] = Form(None)
 ):
     """Valida el lote completo y procesa un PDF cada vez con memoria acotada."""
+    _require_optional_permission(request, "upload_pdf")
     if not files:
         raise HTTPException(status_code=400, detail="No se enviaron archivos.")
 
@@ -5373,8 +5488,9 @@ def batch_upload_endpoint(
 
 
 @app.post("/api/batch/fix-all")
-def batch_fix_all_endpoint(body: dict = Body(default={})):
+def batch_fix_all_endpoint(request: Request, body: dict = Body(default={})):
     """Aplica la auto-corrección acumulativa completa a una lista de trabajos."""
+    _require_optional_permission(request, "apply_fixes")
     job_ids = body.get("job_ids", [])
     if not isinstance(job_ids, list) or len(job_ids) > MAX_BATCH_FILES:
         raise HTTPException(status_code=422, detail="El lote admite como máximo 10 trabajos.")
@@ -5585,17 +5701,22 @@ def get_didactic_scenarios_endpoint():
 
 
 @app.post("/api/didactic/load-scenario/{scenario_id}")
-def load_didactic_scenario_endpoint(scenario_id: str):
+def load_didactic_scenario_endpoint(
+    scenario_id: str,
+    request: Request,
+    assignment_id: Optional[int] = None,
+):
     """
     Carga el PDF real del reto didáctico seleccionado (catálogo o reto propio del docente),
     lo procesa con el motor de preflight y devuelve el reporte completo para análisis en clase.
     """
+    _require_optional_permission(request, "upload_pdf")
     scenario = _find_any_scenario(scenario_id)
     if not scenario:
         raise HTTPException(status_code=404, detail="Reto didáctico no encontrado.")
 
     safe_id = Path(scenario_id).name
-    job_id = f"fp_{safe_id}"
+    job_id = f"fp_{safe_id}_{uuid.uuid4().hex[:6]}"
     job_folder = UPLOAD_DIR / job_id
     job_folder.mkdir(parents=True, exist_ok=True)
 
@@ -5644,8 +5765,14 @@ def load_didactic_scenario_endpoint(scenario_id: str):
         "is_didactic_scenario": True,
         "is_custom_challenge": is_custom,
         "scenario_id": safe_id,
-        "scenario_title": scenario["title"]
+        "scenario_title": scenario["title"],
     }
+    if assignment_id is not None:
+        asg = next((a for a in fp_list_assignments() if int(a["id"]) == int(assignment_id)), None)
+        if asg:
+            report["job_meta"]["assignment_id"] = int(asg["id"])
+            report["job_meta"]["exam_mode"] = bool(asg.get("exam_mode") or asg.get("strict_exam_mode"))
+            report["job_meta"]["strict_exam_mode"] = bool(asg.get("strict_exam_mode"))
     update_pdf_identity(report, file_path, original_sha256=pdf_sha256)
     capture_original_analysis(report)
     safe_job_key = safe_job_id(job_id)

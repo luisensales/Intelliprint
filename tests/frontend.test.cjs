@@ -1325,8 +1325,13 @@ test('Block 4 UX, progress polling & trilingual GWG certificates', async () => {
   const stop = context.startJobProgressPolling('job-b4', 'batch_fix', (p) => updates.push(p));
   await new Promise((r) => setTimeout(r, 10));
   stop();
-  assert.deepEqual(polls, ['/api/jobs/job-b4/progress']);
+  assert.equal(polls.length, 1);
+  assert.ok(polls[0].startsWith('/api/jobs/job-b4/progress?after_ts='), 'poll must include after_ts cache-buster');
   assert.equal(updates.length, 1);
   assert.equal(updates[0].percent, 40);
   assert.equal(updates[0].step, 2);
+
+  // Audit fixes: Escape modal id matches DOM id="versionCompareModal" & B1 option exists in #impSheetSize
+  assert.ok(html.includes("['versionCompareModal', closeVersionComparisonModal]"), 'Escape handler must target versionCompareModal');
+  assert.ok(html.includes('<option value="B1">B1'), '#impSheetSize must include B1 option');
 });
