@@ -6,6 +6,7 @@ import shutil
 import hashlib
 from document_identity import update_pdf_identity, clear_pdf_authorization
 from analysis_history import capture_original_analysis, ensure_original_analysis
+import copy
 import json
 import uuid
 import time
@@ -20,7 +21,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 import pymupdf
-from pdf_utils import copy_pdf
+from pdf_utils import copy_pdf, atomic_output
 from artifact_retention import cleanup_expired_artifacts, artifact_storage_bytes
 from upload_security import (
     validate_pdf_filename,
@@ -185,6 +186,36 @@ from security_limits import (
 )
 
 
+_JOB_LOCKS_GUARD = threading.Lock()
+_JOB_LOCKS: Dict[str, threading.RLock] = {}
+
+
+def _get_job_lock(job_id: str) -> threading.RLock:
+    with _JOB_LOCKS_GUARD:
+        lock = _JOB_LOCKS.get(job_id)
+        if lock is None:
+            lock = threading.RLock()
+            _JOB_LOCKS[job_id] = lock
+        return lock
+
+
+def _write_job_json(
+    job_json_path: Path,
+    job_data: Dict[str, Any],
+    pdf_path_for_cloud: Optional[str | Path] = None,
+    save_cloud: bool = False,
+) -> None:
+    """Persist a job manifest atomically under a per-job lock, optionally syncing Neon."""
+    job_id = job_json_path.stem
+    job_json_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(job_data, ensure_ascii=False, indent=2)
+    with _get_job_lock(job_id):
+        with atomic_output(job_json_path) as tmp:
+            tmp.write_text(payload, encoding="utf-8")
+    if save_cloud:
+        save_cloud_job_snapshot(job_id, job_data, pdf_path_for_cloud, JOBS_DIR)
+
+
 def safe_job_id(value):
     try:
         return validate_job_id(value)
@@ -317,8 +348,7 @@ def rehydrate_didactic_job(job_id: str, scenario_id: str) -> Optional[dict]:
     capture_original_analysis(report)
 
     job_json_path = JOBS_DIR / f"{job_id}.json"
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(report, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, report, pdf_path_for_cloud=file_path, save_cloud=True)
 
     return report
 
@@ -332,22 +362,21 @@ def get_job_json_path(job_id: str) -> Path:
     safe_id = safe_job_id(job_id)
     job_json_path = JOBS_DIR / f"{safe_id}.json"
     if not job_json_path.exists():
+        known_scenarios = _all_scenarios()
+        known_ids = {s["id"] for s in known_scenarios}
         sc_id = None
         if safe_id.startswith("fp_"):
             cand = safe_id[3:]
-            matched = next((s["id"] for s in SCENARIOS_CATALOG if s["id"] == cand or cand.startswith(s["id"])), None)
-            if matched:
-                sc_id = matched
+            if cand in known_ids:
+                sc_id = cand
             else:
                 up_dir = UPLOAD_DIR / safe_id
                 if up_dir.exists():
                     for f in up_dir.glob("*.pdf"):
-                        if any(s["id"] == f.stem for s in SCENARIOS_CATALOG):
+                        if f.stem in known_ids:
                             sc_id = f.stem
                             break
-                if not sc_id:
-                    sc_id = "reto_tarjeta_richblack"
-        elif any(s["id"] == safe_id for s in SCENARIOS_CATALOG):
+        elif safe_id in known_ids:
             sc_id = safe_id
 
         if sc_id:
@@ -625,10 +654,8 @@ def check_pdf(
         print(f"[check_pdf] Aviso caducidad: {exc}")
 
     # Persist Job JSON
-    job_json_path = get_job_json_path(job_id)
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(report, f, ensure_ascii=False, indent=2)
-    save_cloud_job_snapshot(job_id, report, file_path, JOBS_DIR)
+    job_json_path = JOBS_DIR / f"{job_id}.json"
+    _write_job_json(job_json_path, report, pdf_path_for_cloud=file_path, save_cloud=True)
 
     return report
 
@@ -738,8 +765,7 @@ def release_production(
     except Exception as e:
         print(f"Error generando certificado PDF: {e}")
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=current_pdf, save_cloud=True)
 
     return {
         "status": "success",
@@ -770,8 +796,7 @@ def download_certificate_pdf(job_id: str):
     if (not cert_path.exists() or meta.get("certificate_identity_version") != 3 or history_changed
             or meta.get("certificate_sha256") != meta.get("current_sha256")):
         generate_preflight_certificate_pdf(job_data, cert_path)
-        with open(job_json_path, "w", encoding="utf-8") as f:
-            json.dump(job_data, f, ensure_ascii=False, indent=2)
+        _write_job_json(job_json_path, job_data)
 
 
     filename = job_data.get("job_meta", {}).get("filename", "documento.pdf")
@@ -799,8 +824,7 @@ def download_client_report_pdf(job_id: str, lang: str = "es"):
         job_data = json.load(f)
 
     if ensure_original_analysis(job_data, engine.run_preflight, (UPLOAD_DIR, APPROVED_DIR, REJECTED_DIR)):
-        with open(job_json_path, "w", encoding="utf-8") as f:
-            json.dump(job_data, f, ensure_ascii=False, indent=2)
+        _write_job_json(job_json_path, job_data)
 
 
     report_suffix = "" if report_lang == "es" else f"_{report_lang}"
@@ -1145,11 +1169,7 @@ def verify_production_endpoint(job_id: str, request: Request, body: dict = Body(
 
         job_data["production_validation"] = report
         job_data["production_validation_certificate_path"] = str(cert_path)
-        with open(job_json_path, "w", encoding="utf-8") as f:
-            json.dump(job_data, f, ensure_ascii=False, indent=2)
-
-
-        save_cloud_job_snapshot(safe_id, job_data, target_pdf, JOBS_DIR)
+        _write_job_json(job_json_path, job_data, pdf_path_for_cloud=target_pdf, save_cloud=True)
 
         report["certificate_url"] = f"/api/validation/certificate/{job_id}"
         return report
@@ -1565,6 +1585,7 @@ def fp_teacher_upload_challenge_endpoint(
         if head != b"%PDF-":
             raise HTTPException(status_code=400, detail="El archivo subido no es un PDF válido.")
 
+        validate_pdf_resources(dest_path)
         report = engine.run_preflight(
             pdf_path=str(dest_path),
             profile_id=target_profile or "OFFSET_300",
@@ -1764,11 +1785,8 @@ def create_client_approval_endpoint(job_id: str, request: Request):
         job_data = json.load(f)
 
     job_data["client_approval"] = approval_data
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
-
     meta = job_data.get("job_meta", {})
-    save_cloud_job_snapshot(safe_id, job_data, get_latest_cumulative_pdf(meta), JOBS_DIR)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=get_latest_cumulative_pdf(meta), save_cloud=True)
 
     return approval_data
 
@@ -2150,8 +2168,12 @@ def submit_client_approval_decision_endpoint(token: str, request: Request, body:
                     except Exception as exc:
                         print(f"[client_approval] Aviso version: {exc}")
 
-            with open(job_json_path, "w", encoding="utf-8") as f:
-                json.dump(job_data, f, ensure_ascii=False, indent=2)
+            _write_job_json(
+                job_json_path,
+                job_data,
+                pdf_path_for_cloud=get_latest_cumulative_pdf(job_data.get("job_meta", {})),
+                save_cloud=True,
+            )
 
         return {"status": "ok", "result": result}
     except FileNotFoundError as exc:
@@ -2254,8 +2276,6 @@ def register_cumulative_fix(job_data: dict, output_path: str | Path, fix_name: s
         job_data["version_history_summary"] = public_history(job_data, JOBS_DIR)
     except Exception as exc:
         print(f"[register_cumulative_fix] Aviso versión: {exc}")
-    jid = job_meta.get("job_id") or job_data.get("job_id") or ""
-    save_cloud_job_snapshot(jid, job_data, output_path, JOBS_DIR)
 
 
 def refresh_job_analysis(job_data: dict, pdf_path: str | Path) -> None:
@@ -2272,6 +2292,9 @@ def refresh_job_analysis(job_data: dict, pdf_path: str | Path) -> None:
     job_data["job_summary"] = report["job_summary"]
     job_data["findings"] = report["findings"]
     job_data.setdefault("triple_result", {})["technical"] = technical
+    jid = (job_data.get("job_meta") or {}).get("job_id") or job_data.get("job_id") or ""
+    if jid:
+        save_cloud_job_snapshot(jid, job_data, pdf_path, JOBS_DIR)
 
 
 @app.get("/api/download-pdf/{job_id}")
@@ -3528,8 +3551,7 @@ def limit_tac_endpoint(
     except Exception as e:
         print(f"[limit-tac] Error regenerando certificado: {e}")
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
 
     return {
         "report": job_data,
@@ -3586,7 +3608,10 @@ def download_overprint_pdf(job_id: str):
     with open(job_json_path, "r", encoding="utf-8") as f:
         job_data = json.load(f)
 
-    fixed_path = job_data.get("job_meta", {}).get("overprint_fixed_pdf_path")
+    fixed_path = (
+        job_data.get("job_meta", {}).get("overprint_fixed_pdf_path")
+        or job_data.get("job_meta", {}).get("varnish_overprint_pdf_path")
+    )
     if not fixed_path or not Path(fixed_path).exists():
         raise HTTPException(
             status_code=404,
@@ -3644,40 +3669,19 @@ def apply_varnish_overprint_endpoint(job_id: str, target_spots: Optional[str] = 
 
     # Guardar ruta en job_meta de forma acumulativa
     job_data["job_meta"]["varnish_overprint_pdf_path"] = str(output_path)
+    job_data["job_meta"]["overprint_fixed_pdf_path"] = str(output_path)
     register_cumulative_fix(job_data, output_path, "varnish_overprint")
 
-    # Actualizar estadísticas de sobreimpresión
-    stats = job_data.get("job_summary", {}).get("overprint_stats", {})
-    ko_count = stats.get("varnish_knockout", 0)
-    stats["varnish_overprint"] = stats.get("varnish_overprint", 0) + ko_count
-    stats["varnish_knockout"] = 0
-
-    # Eliminar incidencias de calado de barniz de findings
-    job_data["findings"] = [
-        f for f in job_data.get("findings", [])
-        if f.get("rule_id") != "VARNISH_KNOCKOUT" and "barniz" not in f.get("title", "").lower()
-    ]
-
-    # Recalcular resultado técnico general (puede pasar de FAIL a PASS/PASS_WITH_WARNINGS)
-    all_findings = job_data.get("findings", [])
-    errs = sum(1 for f in all_findings if f.get("severity") == "ERROR")
-    warns = sum(1 for f in all_findings if f.get("severity") == "WARNING")
-    tech = job_data.setdefault("triple_result", {}).setdefault("technical", {})
-    tech["errors_count"] = errs
-    tech["warnings_count"] = warns
-    tech["status"] = "FAIL" if errs > 0 else ("PASS_WITH_WARNINGS" if warns > 0 else "PASS")
-    tech["label"] = "NO CUMPLE" if errs > 0 else ("CUMPLE CON AVISOS" if warns > 0 else "CUMPLE")
-
-    # Regenerar el certificado oficial en PDF
+    # Regenerar el certificado oficial en PDF tras verificación real del PDF final
     refresh_job_analysis(job_data, get_latest_cumulative_pdf(job_meta))
+    stats = job_data.get("job_summary", {}).get("overprint_stats", {})
     cert_path = JOBS_DIR / f"{safe_id}_ficha_tecnica.pdf"
     try:
         generate_preflight_certificate_pdf(job_data, cert_path)
     except Exception as e:
         print(f"[apply-varnish-overprint] Aviso: no se pudo regenerar certificado PDF: {e}")
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
 
     return {
         "report": job_data,
@@ -4377,10 +4381,7 @@ def batch_fix_endpoint(
         cert_path = JOBS_DIR / f"{safe_id}_ficha_tecnica.pdf"
         generate_preflight_certificate_pdf(job_data, cert_path)
 
-        with open(job_json_path, "w", encoding="utf-8") as f:
-            json.dump(job_data, f, ensure_ascii=False, indent=2)
-
-        save_cloud_job_snapshot(safe_id, job_data, final_batch_path, JOBS_DIR)
+        _write_job_json(job_json_path, job_data, pdf_path_for_cloud=final_batch_path, save_cloud=True)
 
 
         pending_errors = [
@@ -4511,8 +4512,7 @@ def _navigate_history(job_id: str, operation: str, version_id: str = None):
     hist = public_history(job_data, JOBS_DIR)
     job_data["version_history_summary"] = hist
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=new_pdf, save_cloud=True)
 
     return {
         "status": "success",
@@ -5054,8 +5054,7 @@ def inspect_barcodes_endpoint(job_id: str):
         report = inspect_barcodes_in_pdf(target_pdf)
         digest = update_pdf_identity(job_data, target_pdf)
         job_meta["barcode_inspection"] = {"sha256": digest, "report": report}
-        with open(job_json_path, "w", encoding="utf-8") as f:
-            json.dump(job_data, f, ensure_ascii=False, indent=2)
+        _write_job_json(job_json_path, job_data)
 
         return report
     except Exception as e:
@@ -5100,8 +5099,7 @@ def fix_barcodes_endpoint(job_id: str, request: Request, body: dict = Body(defau
         refresh_job_analysis(job_data, output_pdf)
         generate_preflight_certificate_pdf(job_data, JOBS_DIR / f"{safe_id}_ficha_tecnica.pdf")
         result["report"] = job_data
-        with open(job_json_path, "w", encoding="utf-8") as f:
-            json.dump(job_data, f, ensure_ascii=False, indent=2)
+        _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_pdf, save_cloud=True)
 
 
         return result
@@ -5375,13 +5373,12 @@ def verify_press_operator_endpoint(job_id: str):
     with open(job_json_path, "r", encoding="utf-8") as f:
         job_data = json.load(f)
 
-    current_pdf = get_latest_cumulative_pdf(job_data.get("job_meta", {}))
+    render_data = copy.deepcopy(job_data)
+    current_pdf = get_latest_cumulative_pdf(render_data.get("job_meta", {}))
     if current_pdf:
-        update_pdf_identity(job_data, current_pdf)
-        with open(job_json_path, "w", encoding="utf-8") as f:
-            json.dump(job_data, f, ensure_ascii=False, indent=2)
+        update_pdf_identity(render_data, current_pdf)
 
-    sheet_data = get_press_operator_data(job_data)
+    sheet_data = get_press_operator_data(render_data)
     html_content = render_press_operator_html(sheet_data)
     return HTMLResponse(content=html_content)
 
@@ -5468,8 +5465,9 @@ def load_didactic_scenario_endpoint(scenario_id: str):
     }
     update_pdf_identity(report, file_path, original_sha256=pdf_sha256)
     capture_original_analysis(report)
+    safe_job_key = safe_job_id(job_id)
     try:
-        vdir = JOBS_DIR / f"{job_id}_versions"
+        vdir = JOBS_DIR / "versions" / safe_job_key
         if vdir.exists():
             shutil.rmtree(vdir, ignore_errors=True)
         capture_version(
@@ -5477,17 +5475,14 @@ def load_didactic_scenario_endpoint(scenario_id: str):
             file_path,
             JOBS_DIR,
             label="PDF original recibido",
-            notes=f"Reto didáctico FP: {scenario['title']}",
-            author=scenario.get("teacher_name") or "Laboratorio FP",
-            tags=["original", "didactico"],
         )
-    except Exception:
-        pass
+        report["version_history_summary"] = public_history(report, JOBS_DIR)
+    except Exception as exc:
+        print(f"[load_didactic_scenario] Aviso versión: {exc}")
     report["expiration_info"] = calculate_job_expiration(report, ttl_hours=JOB_TTL_HOURS)
 
-    job_json_path = get_job_json_path(job_id)
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(report, f, ensure_ascii=False, indent=2)
+    job_json_path = JOBS_DIR / f"{safe_job_key}.json"
+    _write_job_json(job_json_path, report, pdf_path_for_cloud=file_path, save_cloud=True)
 
     return {
         "job_id": job_id,

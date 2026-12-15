@@ -79,6 +79,17 @@ def cleanup_expired_artifacts(jobs_dir, upload_dir, worksheets_dir, output_dirs,
     jobs_root = Path(jobs_dir).resolve()
     upload_root = Path(upload_dir).resolve()
     worksheet_root = Path(worksheets_dir).resolve()
+    versions_dir = jobs_root / 'versions'
+    versions_root = None
+    if versions_dir.exists() or versions_dir.is_symlink():
+        entries = [(p, r) for (p, r) in entries if p != versions_dir]
+        try:
+            versions_root = _checked_root(versions_dir)
+            for child in versions_root.iterdir():
+                if not child.name.startswith('.') or child.name.startswith('.intelliprint_'):
+                    entries.append((child, versions_root))
+        except (OSError, ValueError) as exc:
+            result['errors'].append(str(exc))
     manifests = {}
     for path, root in entries:
         if root == jobs_root and path.suffix == '.json':
@@ -96,7 +107,7 @@ def cleanup_expired_artifacts(jobs_dir, upload_dir, worksheets_dir, output_dirs,
         if root != worksheet_root:
             for job_id in job_ids:
                 job_name = normcase(job_id)
-                if root == upload_root:
+                if root in (upload_root, versions_root):
                     matches = name == job_name
                 else:
                     matches = (name in (job_name, job_name + '.json')

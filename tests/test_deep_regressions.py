@@ -290,6 +290,24 @@ class DeepRegressionTests(unittest.TestCase):
             self.assertEqual([s['name'] for s in extract_pdf_spot_colors(pdf)], ['Legacy'])
             self.assertEqual(used_spot_names(pdf), set())
 
+    def test_varnish_overprint_download_and_didactic_scenario_v1_and_phantom_fp_404(self):
+        # 1. Unknown fp_* returns 404, not a fallback reto_tarjeta_richblack
+        self.assertEqual(self.client.get('/api/report/fp_nonexistent_challenge_xyz').status_code, 404)
+
+        # 2. Loading a didactic scenario captures v1 in version_history_summary
+        loaded = self.client.post('/api/didactic/load-scenario/reto_tarjeta_richblack')
+        self.assertEqual(loaded.status_code, 200, loaded.text)
+        hist = loaded.json()['report'].get('version_history_summary', {})
+        self.assertGreaterEqual(len(hist.get('versions', [])), 1)
+
+        # 3. apply-varnish-overprint makes /api/download-overprint/{job_id} return 200
+        job_id = loaded.json()['job_id']
+        applied = self.client.post(f'/api/apply-varnish-overprint/{job_id}')
+        self.assertEqual(applied.status_code, 200, applied.text)
+        dl = self.client.get(f'/api/download-overprint/{job_id}')
+        self.assertEqual(dl.status_code, 200)
+        self.assertEqual(dl.headers.get('content-type'), 'application/pdf')
+
 
 if __name__ == '__main__':
     unittest.main()

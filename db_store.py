@@ -26,10 +26,12 @@ except ImportError:  # pragma: no cover
     PSYCOPG_AVAILABLE = False
 
 
-DATA_DIR = Path(__file__).resolve().parent / "data"
+_PROJECT_ROOT = Path(__file__).resolve().parent
+PERSISTENT_DATA_DIR = os.environ.get("INTELLIPRINT_DATA_DIR") or os.environ.get("RENDER_DISK_PATH")
+STORAGE_ROOT = Path(PERSISTENT_DATA_DIR) if PERSISTENT_DATA_DIR else _PROJECT_ROOT
+DATA_DIR = _PROJECT_ROOT / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DEFAULT_DB_PATH = DATA_DIR / "auth.db"
-_PROJECT_ROOT = Path(__file__).resolve().parent
 
 
 def _load_local_env() -> None:
@@ -206,7 +208,7 @@ def get_connection(db_path: Optional[Path] = None):
 
 
 _CLOUD_SNAPSHOT_TABLE_READY: Set[str] = set()
-_MAX_CLOUD_PDF_BYTES = 18 * 1024 * 1024
+_MAX_CLOUD_PDF_BYTES = 26 * 1024 * 1024
 
 
 def _should_use_cloud_job_snapshots(jobs_dir: Optional[Path] = None) -> bool:
@@ -318,18 +320,27 @@ def restore_cloud_job_snapshot(
 
         if pdf_bytes:
             raw_bytes = bytes(pdf_bytes)
-            restored_pdf.write_bytes(raw_bytes)
+            tmp_pdf = job_folder / f".restore_{os.getpid()}.pdf"
+            tmp_pdf.write_bytes(raw_bytes)
+            os.replace(tmp_pdf, restored_pdf)
             meta = job_data.setdefault("job_meta", {})
             meta["pdf_path"] = str(restored_pdf)
+            if meta.get("file_path") and not Path(meta["file_path"]).exists():
+                meta["file_path"] = str(restored_pdf)
             for k in list(meta.keys()):
                 if k.endswith("_pdf_path") and k != "pdf_path":
                     cand = meta.get(k)
                     if cand and not Path(cand).exists():
                         meta[k] = str(restored_pdf)
+            for item in meta.get("applied_fixes_history") or []:
+                if isinstance(item, dict) and item.get("path") and not Path(item["path"]).exists():
+                    item["path"] = str(restored_pdf)
 
         Path(jobs_dir).mkdir(parents=True, exist_ok=True)
         job_json_path = Path(jobs_dir) / f"{job_id}.json"
-        job_json_path.write_text(json.dumps(job_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp_json = job_json_path.with_suffix(".tmp")
+        tmp_json.write_text(json.dumps(job_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp_json, job_json_path)
         return True
     except Exception as exc:
         print(f"[db_store] Aviso restaurando snapshot de job {job_id}: {exc}")

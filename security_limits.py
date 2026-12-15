@@ -184,6 +184,7 @@ class RequestLimitsMiddleware:
             or (
                 path.startswith("/api/fp/")
                 and not path.endswith(("/student/submit", "/report-pdf"))
+                and not (path == "/api/fp/teacher/challenges" and scope.get("method") == "POST")
             )
             or (
                 path.startswith("/api/history/")
@@ -229,7 +230,7 @@ class RequestLimitsMiddleware:
 
             if scope.get("method") in ("POST", "PUT", "PATCH", "DELETE"):
                 limit = (MAX_BATCH_BYTES + 1024 * 1024 if path == "/api/batch/upload" else
-                         MAX_FILE_BYTES + 1024 * 1024 if path in ("/api/check", "/api/inspect-pdf") else
+                         MAX_FILE_BYTES + 1024 * 1024 if path in ("/api/check", "/api/inspect-pdf", "/api/fp/teacher/challenges") else
                          1024 * 1024)
                 headers = dict(scope.get("headers", []))
                 try:

@@ -277,6 +277,25 @@ class RequestBoundaryTests(unittest.IsolatedAsyncioTestCase):
     def test_queue_wait_timeout_is_60_seconds(self):
         self.assertEqual(limits.QUEUE_WAIT_TIMEOUT_SEC, 60)
 
+    async def test_teacher_challenge_upload_allows_over_1_mib(self):
+        async def handler(scope, receive, send):
+            while (await receive()).get('more_body', False):
+                pass
+            await send({'type': 'http.response.start', 'status': 200, 'headers': []})
+            await send({'type': 'http.response.body', 'body': b'OK'})
+
+        middleware = limits.RequestLimitsMiddleware(handler)
+        messages = []
+        scope = {
+            'type': 'http',
+            'method': 'POST',
+            'path': '/api/fp/teacher/challenges',
+            'headers': [(b'content-length', str(2 * 1024 * 1024).encode())],
+        }
+        chunks = [{'type': 'http.request', 'body': b'x' * (2 * 1024 * 1024), 'more_body': False}]
+        await middleware(scope, lambda: asyncio.sleep(0, result=chunks.pop(0) if chunks else {'type': 'http.disconnect'}), self.sender(messages))
+        self.assertEqual(messages[0]['status'], 200)
+
 
 if __name__ == '__main__':
     unittest.main()

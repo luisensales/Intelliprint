@@ -188,6 +188,16 @@ class ArtifactRetentionTests(unittest.TestCase):
         self.assertTrue(link.exists())
         self.assertEqual(outside.read_bytes(), b'example')
 
+    def test_expired_job_cleans_its_versions_dir_without_touching_live_versions(self):
+        self.manifest('old_job')
+        self.file(self.jobs / 'versions' / 'old_job' / ('a' * 64 + '.pdf'))
+        self.manifest('live_job', recent=True)
+        live_blob = self.file(self.jobs / 'versions' / 'live_job' / ('b' * 64 + '.pdf'), recent=True)
+        result = self.cleanup()
+        self.assertEqual(result['deleted_jobs'], 1)
+        self.assertFalse((self.jobs / 'versions' / 'old_job').exists())
+        self.assertTrue(live_blob.exists())
+
 
 class HotfolderAndCleanupEndpointTests(unittest.TestCase):
     def setUp(self):

@@ -19,7 +19,7 @@ import pymupdf
 
 from document_identity import sha256_file
 from pdf_utils import atomic_output
-from security_limits import contained_job_path, validate_job_id
+from security_limits import bounded_render_dpi, contained_job_path, validate_job_id
 
 
 MAX_VERSION_BYTES = 200 * 1024 * 1024
@@ -324,7 +324,9 @@ def render_version_page_image(job_data, jobs_dir, version_id, page_num=1, dpi=12
         if len(doc) == 0:
             raise VersionHistoryError("El documento no contiene páginas.")
         safe_p = max(0, min(page_num - 1, len(doc) - 1))
-        pix = doc[safe_p].get_pixmap(dpi=dpi, alpha=False)
+        page = doc[safe_p]
+        render_dpi = bounded_render_dpi(page.rect, dpi)
+        pix = page.get_pixmap(dpi=render_dpi, alpha=False)
         return pix.tobytes("jpeg")
 
 
@@ -341,8 +343,12 @@ def render_version_diff_image(job_data, jobs_dir, version_id_a, version_id_b, pa
         safe_a = max(0, min(page_num - 1, len(doc_a) - 1))
         safe_b = max(0, min(page_num - 1, len(doc_b) - 1))
 
-        pix_a = doc_a[safe_a].get_pixmap(dpi=dpi, alpha=False)
-        pix_b = doc_b[safe_b].get_pixmap(dpi=dpi, alpha=False)
+        page_a = doc_a[safe_a]
+        page_b = doc_b[safe_b]
+        dpi_a = bounded_render_dpi(page_a.rect, dpi)
+        dpi_b = bounded_render_dpi(page_b.rect, dpi)
+        pix_a = page_a.get_pixmap(dpi=dpi_a, alpha=False)
+        pix_b = page_b.get_pixmap(dpi=dpi_b, alpha=False)
 
     img_a = Image.frombytes("RGB", (pix_a.width, pix_a.height), pix_a.samples)
     img_b = Image.frombytes("RGB", (pix_b.width, pix_b.height), pix_b.samples)

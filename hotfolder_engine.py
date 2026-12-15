@@ -40,9 +40,11 @@ from upload_security import validate_pdf_filename, discard_failed_upload
 logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).parent
-UPLOAD_DIR = BASE_DIR / "uploads"
-JOBS_DIR = BASE_DIR / "jobs"
-HOTFOLDER_DIR = BASE_DIR / "hotfolder"
+_PERSISTENT_DATA_DIR = os.environ.get("INTELLIPRINT_DATA_DIR") or os.environ.get("RENDER_DISK_PATH")
+DATA_DIR = Path(_PERSISTENT_DATA_DIR) if _PERSISTENT_DATA_DIR else BASE_DIR
+UPLOAD_DIR = DATA_DIR / "uploads"
+JOBS_DIR = DATA_DIR / "jobs"
+HOTFOLDER_DIR = DATA_DIR / "hotfolder"
 
 IN_DIR = HOTFOLDER_DIR / "in"
 PROCESSING_DIR = HOTFOLDER_DIR / "processing"
@@ -222,6 +224,7 @@ def apply_full_batch_fix(
 class HotFolderService:
     def __init__(self):
         self._running = False
+        self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
         self.profile_id = "OFFSET_300"
@@ -245,8 +248,8 @@ class HotFolderService:
             if len(self.events_log) > 100:
                 self.events_log = self.events_log[:100]
             try:
-                with open(LOGS_FILE, "w", encoding="utf-8") as f:
-                    json.dump(self.events_log, f, ensure_ascii=False, indent=2)
+                with atomic_output(LOGS_FILE) as tmp_log:
+                    tmp_log.write_text(json.dumps(self.events_log, ensure_ascii=False, indent=2), encoding="utf-8")
             except Exception:
                 pass
 
@@ -282,6 +285,7 @@ class HotFolderService:
             if self._running:
                 return
             self._running = True
+            self._stop_event.clear()
             self._thread = threading.Thread(target=self._worker_loop, daemon=True)
             self._thread.start()
             logger.info("[HotFolder] Servicio iniciado.")
@@ -289,7 +293,11 @@ class HotFolderService:
     def stop(self):
         with self._lock:
             self._running = False
-            logger.info("[HotFolder] Servicio detenido.")
+            self._stop_event.set()
+            worker = self._thread
+        if worker and worker.is_alive() and worker is not threading.current_thread():
+            worker.join(timeout=2.0)
+        logger.info("[HotFolder] Servicio detenido.")
 
     def _is_file_ready(self, file_path: Path) -> bool:
         """Comprueba que el archivo no esté aún siendo escrito por el cliente (FTP o copia)."""
@@ -478,7 +486,7 @@ class HotFolderService:
             except Exception as e:
                 logger.error(f"[HotFolder] Error en bucle: {e}")
 
-            time.sleep(self.poll_interval)
+            self._stop_event.wait(self.poll_interval)
 
 
 # Instancia única del servicio
