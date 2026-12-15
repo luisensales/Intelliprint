@@ -1051,3 +1051,11 @@ test('imposition modal defaults to 0mm shared gutters, 3mm bleed, and renders Ca
   context.renderImpFaceControls({ face_labels: ['Cara A (Pág. 1)'] }, 1);
   assert.ok(classes.has('hidden'));
 });
+
+test('separations view omits Solo Cian and scales preview image to fill bounded canvas', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'static', 'index.html'), 'utf8');
+  assert.ok(!html.includes("setSepPreset('only_c')"));
+  assert.ok(!html.includes('Sólo Cian'));
+  assert.ok(html.includes('id="sepPreviewImg" src="" alt="Previsualización de separación" class="w-full h-full object-contain'));
+  assert.ok(html.includes('h-[min(74vh,640px)]'));
+});
