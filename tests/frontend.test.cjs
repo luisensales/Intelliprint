@@ -1115,3 +1115,74 @@ test('imposition face switching reuses calculated plan without re-posting calcul
   assert.equal(imgSrcs.length, 2);
   assert.ok(imgSrcs[1].includes('&page=2&dpi=80'));
 });
+
+test('TAC action updates header download button and offers vector TAC follow-up when excess remains', async () => {
+  const document = fakeDocument();
+  const reportBefore = {
+    job_meta: { job_id: 'tacjob' },
+    job_summary: { max_tac_limit: 300, tac_measurement: { measured: true, peak_percent: 329.3 } },
+    findings: [{ rule_id: 'MAX_INK_COVERAGE' }],
+  };
+  const reportFixed = {
+    job_meta: { job_id: 'tacjob' },
+    job_summary: { max_tac_limit: 300, tac_measurement: { measured: true, peak_percent: 299.8 } },
+    findings: [],
+  };
+  const calls = [];
+  let renderCount = 0;
+  const context = {
+    document,
+    currentJobId: 'tacjob',
+    currentReport: reportBefore,
+    lastTacActionState: null,
+    renderResults(rep) {
+      renderCount += 1;
+      document.getElementById('downloadPdfBtnLabel').textContent = 'Descargar PDF con ICC';
+      context.currentReport = rep;
+    },
+    fetch: async (url) => {
+      calls.push(url);
+      if (url.includes('include_vectors=true')) {
+        return {
+          ok: true,
+          json: async () => ({
+            status: 'success',
+            report: reportFixed,
+            images_clamped: 0,
+            vectors_clamped: 2,
+            target_max_tac: 300,
+            download_url: '/api/download-tac/tacjob',
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          status: 'success',
+          report: reportBefore,
+          images_clamped: 1,
+          vectors_clamped: 0,
+          target_max_tac: 300,
+          download_url: '/api/download-tac/tacjob',
+        }),
+      };
+    },
+    alert: assert.fail,
+    console,
+  };
+  loadFunctions(context, ['getTacLimit', 'renderTacCorrectionAction', 'showTacCorrectionResult', 'applyTacLimiter']);
+
+  const btn = { innerHTML: 'Limitar TAC a 300 %' };
+  await context.applyTacLimiter(btn);
+  assert.equal(renderCount, 1);
+  assert.equal(calls[0], '/api/limit-tac/tacjob?max_tac=300');
+  assert.equal(document.getElementById('downloadPdfBtnLabel').textContent, 'Descargar PDF (limitación TAC a 300 %)');
+
+  const cardMarkup = context.renderTacCorrectionAction(reportBefore);
+  assert.ok(cardMarkup.includes('applyTacLimiter(this, true)'));
+  assert.ok(cardMarkup.includes('Limitar vectores CMYK a 300 %'));
+
+  await context.applyTacLimiter(btn, true);
+  assert.equal(calls[1], '/api/limit-tac/tacjob?max_tac=300&include_vectors=true');
+  assert.equal(context.currentReport.findings.length, 0);
+});

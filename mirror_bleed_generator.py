@@ -8,6 +8,42 @@ import pikepdf
 from pdf_utils import atomic_output, add_form_resource, pdf_numbers, rect_clip
 
 
+def _page_has_transparency(page: pikepdf.Page) -> bool:
+    """Detect whether the page uses PDF transparency groups, blend modes, alpha, or soft masks."""
+    if '/Group' in page.obj:
+        group = page.obj.get('/Group')
+        if isinstance(group, pikepdf.Dictionary) and str(group.get('/S', '')) == '/Transparency':
+            return True
+    resources = page.obj.get('/Resources')
+    if not isinstance(resources, pikepdf.Dictionary):
+        return False
+    ext_gs = resources.get('/ExtGState')
+    if isinstance(ext_gs, pikepdf.Dictionary):
+        for gs in ext_gs.values():
+            if not isinstance(gs, pikepdf.Dictionary):
+                continue
+            bm = gs.get('/BM')
+            if bm is not None and str(bm) not in ('/Normal', 'Normal'):
+                return True
+            for k in ('/ca', '/CA'):
+                if k in gs:
+                    try:
+                        if float(gs[k]) < 0.999:
+                            return True
+                    except (TypeError, ValueError):
+                        pass
+            smask = gs.get('/SMask')
+            if smask is not None and str(smask) != '/None':
+                return True
+    xobjs = resources.get('/XObject')
+    if isinstance(xobjs, pikepdf.Dictionary):
+        for xo in xobjs.values():
+            if isinstance(xo, pikepdf.Stream):
+                if '/SMask' in xo or ('/Group' in xo and str(xo.get('/Group', {}).get('/S', '')) == '/Transparency'):
+                    return True
+    return False
+
+
 def generate_mirror_bleed(pdf_path: str, output_path: str, bleed_mm: float = 3.0,
                           dpi: int = 300) -> Dict[str, Any]:
     """Reflect native PDF edge strips; dpi is retained for API compatibility.
@@ -31,24 +67,31 @@ def generate_mirror_bleed(pdf_path: str, output_path: str, bleed_mm: float = 3.0
                     raise ValueError('El sangrado es mayor que la pieza o el corte no es válido.')
                 if bleed == 0:
                     continue
-                # Capture the original BEFORE attaching its reflected Form.
+                # Capture and immediately materialize the original artwork stream BEFORE
+                # mutating page.Contents; otherwise QPDF's lazy StreamDataProvider on
+                # multi-stream pages re-reads the prepended /IntelliPrint Do call at save()
+                # time, creating a circular self-reference in Acrobat & Ghostscript.
                 artwork = page.as_form_xobject(handle_transformations=False)
+                artwork.write(bytes(artwork.read_bytes()))
                 artwork.BBox = trim
                 name = add_form_resource(page, artwork)
                 bleedbox = [x0 - bleed, y0 - bleed, x1 + bleed, y1 + bleed]
-                # Slight overlap under the original avoids white antialias seams.
-                overlap = min(0.3 / unit, bleed / 10, (x1 - x0) / 100, (y1 - y0) / 100)
+                # On opaque artwork, a minimal 0.15 pt underlap avoids screen antialias hairlines;
+                # on transparent/feathered pages, zero overlap prevents double-alpha edge fillets.
+                has_transp = _page_has_transparency(page)
+                overlap = 0.0 if has_transp else min(0.15 / unit, bleed / 10, (x1 - x0) / 100, (y1 - y0) / 100)
                 left, right = 2 * x0 + overlap, 2 * x1 - overlap
                 bottom, top = 2 * y0 + overlap, 2 * y1 - overlap
+                # Keep corner strips strictly disjoint from side strips to avoid corner artifacts.
                 regions = [
                     ([x0 - bleed, y0, x0 + overlap, y1], [-1, 0, 0, 1, left, 0]),
                     ([x1 - overlap, y0, x1 + bleed, y1], [-1, 0, 0, 1, right, 0]),
                     ([x0, y0 - bleed, x1, y0 + overlap], [1, 0, 0, -1, 0, bottom]),
                     ([x0, y1 - overlap, x1, y1 + bleed], [1, 0, 0, -1, 0, top]),
-                    ([x0 - bleed, y0 - bleed, x0 + overlap, y0 + overlap], [-1, 0, 0, -1, left, bottom]),
-                    ([x1 - overlap, y0 - bleed, x1 + bleed, y0 + overlap], [-1, 0, 0, -1, right, bottom]),
-                    ([x0 - bleed, y1 - overlap, x0 + overlap, y1 + bleed], [-1, 0, 0, -1, left, top]),
-                    ([x1 - overlap, y1 - overlap, x1 + bleed, y1 + bleed], [-1, 0, 0, -1, right, top]),
+                    ([x0 - bleed, y0 - bleed, x0, y0], [-1, 0, 0, -1, left, bottom]),
+                    ([x1, y0 - bleed, x1 + bleed, y0], [-1, 0, 0, -1, right, bottom]),
+                    ([x0 - bleed, y1, x0, y1 + bleed], [-1, 0, 0, -1, left, top]),
+                    ([x1, y1, x1 + bleed, y1 + bleed], [-1, 0, 0, -1, right, top]),
                 ]
                 commands = ''.join('q\n' + rect_clip(rect) + pdf_numbers(matrix) +
                                    f' cm\n{name} Do\nQ\n' for rect, matrix in regions)

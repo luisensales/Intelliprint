@@ -3378,10 +3378,11 @@ def download_printer_marks_pdf(job_id: str):
 @app.post("/api/limit-tac/{job_id}")
 def limit_tac_endpoint(
     job_id: str,
-    max_tac: Optional[float] = None
+    max_tac: Optional[float] = None,
+    include_vectors: bool = False,
 ):
     """
-    Limita las imágenes CMYK al máximo del perfil o al indicado y reanaliza el PDF.
+    Limita las imágenes CMYK (y opcionalmente vectores/degradados CMYK) al máximo del perfil o al indicado y reanaliza el PDF.
     """
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
@@ -3400,7 +3401,12 @@ def limit_tac_endpoint(
 
     output_path = JOBS_DIR / f"{safe_id}_tac_limited.pdf"
     try:
-        result = limit_pdf_tac(source_pdf, str(output_path), max_tac_percent=max_tac)
+        result = limit_pdf_tac(
+            source_pdf,
+            str(output_path),
+            max_tac_percent=max_tac,
+            include_vectors=include_vectors,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if not result.get("success"):
@@ -3428,6 +3434,7 @@ def limit_tac_endpoint(
         "job_id": safe_id,
         "images_inspected": result.get("images_inspected", 0),
         "images_clamped": result.get("images_clamped", 0),
+        "vectors_clamped": result.get("vectors_clamped", 0),
         "peak_tac_before": result.get("peak_tac_before", 0.0),
         "target_max_tac": max_tac,
         "download_url": f"/api/download-tac/{safe_id}",
@@ -4204,7 +4211,12 @@ def batch_fix_endpoint(
             if tac and profile["color_family"] == "CMYK":
                 step6_out = JOBS_DIR / f"{safe_id}_bstep6_tac.pdf"
                 temp_files.append(step6_out)
-                tac_res = limit_pdf_tac(str(current_in), str(step6_out), max_tac_percent=profile["max_tac"])
+                tac_res = limit_pdf_tac(
+                    str(current_in),
+                    str(step6_out),
+                    max_tac_percent=profile["max_tac"],
+                    include_vectors=True,
+                )
                 if (tac_res.get("success") or tac_res.get("status") == "success") and step6_out.exists():
                     current_in = step6_out
                     steps_applied.append({

@@ -56,3 +56,24 @@ class TacActionTests(unittest.TestCase):
         self.assertEqual(data['triple_result']['technical']['status'],'FAIL')
         saved=json.loads((self.jobs/(job_id+'.json')).read_text(encoding='utf-8'))
         self.assertEqual(data['findings'],saved['findings'])
+
+    def test_vector_excess_can_be_clamped_when_include_vectors_is_enabled(self):
+        job_id=self.upload_tac(vector=True)
+        res=self.client.post(f'/api/limit-tac/{job_id}?include_vectors=true')
+        self.assertEqual(res.status_code,200,res.text)
+        data=res.json()
+        self.assertGreaterEqual(data['vectors_clamped'],1)
+        self.assertNotIn('MAX_INK_COVERAGE',{f['rule_id'] for f in data['findings']})
+        meta=data['report']['job_meta']
+        self.assertLessEqual(measure_pdf_tac(meta['last_fixed_pdf_path'])['peak_percent'],320)
+
+    def test_measure_pdf_tac_excludes_outer_slug_registration_marks(self):
+        path=self.root/'slug_marks.pdf'
+        with pikepdf.new() as pdf:
+            page=pdf.add_blank_page(page_size=(260,260))
+            page.TrimBox=[30,30,230,230]
+            page.BleedBox=[22,22,238,238]
+            # 400% registration mark outside BleedBox + safe 200% artwork inside TrimBox
+            page.Contents=pdf.make_stream(b'1 1 1 1 k 5 5 12 12 re f 0.5 0.5 0.5 0.5 k 30 30 200 200 re f')
+            pdf.save(path)
+        self.assertLessEqual(measure_pdf_tac(str(path))['peak_percent'],205)

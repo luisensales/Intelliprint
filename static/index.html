@@ -6238,8 +6238,10 @@
     }
 
     // -----------------------------------------------------------------------
-    // Limitador de imágenes CMYK con el máximo del perfil activo.
+    // Limitador de imágenes CMYK (y vectores opcionales) con el máximo del perfil activo.
     // -----------------------------------------------------------------------
+    let lastTacActionState = null;
+
     function getTacLimit(report) {
       const limit = Number(report?.job_summary?.max_tac_limit);
       return Number.isFinite(limit) && limit >= 100 && limit <= 400 ? limit : 300;
@@ -6247,11 +6249,26 @@
 
     function renderTacCorrectionAction(report) {
       const limit = getTacLimit(report);
+      const jobId = report?.job_meta?.job_id || (typeof currentJobId !== 'undefined' ? currentJobId : null);
+      const tried = (typeof lastTacActionState !== 'undefined') && lastTacActionState && lastTacActionState.jobId === jobId;
+      const peak = report?.job_summary?.tac_measurement?.peak_percent;
+      const triedNote = tried
+        ? `<div class="w-full text-[11px] font-semibold text-amber-900 bg-amber-100/80 border border-amber-300 rounded px-2.5 py-1.5 mb-1">Ya aplicado: ${lastTacActionState.images_clamped} imágenes y ${lastTacActionState.vectors_clamped} vectores/degradados limitados${Number.isFinite(peak) ? ` (TAC restante: ${peak} %)` : ''}. Si el exceso procede de rellenos o trazados vectoriales CMYK, puedes limitarlos ahora:</div>`
+        : '';
+      const vectorBtn = tried && !lastTacActionState.includeVectors
+        ? `<button onclick="applyTacLimiter(this, true)" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold transition cursor-pointer">
+            <i class="fa-solid fa-vector-square"></i> Limitar vectores CMYK a ${limit} %
+          </button>`
+        : '';
       return `<div class="mt-2.5 pt-2 border-t border-red-200 flex items-center justify-between gap-3 flex-wrap">
+        ${triedNote}
         <span class="text-[11px] text-red-800">Limita las imágenes CMYK y comprueba de nuevo el PDF. Los excesos en otros objetos pueden requerir revisión en el original o el RIP.</span>
-        <button onclick="applyTacLimiter(this)" class="btn-fix-tac inline-flex items-center gap-1.5 px-3 py-1.5 bg-cyan-700 hover:bg-cyan-800 text-white rounded-lg text-xs font-semibold transition cursor-pointer">
-          <i class="fa-solid fa-droplet"></i> Limitar TAC a ${limit} %
-        </button></div>`;
+        <div class="flex items-center gap-2 flex-wrap">
+          ${vectorBtn}
+          <button onclick="applyTacLimiter(this)" class="btn-fix-tac inline-flex items-center gap-1.5 px-3 py-1.5 bg-cyan-700 hover:bg-cyan-800 text-white rounded-lg text-xs font-semibold transition cursor-pointer">
+            <i class="fa-solid fa-droplet"></i> Limitar TAC a ${limit} %
+          </button>
+        </div></div>`;
     }
 
     function showTacCorrectionResult(data, report, requestedLimit) {
@@ -6260,16 +6277,18 @@
       const measurement = report?.job_summary?.tac_measurement;
       const limit = Number(data.target_max_tac ?? requestedLimit);
       const changed = Number(data.images_clamped) || 0;
+      const vecChanged = Number(data.vectors_clamped) || 0;
       const remaining = report?.findings?.some(f => f.rule_id === 'MAX_INK_COVERAGE');
       const measured = measurement?.measured && Number.isFinite(measurement.peak_percent);
       const withinLimit = measured && !remaining && measurement.peak_percent <= limit + 0.5;
       status.className = `mb-3 rounded-lg border p-3 text-xs ${withinLimit ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-amber-300 bg-amber-50 text-amber-950'}`;
-      const summary = `${changed} imágenes CMYK limitadas a ${limit} %. `;
+      const vecSuffix = vecChanged > 0 ? ` y ${vecChanged} vectores/degradados` : '';
+      const summary = `${changed} imágenes CMYK${vecSuffix} limitadas a ${limit} %. `;
       if (withinLimit) {
         status.textContent = summary + `TAC estimado tras la corrección: ${measurement.peak_percent} %. Comprueba el color y confirma el resultado en el RIP de producción.`;
       } else if (measured) {
         status.textContent = summary + `El TAC estimado sigue en ${measurement.peak_percent} %. ` +
-          (changed ? 'Quedan excesos que no resuelve el limitador de imágenes. ' : 'No se han encontrado imágenes CMYK corregibles. ') +
+          ((changed || vecChanged) ? 'Quedan excesos que no resuelve el limitador de imágenes. ' : 'No se han encontrado imágenes CMYK corregibles. ') +
           'Revisa vectores, tintas y sobreimpresiones en el archivo original o en el RIP; el error permanece pendiente.';
       } else {
         status.textContent = summary + 'No se ha podido verificar el TAC final. Revisa el informe y compruébalo en el RIP de producción.';
@@ -6277,7 +6296,7 @@
       status.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
     }
 
-    async function applyTacLimiter(btn) {
+    async function applyTacLimiter(btn, includeVectors = false) {
       const operationJobId = currentJobId, operationReport = currentReport;
       if (!currentJobId) {
         alert('No hay ningún trabajo activo.');
@@ -6289,14 +6308,37 @@
       btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Limitando TAC a ${maxTac} %...`;
 
       try {
-        const res = await fetch(`/api/limit-tac/${operationJobId}?max_tac=${maxTac}`, { method: 'POST' });
-        const data = await res.json();
+        const vecQuery = includeVectors ? '&include_vectors=true' : '';
+        const res = await fetch(`/api/limit-tac/${operationJobId}?max_tac=${maxTac}${vecQuery}`, { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
         if (currentJobId !== operationJobId || currentReport !== operationReport) return;
         if (res.ok && data.status === 'success') {
+          lastTacActionState = {
+            jobId: operationJobId,
+            images_clamped: Number(data.images_clamped) || 0,
+            vectors_clamped: Number(data.vectors_clamped) || 0,
+            includeVectors: Boolean(includeVectors),
+          };
+          const updateHeaderDownload = () => {
+            const pdfBtn = document.getElementById('downloadPdfBtn');
+            const pdfBtnLabel = document.getElementById('downloadPdfBtnLabel');
+            if (pdfBtn && data.download_url) {
+              pdfBtn.href = data.download_url;
+              pdfBtn.classList.remove('bg-blue-600', 'hover:bg-blue-700');
+              pdfBtn.classList.add('bg-emerald-600', 'hover:bg-emerald-700');
+            }
+            if (pdfBtnLabel) {
+              pdfBtnLabel.textContent = `Descargar PDF (limitación TAC a ${maxTac} %)`;
+            }
+          };
+
           if (data.report) {
             currentReport = data.report;
             renderResults(currentReport);
             showTacCorrectionResult(data, currentReport, maxTac);
+            if (lastTacActionState.images_clamped > 0 || lastTacActionState.vectors_clamped > 0) {
+              updateHeaderDownload();
+            }
             btn.disabled = false;
             btn.innerHTML = origHtml;
             return;
@@ -6305,23 +6347,10 @@
           btn.disabled = false;
           btn.innerHTML = origHtml;
           showTacCorrectionResult(data, null, maxTac);
-
-          // Actualizar botón de descarga de la cabecera
-          const pdfBtn = document.getElementById('downloadPdfBtn');
-          const pdfBtnLabel = document.getElementById('downloadPdfBtnLabel');
-          if (pdfBtn && data.download_url) {
-            pdfBtn.href = data.download_url;
-            pdfBtn.classList.remove('bg-blue-600', 'hover:bg-blue-700');
-            pdfBtn.classList.add('bg-emerald-600', 'hover:bg-emerald-700');
-          }
-          if (pdfBtnLabel) {
-            pdfBtnLabel.textContent = `Descargar PDF (limitación TAC a ${maxTac} %)`;
-          }
-
-          // Abrir PDF con TAC limitado en pestaña nueva
+          updateHeaderDownload();
           window.open(data.download_url, '_blank');
         } else {
-          alert('Error al limitar TAC: ' + (data.detail || 'Error desconocido'));
+          alert('Error al limitar TAC: ' + (data.detail || `Error HTTP ${res.status}`));
           btn.disabled = false;
           btn.innerHTML = origHtml;
         }

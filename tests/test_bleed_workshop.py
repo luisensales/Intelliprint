@@ -248,6 +248,48 @@ class WorkshopTests(unittest.TestCase):
         self.assertEqual(rep['job_summary']['bleed_status'], 'FAIL')
         self.assertEqual(rep['job_summary']['printer_marks_status'], 'PASS')
 
+    def test_mirror_bleed_on_multistream_and_transparent_pages_has_no_cycle_or_double_alpha_fillet(self):
+        import subprocess
+        from font_vectorizer import find_ghostscript
+        from mirror_bleed_generator import _page_has_transparency
+
+        source = self.root / 'multi_stream.pdf'
+        bled = self.root / 'multi_stream_bled.pdf'
+        marked = self.root / 'multi_stream_marked.pdf'
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page(page_size=(200, 200))
+            page.TrimBox = [0, 0, 200, 200]
+            page.Group = pikepdf.Dictionary(S=pikepdf.Name.Transparency, CS=pikepdf.Name.DeviceCMYK, I=True)
+            gs = pikepdf.Dictionary(Type=pikepdf.Name.ExtGState, ca=0.6, CA=0.6)
+            page.Resources = pikepdf.Dictionary(ExtGState=pikepdf.Dictionary(GS0=gs))
+            # Multi-stream Contents array (triggers QPDF StreamDataProvider in as_form_xobject)
+            page.Contents = pikepdf.Array([
+                pdf.make_stream(b'/GS0 gs\n'),
+                pdf.make_stream(b'0.8 0 0.8 0 k 0 0 200 200 re f\n'),
+            ])
+            self.assertTrue(_page_has_transparency(page))
+            pdf.save(source)
+
+        generate_mirror_bleed(str(source), str(bled), bleed_mm=3.0)
+        add_printer_marks_to_pdf(str(bled), str(marked))
+
+        with pikepdf.open(marked) as pdf:
+            xobjs = pdf.pages[0].Resources.get('/XObject', {})
+            for name, xo in xobjs.items():
+                if str(xo.get('/Subtype')) == '/Form':
+                    self.assertNotIn(str(name).encode('ascii'), xo.read_bytes())
+
+        try:
+            gs_bin = find_ghostscript()
+        except RuntimeError:
+            gs_bin = None
+        if gs_bin:
+            res = subprocess.run(
+                [gs_bin, '-dBATCH', '-dNOPAUSE', '-dPDFSTOPONERROR', '-sDEVICE=nullpage', str(marked)],
+                capture_output=True, text=True
+            )
+            self.assertEqual(res.returncode, 0, res.stderr or res.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()
