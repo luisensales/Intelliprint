@@ -468,6 +468,30 @@ class DeepRegressionTests(unittest.TestCase):
             gwg_validator._check_geometry_and_boxes(doc, gwg_validator.GWG_STANDARDS['gwg_2015_sheetfed'], gwg_checks, job_data={'job_summary': {'bleed_status': 'NOT_REQUIRED'}})
         self.assertEqual(gwg_checks[0]['status'], 'WARNING')
 
+        # hairline_fixer and geometry_fixer overwrite atomically and recurse into nested Form XObjects
+        import geometry_fixer
+        import hairline_fixer
+        hf_pdf = self.root / 'nested_hairline.pdf'
+        with pikepdf.new() as pdf:
+            pg = pdf.add_blank_page(page_size=(200, 200))
+            inner = pdf.make_stream(b'0.05 w 0 0 50 50 re S')
+            inner.Type = pikepdf.Name.XObject
+            inner.Subtype = pikepdf.Name.Form
+            inner.BBox = [0, 0, 50, 50]
+            outer = pdf.make_stream(b'/Inner Do')
+            outer.Type = pikepdf.Name.XObject
+            outer.Subtype = pikepdf.Name.Form
+            outer.BBox = [0, 0, 100, 100]
+            outer.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Inner=inner))
+            pg.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Outer=outer))
+            pg.Contents = pdf.make_stream(b'/Outer Do')
+            pdf.save(hf_pdf)
+        res_hf = hairline_fixer.fix_hairlines(hf_pdf, hf_pdf)
+        self.assertTrue(res_hf['success'])
+        self.assertEqual(res_hf['lines_fixed'], 1)
+        res_geo = geometry_fixer.fix_pdf_boxes_and_bleed(hf_pdf, hf_pdf, target_bleed_mm=3.0)
+        self.assertTrue(res_geo['success'])
+
         # 2. Corrupted custom_profiles.json does not crash profile loading and builtins cannot be mutated
         bad_profiles = self.root / 'custom_profiles.json'
         bad_profiles.write_text('{broken json', encoding='utf-8')
