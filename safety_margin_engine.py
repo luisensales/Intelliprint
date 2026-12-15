@@ -64,13 +64,41 @@ def detect_document_binding_mode(
     return "bound_publication"
 
 
-def _visual_trimbox(page: pymupdf.Page) -> pymupdf.Rect:
-    """Devuelve el TrimBox en coordenadas visuales (alineado con page.rect / get_text)."""
+def _page_user_unit(page: pymupdf.Page) -> float:
+    """Devuelve el multiplicador /UserUnit de la página PDF (1.0 por defecto)."""
+    try:
+        if page.parent is not None:
+            k_type, k_val = page.parent.xref_get_key(page.xref, "UserUnit")
+            if k_type in ("real", "int"):
+                val = float(k_val)
+                if math.isfinite(val) and val > 0:
+                    return val
+    except Exception:
+        pass
+    return 1.0
+
+
+def _unrot_to_rendered(rect: pymupdf.Rect, page: pymupdf.Page, unit: float) -> pymupdf.Rect:
+    """Transforma un rectángulo desde coords de get_text() (sin rotar) al espacio visual rotado."""
+    r = pymupdf.Rect(rect)
+    if unit == 1.0:
+        return r * page.rotation_matrix
+    rot = pymupdf.Rect(r.x0 / unit, r.y0 / unit, r.x1 / unit, r.y1 / unit) * page.rotation_matrix
+    return pymupdf.Rect(rot.x0 * unit, rot.y0 * unit, rot.x1 * unit, rot.y1 * unit)
+
+
+def _visual_trimbox(page: pymupdf.Page, unit: Optional[float] = None) -> pymupdf.Rect:
+    """Devuelve el TrimBox en coordenadas visuales rotadas (alineado con page.rect / UserUnit / CropBox)."""
+    if unit is None:
+        unit = _page_user_unit(page)
     trim = page.rect
     try:
+        cb = page.cropbox if (page.cropbox and page.cropbox.width > 0 and page.cropbox.height > 0) else page.mediabox
         tb = page.trimbox
         if tb and tb.is_valid and tb.width > 20 and tb.height > 20:
-            trim = tb * page.rotation_matrix
+            unscaled_shift = pymupdf.Rect(tb.x0 - cb.x0, tb.y0 - cb.y0, tb.x1 - cb.x0, tb.y1 - cb.y0)
+            rot = unscaled_shift * page.rotation_matrix
+            trim = pymupdf.Rect(rot.x0 * unit, rot.y0 * unit, rot.x1 * unit, rot.y1 * unit)
     except Exception:
         pass
     return trim
@@ -109,8 +137,9 @@ def inspect_safety_margins(
         page = doc[page_idx]
         page_num = page_idx + 1
 
-        # Obtener TrimBox visual alineado con page.rect y get_text()
-        trim = _visual_trimbox(page)
+        # Obtener TrimBox visual alineado con page.rect, UserUnit y CropBox
+        unit = _page_user_unit(page)
+        trim = _visual_trimbox(page, unit=unit)
 
         trim_w_mm = round(trim.width * MM_PER_PT, 1)
         trim_h_mm = round(trim.height * MM_PER_PT, 1)
@@ -139,9 +168,11 @@ def inspect_safety_margins(
         # Estructura de word: (x0, y0, x1, y1, "text", block_no, line_no, word_no)
         # Agrupar palabras adyacentes para dar un contexto legible
         for w in words:
-            wx0, wy0, wx1, wy1, text_str = w[0], w[1], w[2], w[3], w[4]
+            text_str = w[4]
             if not text_str.strip():
                 continue
+            vis_word = _unrot_to_rendered(pymupdf.Rect(w[0], w[1], w[2], w[3]), page, unit)
+            wx0, wy0, wx1, wy1 = vis_word.x0, vis_word.y0, vis_word.x1, vis_word.y1
 
             # Comprobar si el texto está dentro o cerca del TrimBox
             # Si está completamente fuera del TrimBox (ej. marcas o slugs), ignorar

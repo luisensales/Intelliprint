@@ -404,43 +404,48 @@ class DeepRegressionTests(unittest.TestCase):
     def test_preflight_rotated_cropbox_userunit_and_resilient_profiles(self):
         import preflight_engine
         import profile_manager
+        import safety_margin_engine
 
-        # 1. Rotated + CropBox edge ink and knockout detection stay aligned with rendered pixels
+        # 1. Rotated (0/90/180/270) + CropBox + UserUnit=2 edge ink, knockout and safety margin stay aligned
         rot_edge_pdf = self.root / 'rot_crop_edge.pdf'
-        with pymupdf.open() as doc:
-            p = doc.new_page(width=200, height=100)
-            # Paint colored rect touching left edge (x=30) of TrimBox, leaving right edge (x=170) white
-            p.draw_rect(pymupdf.Rect(30, 20, 48, 80), fill=(0.1, 0.5, 0.9), color=None)
-            p.set_cropbox(pymupdf.Rect(20, 10, 180, 90))
-            p.set_trimbox(pymupdf.Rect(30, 20, 170, 80))
-            p.set_rotation(90)
-            doc.save(rot_edge_pdf)
-
-        with pymupdf.open(rot_edge_pdf) as doc:
-            edges = preflight_engine.check_trim_edges_ink(doc[0])
-            self.assertTrue(edges['left'])
-            self.assertFalse(edges['right'])
-            elems = preflight_engine.detect_page_edge_elements(doc[0])
-            self.assertTrue(elems)
-            self.assertTrue(elems[0]['touches']['left'])
-            self.assertFalse(elems[0]['touches']['right'])
-
-        # 2. _count_knockout_texts_on_ink aligns unrotated text bboxes with rotated background pixels
-        ko_rot_pdf = self.root / 'ko_rot.pdf'
         with pikepdf.new() as pdf:
-            page = pdf.add_blank_page(page_size=(200, 100))
-            font = pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Helvetica)
-            page.Resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=font))
-            page.Contents = pdf.make_stream(
-                b'q 0.8 0.1 0.1 0 k 20 20 80 40 re f Q '
-                b'BT /F1 12 Tf 0 0 0 1 k 30 35 Td (RotatedInk) Tj ET'
-            )
-            page.Rotate = 90
-            pdf.save(ko_rot_pdf)
-        with pikepdf.open(ko_rot_pdf) as pike_doc:
-            self.assertGreaterEqual(preflight_engine._count_knockout_texts_on_ink(pike_doc, pike_doc.pages[0]), 1)
+            for rot in (0, 90, 180, 270):
+                pg = pdf.add_blank_page(page_size=(200, 100))
+                pg.CropBox = pikepdf.Array([20, 10, 180, 90])
+                pg.TrimBox = pikepdf.Array([30, 20, 170, 80])
+                pg.UserUnit = 2
+                pg.Rotate = rot
+                font = pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Helvetica)
+                pg.Resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=font))
+                pg.Contents = pdf.make_stream(
+                    b'q 0.9 0.1 0.1 0 k 30 20 20 60 re f Q '
+                    b'BT /F1 10 Tf 0 0 0 1 k 32 45 Td (INK) Tj ET'
+                )
+            pdf.save(rot_edge_pdf)
 
-        # 3. Corrupted custom_profiles.json does not crash profile loading and builtins cannot be mutated
+        with pymupdf.open(rot_edge_pdf) as doc, pikepdf.open(rot_edge_pdf) as pike_doc:
+            for idx in range(4):
+                edges = preflight_engine.check_trim_edges_ink(doc[idx])
+                self.assertTrue(edges['left'], f'rot={idx*90} left ink')
+                self.assertFalse(edges['right'], f'rot={idx*90} right white')
+                elems = preflight_engine.detect_page_edge_elements(doc[idx])
+                self.assertTrue(elems, f'rot={idx*90} edge element')
+                self.assertTrue(elems[0]['touches']['left'])
+                self.assertFalse(elems[0]['touches']['right'])
+                self.assertGreaterEqual(
+                    preflight_engine._count_knockout_texts_on_ink(pike_doc, pike_doc.pages[idx], str(rot_edge_pdf), idx),
+                    1,
+                    f'rot={idx*90} knockout on ink',
+                )
+
+        sm_uu = safety_margin_engine.inspect_safety_margins(rot_edge_pdf, safety_margin_mm=3.0, binding_mode='single_leaf')
+        # UserUnit=2 doubles 140x60 pt -> 280x120 pt (98.8 x 42.3 mm), rotated on pages 2 & 4
+        self.assertAlmostEqual(sm_uu['pages'][0]['dimensions_mm'][0], 98.8, delta=0.3)
+        self.assertAlmostEqual(sm_uu['pages'][1]['dimensions_mm'][1], 98.8, delta=0.3)
+        for pg in sm_uu['pages']:
+            self.assertGreaterEqual(pg['total_issues'], 1, f'page {pg["page_number"]} should detect near-edge text')
+
+        # 2. Corrupted custom_profiles.json does not crash profile loading and builtins cannot be mutated
         bad_profiles = self.root / 'custom_profiles.json'
         bad_profiles.write_text('{broken json', encoding='utf-8')
         orig_file = profile_manager.CUSTOM_PROFILES_FILE

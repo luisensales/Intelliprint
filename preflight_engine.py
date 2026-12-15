@@ -372,15 +372,15 @@ def _count_knockout_texts_on_ink(pike_doc, p_page, pdf_path=None, page_index=Non
             return orig_doc[page_index] if (pdf_path is not None and page_index is not None) else orig_doc[0]
 
         inked = 0
+        unit_bg = _page_user_unit(fitz_bg_page)
         for idx in range(candidate_count):
             r, g, b = _tag_idx_to_rgb_tuple(idx)
             tag_color = (r << 16) | (g << 8) | b
             rects = tagged_rects.get(tag_color)
             if not rects:
                 continue
-            rot_mat = fitz_bg_page.rotation_matrix
             for bbox in rects:
-                vis_bbox = fitz.Rect(bbox) * rot_mat
+                vis_bbox = _unrot_to_rendered(bbox, fitz_bg_page, unit_bg)
                 if _cmyk_rect_has_ink(bg_arr, fitz_bg_page.rect, vis_bbox, scale):
                     if _glyph_mask_has_bg_ink(ensure_orig_page(), fitz_bg_page, vis_bbox, render_dpi):
                         inked += 1
@@ -724,6 +724,17 @@ def _page_user_unit(page) -> float:
     return 1.0
 
 
+def _unrot_to_rendered(rect, page, unit: float = None) -> fitz.Rect:
+    """Transform a rect from unrotated CropBox-shifted visual coords into page.rect rendered coords."""
+    if unit is None:
+        unit = _page_user_unit(page)
+    r = fitz.Rect(rect)
+    if unit == 1.0:
+        return r * page.rotation_matrix
+    rot = fitz.Rect(r.x0 / unit, r.y0 / unit, r.x1 / unit, r.y1 / unit) * page.rotation_matrix
+    return fitz.Rect(rot.x0 * unit, rot.y0 * unit, rot.x1 * unit, rot.y1 * unit)
+
+
 def _page_trim_rects(page, raw_trim=None):
     """Return (trim_unrot, trim_rendered) aligned with PyMuPDF drawings/text and pixmap clip."""
     cb = page.cropbox if (page.cropbox.width > 0 and page.cropbox.height > 0) else page.mediabox
@@ -732,13 +743,20 @@ def _page_trim_rects(page, raw_trim=None):
     else:
         tb = page.trimbox if (page.trimbox.width > 0 and page.trimbox.height > 0) else page.mediabox
     unit = _page_user_unit(page)
+    unscaled_unrot = fitz.Rect(tb.x0 - cb.x0, tb.y0 - cb.y0, tb.x1 - cb.x0, tb.y1 - cb.y0)
     trim_unrot = fitz.Rect(
-        (tb.x0 - cb.x0) * unit,
-        (tb.y0 - cb.y0) * unit,
-        (tb.x1 - cb.x0) * unit,
-        (tb.y1 - cb.y0) * unit,
+        unscaled_unrot.x0 * unit,
+        unscaled_unrot.y0 * unit,
+        unscaled_unrot.x1 * unit,
+        unscaled_unrot.y1 * unit,
     )
-    trim_rendered = trim_unrot * page.rotation_matrix
+    unscaled_rot = unscaled_unrot * page.rotation_matrix
+    trim_rendered = fitz.Rect(
+        unscaled_rot.x0 * unit,
+        unscaled_rot.y0 * unit,
+        unscaled_rot.x1 * unit,
+        unscaled_rot.y1 * unit,
+    )
     return trim_unrot, trim_rendered
 
 
@@ -751,11 +769,12 @@ def check_trim_edges_ink(page, trim=None, dpi=36, threshold=246, margin_mm=1.5):
     In prepress, a white background or margin does not require physical bleed (blanco intencionado).
     """
     try:
+        unit = _page_user_unit(page)
         if trim is None or trim == page.trimbox or trim == page.mediabox:
             trim_unrot, trim_rendered = _page_trim_rects(page, raw_trim=trim)
         else:
             trim_unrot = fitz.Rect(trim)
-            trim_rendered = trim_unrot * page.rotation_matrix
+            trim_rendered = _unrot_to_rendered(trim_unrot, page, unit)
 
         clip_rect = trim_rendered & page.rect
         if clip_rect.is_empty or clip_rect.width <= 0 or clip_rect.height <= 0:
@@ -768,7 +787,6 @@ def check_trim_edges_ink(page, trim=None, dpi=36, threshold=246, margin_mm=1.5):
 
         arr = np.frombuffer(pix.samples_mv, dtype=np.uint8).reshape(ph, pw, n)
         band_pt = max(1.0, margin_mm * 72.0 / 25.4)
-        rot_mat = page.rotation_matrix
         sx = pw / clip_rect.width
         sy = ph / clip_rect.height
 
@@ -780,7 +798,7 @@ def check_trim_edges_ink(page, trim=None, dpi=36, threshold=246, margin_mm=1.5):
         }
         result = {}
         for edge, unrot_strip in strips.items():
-            vis_strip = (unrot_strip * rot_mat) & clip_rect
+            vis_strip = _unrot_to_rendered(unrot_strip, page, unit) & clip_rect
             if vis_strip.is_empty:
                 result[edge] = False
                 continue
