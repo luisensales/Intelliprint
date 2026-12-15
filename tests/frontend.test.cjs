@@ -1058,4 +1058,60 @@ test('separations view omits Solo Cian and scales preview image to fill bounded 
   assert.ok(!html.includes('Sólo Cian'));
   assert.ok(html.includes('id="sepPreviewImg" src="" alt="Previsualización de separación" class="w-full h-full object-contain'));
   assert.ok(html.includes('h-[min(74vh,640px)]'));
+  assert.ok(html.includes('&dpi=144&icc='));
+});
+
+test('imposition face switching reuses calculated plan without re-posting calculate', async () => {
+  const document = fakeDocument();
+  document.querySelector = () => ({ value: 'step_and_repeat' });
+  document.getElementById('impSheetSize').value = 'SRA3';
+  document.getElementById('impOrientation').value = 'auto';
+  document.getElementById('impGapXSelect').value = '0.0';
+  document.getElementById('impGapYSelect').value = '0.0';
+  document.getElementById('impBleedSelect').value = '3.0';
+
+  const imgSrcs = [];
+  class FakeImage {
+    set src(val) {
+      imgSrcs.push(val);
+      if (this.onload) this.onload();
+    }
+  }
+
+  let calculateCalls = 0;
+  const context = {
+    document,
+    Image: FakeImage,
+    currentJobId: 'job123',
+    currentImpPreviewPage: 1,
+    lastImpPlan: null,
+    lastImpPlanKey: '',
+    lastImpPlanNonce: 1,
+    fetch: async () => {
+      calculateCalls += 1;
+      return {
+        ok: true,
+        json: async () => ({
+          grid: { cols: 6, rows: 3, total_poses: 18 },
+          pose_size_mm: [85, 55],
+          efficiency_percent: 70.1,
+          total_sheet_faces: 2,
+          face_labels: ['Blanco · Cara A (Pág. 1)', 'Retiración · Cara B (Pág. 2)'],
+        }),
+      };
+    },
+    console,
+  };
+  loadFunctions(context, ['escapeHtml', 'renderImpFaceControls', 'refreshImpositionPlan', 'setImpositionPreviewPage']);
+
+  await context.refreshImpositionPlan();
+  assert.equal(calculateCalls, 1);
+  assert.equal(imgSrcs.length, 1);
+  assert.ok(imgSrcs[0].includes('&page=1&dpi=80'));
+
+  context.setImpositionPreviewPage(2);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(calculateCalls, 1, 'Face switch should reuse cached plan');
+  assert.equal(imgSrcs.length, 2);
+  assert.ok(imgSrcs[1].includes('&page=2&dpi=80'));
 });

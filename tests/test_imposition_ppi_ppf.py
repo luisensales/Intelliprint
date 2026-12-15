@@ -336,6 +336,30 @@ class PpfEndpointTests(unittest.TestCase):
         self.assertTrue(jpeg_a.startswith(b'\xff\xd8') and jpeg_b.startswith(b'\xff\xd8'))
         self.assertNotEqual(jpeg_a, jpeg_b)
 
+    def test_imposition_preview_cache_avoids_regenerating_on_face_switch(self):
+        from unittest import mock
+        import imposition_engine
+        from imposition_engine import render_imposition_preview_image
+
+        source = self.root / 'cache_duplex.pdf'
+        with pikepdf.new() as pdf:
+            for color_cmd in (b'1 0 0 0 k', b'0 1 0 0 k'):
+                page = pdf.add_blank_page(page_size=(200, 140))
+                page.Contents = pdf.make_stream(color_cmd + b' 0 0 200 140 re f')
+            pdf.save(source)
+
+        with imposition_engine._IMPOSITION_PREVIEW_LOCK:
+            imposition_engine._IMPOSITION_PREVIEW_CACHE.clear()
+
+        with mock.patch(
+            'imposition_engine.generate_imposed_pdf',
+            wraps=imposition_engine.generate_imposed_pdf,
+        ) as spy:
+            img1 = render_imposition_preview_image(source, page=1, dpi=60)
+            img2 = render_imposition_preview_image(source, page=2, dpi=60)
+            self.assertEqual(spy.call_count, 1)
+            self.assertNotEqual(img1, img2)
+
 
 if __name__ == '__main__':
     unittest.main()

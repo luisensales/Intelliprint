@@ -7183,7 +7183,7 @@
         }
 
         if (overlay) overlay.classList.remove('hidden');
-        let url = `/api/separations/${activeJob}?page=${page}&c=${c}&m=${m}&y=${y}&k=${k}&mode=${mode}&dpi=180&icc=${encodeURIComponent(selectedProfile)}&tac_heatmap=${tacHeatmap}&tac_limit=${tacLimit}&show_boxes=${showBoxes}&t=${Date.now()}`;
+        let url = `/api/separations/${activeJob}?page=${page}&c=${c}&m=${m}&y=${y}&k=${k}&mode=${mode}&dpi=144&icc=${encodeURIComponent(selectedProfile)}&tac_heatmap=${tacHeatmap}&tac_limit=${tacLimit}&show_boxes=${showBoxes}&t=${Date.now()}`;
         if (simulatePaper && mode === 'color') {
           url += `&simulate_paper=true&paper_type=${encodeURIComponent(paperType)}&simulate_black=${simulateBlack}`;
         }
@@ -7697,12 +7697,18 @@
     let impDebounce = null;
     let currentImpPreviewPage = 1;
     let lastImpJobId = null;
+    let lastImpPlan = null;
+    let lastImpPlanKey = '';
+    let lastImpPlanNonce = 0;
 
     function openImpositionModal() {
       if (!currentJobId) {
         alert('No hay ningún trabajo activo. Sube y analiza un PDF primero.');
         return;
       }
+      lastImpPlan = null;
+      lastImpPlanKey = '';
+      lastImpPlanNonce = Date.now();
       if (lastImpJobId !== currentJobId) {
         lastImpJobId = currentJobId;
         currentImpPreviewPage = 1;
@@ -7769,7 +7775,46 @@
         gutterRow.classList.remove('opacity-40', 'pointer-events-none');
       }
 
+      const planKey = JSON.stringify([currentJobId, mode, sheetSize, orientation, gapXMm, gapYMm, bleedMm]);
       const overlay = document.getElementById('impLoadingOverlay');
+
+      const loadPreviewForPlan = (plan) => {
+        const totalFaces = Math.max(1, Number(plan.total_sheet_faces || (mode === 'booklet' ? (plan.sheets_needed || 1) * 2 : 1)));
+        if (currentImpPreviewPage > totalFaces || currentImpPreviewPage < 1) {
+          currentImpPreviewPage = 1;
+        }
+        renderImpFaceControls(plan, totalFaces);
+
+        const previewImg = document.getElementById('impPreviewImg');
+        const emptyNotice = document.getElementById('impEmptyNotice');
+        const previewUrl = `/api/imposition/preview/${currentJobId}?sheet_size=${encodeURIComponent(sheetSize)}&orientation=${encodeURIComponent(orientation)}&mode=${encodeURIComponent(mode)}&gap_mm=${gapMm}&gap_x_mm=${gapXMm}&gap_y_mm=${gapYMm}&bleed_mm=${bleedMm}&page=${currentImpPreviewPage}&dpi=80&t=${lastImpPlanNonce}`;
+
+        if (emptyNotice) emptyNotice.classList.add('hidden');
+        if (overlay) overlay.classList.remove('hidden');
+
+        const tempImg = new Image();
+        tempImg.onload = () => {
+          if (previewImg) {
+            previewImg.src = previewUrl;
+            previewImg.classList.remove('hidden');
+          }
+          if (overlay) overlay.classList.add('hidden');
+        };
+        tempImg.onerror = () => {
+          if (emptyNotice) {
+            emptyNotice.innerHTML = '<i class="fa-solid fa-triangle-exclamation text-2xl mb-2 text-amber-500 block"></i><span class="text-amber-400">Error al generar la previsualización.</span>';
+            emptyNotice.classList.remove('hidden');
+          }
+          if (overlay) overlay.classList.add('hidden');
+        };
+        tempImg.src = previewUrl;
+      };
+
+      if (lastImpPlan && lastImpPlanKey === planKey) {
+        loadPreviewForPlan(lastImpPlan);
+        return;
+      }
+
       if (overlay) overlay.classList.remove('hidden');
 
       try {
@@ -7790,6 +7835,9 @@
 
         const plan = await resp.json();
         if (resp.ok) {
+          lastImpPlan = plan;
+          lastImpPlanKey = planKey;
+          lastImpPlanNonce = Date.now();
           const badgePoses = document.getElementById('impBadgePoses');
           const txtPoseSize = document.getElementById('impTxtPoseSize');
           const txtGrid = document.getElementById('impTxtGrid');
@@ -7834,38 +7882,7 @@
             }
           }
 
-          const totalFaces = Math.max(1, Number(plan.total_sheet_faces || (mode === 'booklet' ? (plan.sheets_needed || 1) * 2 : 1)));
-          if (currentImpPreviewPage > totalFaces || currentImpPreviewPage < 1) {
-            currentImpPreviewPage = 1;
-          }
-          renderImpFaceControls(plan, totalFaces);
-
-          const previewImg = document.getElementById('impPreviewImg');
-          const emptyNotice = document.getElementById('impEmptyNotice');
-          const previewUrl = `/api/imposition/preview/${currentJobId}?sheet_size=${encodeURIComponent(sheetSize)}&orientation=${encodeURIComponent(orientation)}&mode=${encodeURIComponent(mode)}&gap_mm=${gapMm}&gap_x_mm=${gapXMm}&gap_y_mm=${gapYMm}&bleed_mm=${bleedMm}&page=${currentImpPreviewPage}&dpi=80&t=${Date.now()}`;
-
-          // Ocultar el texto de espera inmediatamente: ya tenemos plan válido
-          if (emptyNotice) emptyNotice.classList.add('hidden');
-          // Mostrar overlay de carga mientras descarga la imagen previsualización
-          if (overlay) overlay.classList.remove('hidden');
-
-          const tempImg = new Image();
-          tempImg.onload = () => {
-            if (previewImg) {
-              previewImg.src = previewUrl;
-              previewImg.classList.remove('hidden');
-            }
-            if (overlay) overlay.classList.add('hidden');
-          };
-          tempImg.onerror = () => {
-            // Error cargando imagen: mostrar aviso en el area de preview
-            if (emptyNotice) {
-              emptyNotice.innerHTML = '<i class="fa-solid fa-triangle-exclamation text-2xl mb-2 text-amber-500 block"></i><span class="text-amber-400">Error al generar la previsualización.</span>';
-              emptyNotice.classList.remove('hidden');
-            }
-            if (overlay) overlay.classList.add('hidden');
-          };
-          tempImg.src = previewUrl;
+          loadPreviewForPlan(plan);
         } else {
           if (overlay) overlay.classList.add('hidden');
         }

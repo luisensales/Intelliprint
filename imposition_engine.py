@@ -25,13 +25,16 @@ Gestión de los 3 estados de PDF de entrada:
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import io
-from pdf_utils import atomic_output, preserve_output_intents
-from security_limits import bounded_render_dpi, MAX_IMPOSITION_POSES, release_pdf_memory
 import math
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+from pdf_utils import atomic_output, preserve_output_intents
+from security_limits import bounded_render_dpi, MAX_IMPOSITION_POSES, release_pdf_memory
 
 import pymupdf
 from PIL import Image
@@ -130,6 +133,7 @@ def calculate_imposition_plan(
     user_rows: Optional[int] = None,
     gap_x_mm: Optional[float] = None,
     gap_y_mm: Optional[float] = None,
+    _preview_mode: bool = False,
 ) -> Dict[str, Any]:
     """
     Calcula el plan geométrico de imposición y aprovechamiento del pliego.
@@ -565,6 +569,7 @@ def _draw_custom_color_strip(
     x_end: float,
     y_top: float,
     target_h_pt: float = 10.0 * PT_PER_MM,
+    fast_mode: bool = False,
 ):
     """
     Embebe la tira de control 25-50-75 (vectorial nativa) a todo lo ancho del pliego/trabajo,
@@ -572,7 +577,7 @@ def _draw_custom_color_strip(
     y recortando limpiamente el último módulo si excede x_end.
     Altura mínima garantizada: 10 mm.
     """
-    strip_doc = _get_strip_pdf_doc()
+    strip_doc = None if fast_mode else _get_strip_pdf_doc()
     h_pt = max(target_h_pt, 10.0 * PT_PER_MM)
 
     if strip_doc is not None:
@@ -654,6 +659,7 @@ def generate_imposed_pdf(
     user_rows: Optional[int] = None,
     gap_x_mm: Optional[float] = None,
     gap_y_mm: Optional[float] = None,
+    _preview_mode: bool = False,
 ) -> Dict[str, Any]:
     """
     Genera el archivo PDF impuesto en pliego de máquina listo para ripeo y CTP/Digital.
@@ -781,6 +787,7 @@ def generate_imposed_pdf(
                 booklet_rot=rot,
                 job_id=job_id,
                 base_url=base_url,
+                _preview_mode=_preview_mode,
             )
 
             # Lado Reverso
@@ -827,6 +834,7 @@ def generate_imposed_pdf(
                 booklet_rot=rot,
                 job_id=job_id,
                 base_url=base_url,
+                _preview_mode=_preview_mode,
             )
 
     # =========================================================================
@@ -918,14 +926,16 @@ def generate_imposed_pdf(
                 is_booklet=False,
                 job_id=job_id,
                 base_url=base_url,
+                _preview_mode=_preview_mode,
             )
 
     out_pages = len(out_doc)
     with atomic_output(output_path) as temporary:
-        out_doc.save(str(temporary), deflate=True)
+        out_doc.save(str(temporary), deflate=(not _preview_mode))
         out_doc.close()
         src_doc.close()
-        preserve_output_intents(pdf_path, temporary)
+        if not _preview_mode:
+            preserve_output_intents(pdf_path, temporary)
     release_pdf_memory()
 
 
@@ -961,6 +971,7 @@ def _decorate_sheet(
     gap_x_pt: Optional[float] = None,
     gap_y_pt: Optional[float] = None,
     trim_insets_pt: Optional[Tuple[float, float, float, float]] = None,
+    _preview_mode: bool = False,
 ):
     """
     Inyecta marcas de corte vectoriales, cruces de registro, plegado, tiras densitométricas y slug.
@@ -1122,6 +1133,7 @@ def _decorate_sheet(
             x_end=x_right,
             y_top=bar_y,
             target_h_pt=strip_h_pt,
+            fast_mode=_preview_mode,
         )
 
     # 3. Cruces de registro circulares (con halo blanco para no empastarse con la tira)
@@ -1161,6 +1173,11 @@ def _decorate_sheet(
                 pass
 
 
+_IMPOSITION_PREVIEW_CACHE: OrderedDict[Tuple[Any, ...], Dict[str, Any]] = OrderedDict()
+_IMPOSITION_PREVIEW_LOCK = threading.Lock()
+_MAX_IMPOSITION_PREVIEW_CACHE = 12
+
+
 def render_imposition_preview_image(
     pdf_path: str | Path,
     sheet_size: str = "SRA3",
@@ -1177,8 +1194,43 @@ def render_imposition_preview_image(
     page: int = 1,
 ) -> bytes:
     """
-    Renderiza una previsualización en JPEG del pliego impuesto generado en memoria.
+    Renderiza una previsualización en JPEG del pliego impuesto, con caché LRU en memoria
+    para acelerar el cambio de cara (Blanco / Retiración) o reapertura con mismos parámetros.
     """
+    p = Path(pdf_path)
+    cache_key: Optional[Tuple[Any, ...]] = None
+    try:
+        st = p.stat()
+        cache_key = (
+            str(p.resolve()),
+            st.st_mtime_ns,
+            st.st_size,
+            str(sheet_size),
+            str(orientation),
+            str(mode),
+            round(float(gap_mm), 4),
+            round(float(bleed_mm), 4),
+            round(float(sheet_margin_mm), 4),
+            int(dpi),
+            user_cols,
+            user_rows,
+            gap_x_mm,
+            gap_y_mm,
+        )
+    except OSError:
+        cache_key = None
+
+    if cache_key is not None:
+        with _IMPOSITION_PREVIEW_LOCK:
+            cached_entry = _IMPOSITION_PREVIEW_CACHE.get(cache_key)
+            if cached_entry is not None:
+                total_cached = cached_entry["total_pages"]
+                target_page_num = max(1, min(int(page), total_cached))
+                img_hit = cached_entry["pages"].get(target_page_num)
+                if img_hit is not None:
+                    _IMPOSITION_PREVIEW_CACHE.move_to_end(cache_key)
+                    return img_hit
+
     import tempfile
     with tempfile.NamedTemporaryFile(suffix="_imp_preview.pdf", delete=False) as tf:
         temp_out = Path(tf.name)
@@ -1201,18 +1253,44 @@ def render_imposition_preview_image(
             user_rows=user_rows,
             gap_x_mm=gap_x_mm,
             gap_y_mm=gap_y_mm,
+            _preview_mode=True,
         )
 
         doc = pymupdf.open(str(temp_out))
-        target_idx = max(0, min(int(page) - 1, len(doc) - 1))
-        page_obj = doc[target_idx]
-        zoom = bounded_render_dpi(page_obj.rect, dpi) / 72.0
-        mat = pymupdf.Matrix(zoom, zoom)
-        pix = page_obj.get_pixmap(matrix=mat, alpha=False)
-        img_bytes = pix.tobytes(output="jpeg")
-        del pix
+        total_pages = len(doc)
+        target_idx = max(0, min(int(page) - 1, total_pages - 1))
+        indices_to_render = list(range(min(total_pages, 8)))
+        if target_idx not in indices_to_render:
+            indices_to_render.append(target_idx)
+
+        rendered_pages: Dict[int, bytes] = {}
+        for idx in indices_to_render:
+            page_obj = doc[idx]
+            zoom = bounded_render_dpi(page_obj.rect, dpi) / 72.0
+            mat = pymupdf.Matrix(zoom, zoom)
+            pix = page_obj.get_pixmap(matrix=mat, alpha=False)
+            rendered_pages[idx + 1] = pix.tobytes(output="jpeg")
+            del pix
+
+        img_bytes = rendered_pages[target_idx + 1]
         doc.close()
         release_pdf_memory()
+
+        if cache_key is not None:
+            with _IMPOSITION_PREVIEW_LOCK:
+                existing = _IMPOSITION_PREVIEW_CACHE.get(cache_key)
+                if existing is not None:
+                    existing["pages"].update(rendered_pages)
+                    existing["total_pages"] = total_pages
+                    _IMPOSITION_PREVIEW_CACHE.move_to_end(cache_key)
+                else:
+                    _IMPOSITION_PREVIEW_CACHE[cache_key] = {
+                        "total_pages": total_pages,
+                        "pages": rendered_pages,
+                    }
+                    while len(_IMPOSITION_PREVIEW_CACHE) > _MAX_IMPOSITION_PREVIEW_CACHE:
+                        _IMPOSITION_PREVIEW_CACHE.popitem(last=False)
+
         return img_bytes
     finally:
         if temp_out.exists():

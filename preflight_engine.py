@@ -182,21 +182,20 @@ def _cmyk_rect_has_ink(bg_pix, page_rect, bbox, scale, threshold=2):
     clipped = fitz.Rect(bbox) & page_rect
     if clipped.is_empty or clipped.width <= 0 or clipped.height <= 0:
         return False
+    if isinstance(bg_pix, np.ndarray):
+        bg_arr = bg_pix
+        ph, pw = bg_arr.shape[:2]
+    else:
+        pw, ph = bg_pix.width, bg_pix.height
+        bg_arr = np.frombuffer(bg_pix.samples_mv, dtype=np.uint8).reshape(ph, pw, 4)
     ix0 = max(0, int(math.floor((clipped.x0 - page_rect.x0) * scale)))
     iy0 = max(0, int(math.floor((clipped.y0 - page_rect.y0) * scale)))
-    ix1 = min(bg_pix.width, int(math.ceil((clipped.x1 - page_rect.x0) * scale)))
-    iy1 = min(bg_pix.height, int(math.ceil((clipped.y1 - page_rect.y0) * scale)))
+    ix1 = min(pw, int(math.ceil((clipped.x1 - page_rect.x0) * scale)))
+    iy1 = min(ph, int(math.ceil((clipped.y1 - page_rect.y0) * scale)))
     if ix1 <= ix0 or iy1 <= iy0:
         return False
-    samples = bg_pix.samples
-    stride = bg_pix.width * 4
-    row_start = ix0 * 4
-    row_end = ix1 * 4
-    for yy in range(iy0, iy1):
-        base = yy * stride
-        if max(samples[base + row_start: base + row_end]) >= threshold:
-            return True
-    return False
+    region = bg_arr[iy0:iy1, ix0:ix1]
+    return bool(region.size and int(region.max()) >= threshold)
 
 
 def _rewrite_knockout_tags(pdf, page):
@@ -304,7 +303,7 @@ def _glyph_mask_has_bg_ink(orig_page, bg_page, bbox, render_dpi, threshold=2):
     return bool(bg_arr.size and np.all(bg_arr.max(axis=1) >= 240))
 
 
-def _count_knockout_texts_on_ink(pike_doc, p_page):
+def _count_knockout_texts_on_ink(pike_doc, p_page, pdf_path=None, page_index=None):
     """Cuenta cuántos textos 100% K sin sobreimpresión pisan realmente tinta (>0%) de fondo."""
     bg_doc = None
     tag_doc = None
@@ -326,23 +325,24 @@ def _count_knockout_texts_on_ink(pike_doc, p_page):
                 return [], []
 
             rewrite_page_graphics(bg_pdf, bg_page, hide_knockout)
-            bg_pdf.save(bg_buf)
+            bg_pdf.save(bg_buf, compress_streams=False)
 
         bg_doc = fitz.open(stream=bg_buf.getvalue(), filetype='pdf')
         fitz_bg_page = bg_doc[0]
-        render_dpi = bounded_render_dpi(fitz_bg_page.rect, 144)
+        render_dpi = bounded_render_dpi(fitz_bg_page.rect, 72)
         scale = render_dpi / 72.0
         bg_pix = fitz_bg_page.get_pixmap(colorspace=fitz.csCMYK, dpi=render_dpi, alpha=False)
+        bg_arr = np.frombuffer(bg_pix.samples_mv, dtype=np.uint8).reshape(bg_pix.height, bg_pix.width, 4)
 
         # Fast-path: si todo el fondo de la página sin texto negro es 0% tinta (blanco puro)
-        if not bg_pix.samples or max(bg_pix.samples) < 2:
+        if not bg_arr.size or int(bg_arr.max()) < 2:
             return 0
 
         tag_buf = io.BytesIO()
         with pikepdf.new() as tag_pdf:
             tag_pdf.pages.append(p_page)
             candidate_count = _rewrite_knockout_tags(tag_pdf, tag_pdf.pages[0])
-            tag_pdf.save(tag_buf)
+            tag_pdf.save(tag_buf, compress_streams=False)
 
         if candidate_count <= 0:
             return 0
@@ -359,14 +359,17 @@ def _count_knockout_texts_on_ink(pike_doc, p_page):
         def ensure_orig_page():
             nonlocal orig_doc
             if orig_doc is None:
+                if pdf_path is not None and page_index is not None:
+                    orig_doc = fitz.open(pdf_path)
+                    return orig_doc[page_index]
                 orig_buf = io.BytesIO()
                 with pikepdf.new() as orig_pdf:
                     orig_pdf.pages.append(p_page)
                     if '/OutputIntents' in pike_doc.Root:
                         orig_pdf.Root.OutputIntents = _copy_foreign_value(orig_pdf, pike_doc.Root.OutputIntents)
-                    orig_pdf.save(orig_buf)
+                    orig_pdf.save(orig_buf, compress_streams=False)
                 orig_doc = fitz.open(stream=orig_buf.getvalue(), filetype='pdf')
-            return orig_doc[0]
+            return orig_doc[page_index] if (pdf_path is not None and page_index is not None) else orig_doc[0]
 
         inked = 0
         for idx in range(candidate_count):
@@ -376,7 +379,7 @@ def _count_knockout_texts_on_ink(pike_doc, p_page):
             if not rects:
                 continue
             for bbox in rects:
-                if _cmyk_rect_has_ink(bg_pix, fitz_bg_page.rect, bbox, scale):
+                if _cmyk_rect_has_ink(bg_arr, fitz_bg_page.rect, bbox, scale):
                     if _glyph_mask_has_bg_ink(ensure_orig_page(), fitz_bg_page, bbox, render_dpi):
                         inked += 1
                         break
@@ -696,10 +699,10 @@ def is_color_white(color):
     return False
 
 
-def check_trim_edges_ink(page, trim=None, dpi=72, threshold=246, margin_mm=1.5):
+def check_trim_edges_ink(page, trim=None, dpi=36, threshold=246, margin_mm=1.5):
     """
-    Renders a fast low-resolution (72 dpi) preview of the page inside its TrimBox
-    and inspects the perimeter strip (approx. 1.5 mm / ~4 px).
+    Renders a fast low-resolution preview of the page inside its TrimBox
+    and inspects the perimeter strip (approx. 1.5 mm).
     Returns a dict with bools indicating whether actual printed ink (> 2% coverage / non-white)
     is present at each border ('top', 'bottom', 'left', 'right').
     In prepress, a white background or margin does not require physical bleed (blanco intencionado).
@@ -712,41 +715,20 @@ def check_trim_edges_ink(page, trim=None, dpi=72, threshold=246, margin_mm=1.5):
         if pw <= 0 or ph <= 0:
             return {'left': True, 'top': True, 'right': True, 'bottom': True}
 
-        samples = pix.samples
-        stride = pw * n
-        band_px = max(1, int(round(margin_mm * dpi / 25.4)))
-
-        # Top band: first band_px rows
-        top_bytes = samples[:band_px * stride]
-        has_ink_top = min(top_bytes) < threshold if top_bytes else False
-
-        # Bottom band: last band_px rows
-        bot_bytes = samples[-(band_px * stride):]
-        has_ink_bot = min(bot_bytes) < threshold if bot_bytes else False
-
-        # Left and Right bands: slice per row
-        left_bytes = bytearray()
-        right_bytes = bytearray()
-        edge_width_bytes = band_px * n
-        for y in range(ph):
-            row_start = y * stride
-            left_bytes.extend(samples[row_start : row_start + edge_width_bytes])
-            right_bytes.extend(samples[row_start + stride - edge_width_bytes : row_start + stride])
-
-        has_ink_left = min(left_bytes) < threshold if left_bytes else False
-        has_ink_right = min(right_bytes) < threshold if right_bytes else False
+        arr = np.frombuffer(pix.samples_mv, dtype=np.uint8).reshape(ph, pw, n)
+        band_px = min(pw, ph, max(1, int(round(margin_mm * dpi / 25.4))))
 
         return {
-            'top': bool(has_ink_top),
-            'bottom': bool(has_ink_bot),
-            'left': bool(has_ink_left),
-            'right': bool(has_ink_right)
+            'top': bool(arr[:band_px, :, :].min() < threshold),
+            'bottom': bool(arr[-band_px:, :, :].min() < threshold),
+            'left': bool(arr[:, :band_px, :].min() < threshold),
+            'right': bool(arr[:, -band_px:, :].min() < threshold),
         }
     except Exception:
         return {'left': True, 'top': True, 'right': True, 'bottom': True}
 
 
-def detect_page_edge_elements(page, tol_pt=2.83):
+def detect_page_edge_elements(page, tol_pt=2.83, cached_image_rects=None, cached_drawings=None):
     """
     Detects whether a PDF page contains images or non-white vector fills/backgrounds
     that touch or extend beyond the TrimBox edges (a ras de página / bleeding).
@@ -761,46 +743,56 @@ def detect_page_edge_elements(page, tol_pt=2.83):
     edge_elements = []
 
     # 1. Raster images
-    for img in page.get_images(full=True):
-        xref = img[0]
-        for r in page.get_image_rects(xref):
-            if r.width < 5 or r.height < 5:
-                continue
-            touches_left = (r.x0 <= trim.x0 + tol_pt and r.x1 > trim.x0)
-            touches_top = (r.y0 <= trim.y0 + tol_pt and r.y1 > trim.y0)
-            touches_right = (r.x1 >= trim.x1 - tol_pt and r.x0 < trim.x1)
-            touches_bottom = (r.y1 >= trim.y1 - tol_pt and r.y0 < trim.y1)
-            if touches_left or touches_top or touches_right or touches_bottom:
-                ext_l = (trim.x0 - r.x0) * 25.4 / 72.0 if touches_left else None
-                ext_t = (trim.y0 - r.y0) * 25.4 / 72.0 if touches_top else None
-                ext_r = (r.x1 - trim.x1) * 25.4 / 72.0 if touches_right else None
-                ext_b = (r.y1 - trim.y1) * 25.4 / 72.0 if touches_bottom else None
-                exts = [e for e in [ext_l, ext_t, ext_r, ext_b] if e is not None]
-                min_ext = min(exts) if exts else 0.0
-                edge_elements.append({
-                    "type": "image",
-                    "xref": xref,
-                    "rect": [round(r.x0, 1), round(r.y0, 1), round(r.x1, 1), round(r.y1, 1)],
-                    "min_ext": max(0.0, min_ext),
-                    "touches": {
-                        "left": touches_left,
-                        "top": touches_top,
-                        "right": touches_right,
-                        "bottom": touches_bottom
-                    },
-                    "exts": {
-                        "left": ext_l,
-                        "top": ext_t,
-                        "right": ext_r,
-                        "bottom": ext_b
-                    }
-                })
+    if cached_image_rects is not None:
+        image_rects = cached_image_rects
+    else:
+        image_rects = []
+        for img in page.get_images(full=True):
+            xref = img[0]
+            for r in page.get_image_rects(xref):
+                image_rects.append((xref, r))
+
+    for xref, r in image_rects:
+        if r.width < 5 or r.height < 5:
+            continue
+        touches_left = (r.x0 <= trim.x0 + tol_pt and r.x1 > trim.x0)
+        touches_top = (r.y0 <= trim.y0 + tol_pt and r.y1 > trim.y0)
+        touches_right = (r.x1 >= trim.x1 - tol_pt and r.x0 < trim.x1)
+        touches_bottom = (r.y1 >= trim.y1 - tol_pt and r.y0 < trim.y1)
+        if touches_left or touches_top or touches_right or touches_bottom:
+            ext_l = (trim.x0 - r.x0) * 25.4 / 72.0 if touches_left else None
+            ext_t = (trim.y0 - r.y0) * 25.4 / 72.0 if touches_top else None
+            ext_r = (r.x1 - trim.x1) * 25.4 / 72.0 if touches_right else None
+            ext_b = (r.y1 - trim.y1) * 25.4 / 72.0 if touches_bottom else None
+            exts = [e for e in [ext_l, ext_t, ext_r, ext_b] if e is not None]
+            min_ext = min(exts) if exts else 0.0
+            edge_elements.append({
+                "type": "image",
+                "xref": xref,
+                "rect": [round(r.x0, 1), round(r.y0, 1), round(r.x1, 1), round(r.y1, 1)],
+                "min_ext": max(0.0, min_ext),
+                "touches": {
+                    "left": touches_left,
+                    "top": touches_top,
+                    "right": touches_right,
+                    "bottom": touches_bottom
+                },
+                "exts": {
+                    "left": ext_l,
+                    "top": ext_t,
+                    "right": ext_r,
+                    "bottom": ext_b
+                }
+            })
 
     # 2. Vector drawings / fills / backgrounds
-    try:
-        drawings = page.get_drawings()
-    except Exception:
-        drawings = []
+    if cached_drawings is not None:
+        drawings = cached_drawings
+    else:
+        try:
+            drawings = page.get_drawings()
+        except Exception:
+            drawings = []
 
     def _record_edge_rect(elem_type, color_val, r):
         touches_left = (r.x0 <= trim.x0 + tol_pt and r.x1 > trim.x0)
@@ -891,7 +883,7 @@ def detect_page_edge_elements(page, tol_pt=2.83):
     return verified_elements
 
 
-def _page_has_crop_marks(fitz_page, raw_boxes):
+def _page_has_crop_marks(fitz_page, raw_boxes, cached_drawings=None):
     """Devuelve True si la página incluye pautas/marcas de corte visibles fuera del TrimBox."""
     media, trim, bleed, crop, unit = raw_boxes
     if not unit or not math.isfinite(unit) or unit <= 0:
@@ -925,7 +917,8 @@ def _page_has_crop_marks(fitz_page, raw_boxes):
             (trim[2] - crop[0]) * unit,
             (crop[3] - trim[1]) * unit,
         )
-        for d in fitz_page.get_drawings():
+        drawings = cached_drawings if (cached_drawings is not None and not orig_rot) else fitz_page.get_drawings()
+        for d in drawings:
             for item in d.get("items", ()):
                 kind = item[0]
                 if kind == "l":
@@ -1027,6 +1020,20 @@ class IntelliPrintEngine:
         low_res_images = 0
         non_cmyk_images = 0
 
+        # Pre-collect placed images once per page so bleed/edge inspection avoids slow repeated get_image_rects scans
+        raw_page_images = [doc[p_idx].get_image_info(xrefs=True) for p_idx in range(page_count)]
+        if any(img.get("xref", 0) == 0 for imgs in raw_page_images for img in imgs):
+            try:
+                with pikepdf.open(pdf_path) as pike_img_doc:
+                    raw_page_images = [
+                        _filter_synthetic_transparency_images(imgs, pike_img_doc.pages[p_idx])
+                        for p_idx, imgs in enumerate(raw_page_images)
+                    ]
+            except Exception:
+                pass
+            finally:
+                release_pdf_memory()
+
         # Boxes, Bleed and Edge-content inspection (per page)
         pages_requiring_bleed = 0
         pages_failing_bleed = 0
@@ -1058,11 +1065,28 @@ class IntelliPrintEngine:
             else:
                 box_bleed_mm = 0.0
 
-            edge_elements = detect_page_edge_elements(page)
+            cached_img_rects = [
+                (img.get("xref", 0), fitz.Rect(img["bbox"]))
+                for img in raw_page_images[p_idx]
+                if img.get("bbox")
+            ]
+            try:
+                page_drawings = page.get_drawings()
+            except Exception:
+                page_drawings = []
+            edge_elements = detect_page_edge_elements(
+                page,
+                cached_image_rects=cached_img_rects,
+                cached_drawings=page_drawings,
+            )
             page_needs_bleed = (len(edge_elements) > 0)
 
             if requires_bleed:
-                if not _page_has_crop_marks(page, page_raw_boxes[p_idx]):
+                if not _page_has_crop_marks(
+                    page,
+                    page_raw_boxes[p_idx],
+                    cached_drawings=page_drawings if not page.rotation else None,
+                ):
                     pages_missing_marks += 1
                     findings.append({
                         "page": p_idx + 1,
@@ -1192,18 +1216,6 @@ class IntelliPrintEngine:
 
         # Images & Resolution inspection
         images_inventory = []
-        raw_page_images = [doc[p_idx].get_image_info(xrefs=True) for p_idx in range(page_count)]
-        if any(img.get("xref", 0) == 0 for imgs in raw_page_images for img in imgs):
-            try:
-                with pikepdf.open(pdf_path) as pike_img_doc:
-                    raw_page_images = [
-                        _filter_synthetic_transparency_images(imgs, pike_img_doc.pages[p_idx])
-                        for p_idx, imgs in enumerate(raw_page_images)
-                    ]
-            except Exception:
-                pass
-            finally:
-                release_pdf_memory()
 
         for p_idx in range(page_count):
             img_list = raw_page_images[p_idx]
@@ -1390,7 +1402,9 @@ class IntelliPrintEngine:
                     del cmds
                     page_ko = overprint_data["black_100_knockout"] - before_ko
                     if page_ko > 0:
-                        inked_ko = _count_knockout_texts_on_ink(pike_doc, p_page)
+                        inked_ko = _count_knockout_texts_on_ink(
+                            pike_doc, p_page, pdf_path=pdf_path, page_index=p_idx - 1
+                        )
                         if inked_ko < page_ko:
                             suppressed = page_ko - inked_ko
                             overprint_data["black_text_knockout"] = max(0, overprint_data["black_text_knockout"] - suppressed)
