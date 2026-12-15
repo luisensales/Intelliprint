@@ -3,6 +3,7 @@ import io
 import re
 import json
 import math
+import numpy as np
 import pymupdf as fitz
 import pikepdf
 from decimal import Decimal
@@ -286,10 +287,28 @@ def _copy_foreign_value(target_pdf, val):
     return val
 
 
+def _glyph_mask_has_bg_ink(orig_page, bg_page, bbox, render_dpi, threshold=2):
+    """Verifica si hay tinta de fondo (>= 1%) exactamente bajo los píxeles de las letras, ignorando márgenes del bbox."""
+    clipped = fitz.Rect(bbox) & bg_page.rect
+    if clipped.is_empty or clipped.width <= 0 or clipped.height <= 0:
+        return False
+    orig_clip = orig_page.get_pixmap(colorspace=fitz.csCMYK, dpi=render_dpi, clip=clipped, alpha=False)
+    bg_clip = bg_page.get_pixmap(colorspace=fitz.csCMYK, dpi=render_dpi, clip=clipped, alpha=False)
+    if not orig_clip.samples or len(orig_clip.samples) != len(bg_clip.samples):
+        return True
+    orig_arr = np.frombuffer(orig_clip.samples, dtype=np.uint8).reshape(-1, 4).astype(np.int16)
+    bg_arr = np.frombuffer(bg_clip.samples, dtype=np.uint8).reshape(-1, 4)
+    glyph_mask = np.any(np.abs(orig_arr - bg_arr.astype(np.int16)) >= 16, axis=1)
+    if glyph_mask.any():
+        return bool(np.any(bg_arr[glyph_mask] >= threshold))
+    return bool(bg_arr.size and np.all(bg_arr.max(axis=1) >= 240))
+
+
 def _count_knockout_texts_on_ink(pike_doc, p_page):
     """Cuenta cuántos textos 100% K sin sobreimpresión pisan realmente tinta (>0%) de fondo."""
     bg_doc = None
     tag_doc = None
+    orig_doc = None
     try:
         bg_buf = io.BytesIO()
         with pikepdf.new() as bg_pdf:
@@ -337,6 +356,18 @@ def _count_knockout_texts_on_ink(pike_doc, p_page):
                     if color_int >= 0x010000:
                         tagged_rects.setdefault(color_int, []).append(span['bbox'])
 
+        def ensure_orig_page():
+            nonlocal orig_doc
+            if orig_doc is None:
+                orig_buf = io.BytesIO()
+                with pikepdf.new() as orig_pdf:
+                    orig_pdf.pages.append(p_page)
+                    if '/OutputIntents' in pike_doc.Root:
+                        orig_pdf.Root.OutputIntents = _copy_foreign_value(orig_pdf, pike_doc.Root.OutputIntents)
+                    orig_pdf.save(orig_buf)
+                orig_doc = fitz.open(stream=orig_buf.getvalue(), filetype='pdf')
+            return orig_doc[0]
+
         inked = 0
         for idx in range(candidate_count):
             r, g, b = _tag_idx_to_rgb_tuple(idx)
@@ -344,14 +375,19 @@ def _count_knockout_texts_on_ink(pike_doc, p_page):
             rects = tagged_rects.get(tag_color)
             if not rects:
                 continue
-            if any(_cmyk_rect_has_ink(bg_pix, fitz_bg_page.rect, bbox, scale) for bbox in rects):
-                inked += 1
+            for bbox in rects:
+                if _cmyk_rect_has_ink(bg_pix, fitz_bg_page.rect, bbox, scale):
+                    if _glyph_mask_has_bg_ink(ensure_orig_page(), fitz_bg_page, bbox, render_dpi):
+                        inked += 1
+                        break
         return inked
     finally:
         if bg_doc is not None:
             bg_doc.close()
         if tag_doc is not None:
             tag_doc.close()
+        if orig_doc is not None:
+            orig_doc.close()
 
 
 def _page_inline_images_and_transparency(page, resources=None, ancestors=()):

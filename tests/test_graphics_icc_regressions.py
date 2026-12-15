@@ -450,6 +450,19 @@ class GraphicsApiTests(unittest.TestCase):
         colors = [item['colorspace'] for item in summary['images_inventory']]
         self.assertEqual(colors, ['RGB', 'CMYK'])
 
+    def test_nearby_rules_grazing_font_bbox_do_not_trigger_knockout_on_white(self):
+        # 60pt uppercase text sits on white paper, while thick dark bars sit just outside
+        # the cap-height / baseline inside the font's ascender/descender bounding box.
+        content = (
+            b'0.5 0.5 0.5 0.8 K 4 w 20 184 m 280 184 l S 20 120 m 280 120 l S '
+            b'0 0 0 1 k BT /F1 60 Tf 30 132 Td (IKASGELA) Tj ET'
+        )
+        report = self.upload_pdf(content)
+        stats = report['job_summary']['overprint_stats']
+        self.assertEqual(stats['black_text_knockout'], 0, stats)
+        self.assertEqual(stats['black_100_knockout'], 0, stats)
+        self.assertNotIn('BLACK_TEXT_KNOCKOUT_100', {f['rule_id'] for f in report['findings']})
+
 
 if __name__ == '__main__':
     unittest.main()
