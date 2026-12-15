@@ -1186,3 +1186,41 @@ test('TAC action updates header download button and offers vector TAC follow-up 
   assert.equal(calls[1], '/api/limit-tac/tacjob?max_tac=300&include_vectors=true');
   assert.equal(context.currentReport.findings.length, 0);
 });
+
+test('Phase 1: demo accounts stay hidden unless demo_mode is true and dynamic templates escape HTML', () => {
+  const hiddenDemo = html.match(/<div id="authDemoAccountsBox"[^>]*>/);
+  assert.ok(hiddenDemo && hiddenDemo[0].includes('hidden'), 'authDemoAccountsBox must default to hidden');
+
+  const document = fakeDocument();
+  const context = { document, currentDemoMode: false };
+  loadFunctions(context, ['escapeHtml', 'populateScenarioSelect', 'renderComparisonCards', 'renderProductionOrderRecipe', 'updateDemoAccountsVisibility']);
+
+  const toggles = [];
+  document.getElementById('authDemoAccountsBox').classList.toggle = (cls, force) => toggles.push([cls, force]);
+  context.updateDemoAccountsVisibility();
+  assert.deepEqual(toggles.at(-1), ['hidden', true]);
+  context.currentDemoMode = true;
+  context.updateDemoAccountsVisibility();
+  assert.deepEqual(toggles.at(-1), ['hidden', false]);
+
+  context.populateScenarioSelect([{ id: 'x"><script>alert(1)</script>', title: maliciousText }]);
+  assertInert(document.getElementById('wsScenarioSelect').innerHTML);
+
+  context.renderComparisonCards({
+    size_diff_bytes: 0,
+    version_a: { id: 'v1"<img>', label: 'A', page_count: 1, size_bytes: 1024, sha256: maliciousText },
+    version_b: { id: 'v2<script>', label: 'B', page_count: 1, size_bytes: 1024, sha256: maliciousText },
+  });
+  assertInert(document.getElementById('vcCardA').innerHTML);
+  assertInert(document.getElementById('vcCardB').innerHTML);
+
+  context.renderProductionOrderRecipe({
+    recommended_profile_id: maliciousText,
+    recommended_tac: '300<script>',
+    paper: { icc_standard: maliciousText },
+    imposition: { mode: 'n_up', bleed_mm: 3, sheet_size: 'SRA3', orientation: maliciousText, gutter_x_mm: 0, gutter_y_mm: 0, sheet_margin_mm: 10 },
+    material_calculation: { gross_sheets: 10, net_sheets: 8, setup_waste_sheets: 1, finishing_waste_sheets: 1, waste_ratio_percent: 20 },
+    warnings: [maliciousText],
+  });
+  assertInert(document.getElementById('poRecipeContent').innerHTML);
+});

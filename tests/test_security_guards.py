@@ -152,6 +152,30 @@ class SecurityGuardTests(unittest.TestCase):
                     finish.set()
                 self.assertEqual(future.result().status_code, 200)
 
+    def test_client_approval_view_escapes_and_sanitizes_malicious_filename(self):
+        import json as _json
+        import auth_manager
+
+        orig_db = auth_manager.DB_PATH
+        auth_manager.DB_PATH = self.root / 'sec_auth.db'
+        try:
+            job_id = self.upload(False)['job_meta']['job_id']
+            manifest_path = self.jobs / f'{job_id}.json'
+            data = _json.loads(manifest_path.read_text(encoding='utf-8'))
+            data['job_meta']['filename'] = 'x" autofocus onfocus="alert(1).pdf'
+            manifest_path.write_text(_json.dumps(data), encoding='utf-8')
+
+            token = auth_manager.generate_client_approval_link(job_id, db_path=auth_manager.DB_PATH)['token']
+            resp = self.client.get(f'/api/client-approval/view/{token}')
+            self.assertEqual(resp.status_code, 200)
+            self.assertNotIn('autofocus onfocus="alert(1)', resp.text)
+            sanitized = upload_security.sanitize_download_filename('bad"<script>\r\n.pdf')
+            self.assertNotIn('"', sanitized)
+            self.assertNotIn('<', sanitized)
+            self.assertNotIn('\r', sanitized)
+        finally:
+            auth_manager.DB_PATH = orig_db
+
 
 class RequestBoundaryTests(unittest.IsolatedAsyncioTestCase):
     async def invoke(self, chunks, headers=(), handler=None):

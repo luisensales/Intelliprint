@@ -27,6 +27,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import threading
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -69,6 +70,16 @@ else:
 VALID_ROLES = {"alumno", "diseñador", "preimpresion", "responsable", "docente", "admin"}
 SELF_SERVICE_ROLES = {"alumno", "diseñador"}
 PRIVILEGED_ROLES = {"preimpresion", "responsable", "docente", "admin"}
+
+
+def is_demo_mode_enabled() -> bool:
+    """Indica si el entorno debe exponer accesos demo (desactivado en Render por defecto)."""
+    raw = os.environ.get("INTELLIPRINT_DEMO_MODE")
+    if raw is not None and raw.strip():
+        return raw.strip().lower() in ("1", "true", "yes", "on")
+    if os.environ.get("RENDER"):
+        return False
+    return True
 
 PERMISSIONS: Dict[str, Set[str]] = {
     "alumno": {
@@ -170,6 +181,7 @@ def user_has_permission(user: Optional[Dict[str, Any]], permission: str) -> bool
 # ---------------------------------------------------------------------------
 
 _INITIALIZED_AUTH_KEYS: Set[str] = set()
+_AUTH_INIT_LOCK = threading.Lock()
 
 
 def get_db_cache_key(db_path: Optional[Path] = None) -> Optional[str]:
@@ -183,7 +195,8 @@ def get_db_cache_key(db_path: Optional[Path] = None) -> Optional[str]:
         st = target_db.stat()
         if st.st_size <= 0:
             return None
-        return f"sqlite:{target_db.resolve()}:{st.st_ctime_ns}"
+        token = st.st_ctime_ns if os.name == "nt" else (st.st_ino or st.st_ctime_ns)
+        return f"sqlite:{target_db.resolve()}:{token}"
     except OSError:
         return None
 
@@ -220,6 +233,14 @@ def init_auth_db(db_path: Optional[Path] = None, force: bool = False):
     if not force and cache_key and cache_key in _INITIALIZED_AUTH_KEYS:
         return
 
+    with _AUTH_INIT_LOCK:
+        cache_key = get_db_cache_key(db_path)
+        if not force and cache_key and cache_key in _INITIALIZED_AUTH_KEYS:
+            return
+        _init_auth_db_locked(db_path)
+
+
+def _init_auth_db_locked(db_path: Optional[Path] = None):
     with get_db_connection(db_path) as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS users (
@@ -277,7 +298,9 @@ def init_auth_db(db_path: Optional[Path] = None, force: bool = False):
         """)
         conn.commit()
 
-        # Insertar usuarios base de demostración de taller y FP si no existen
+        seed_demo = is_demo_mode_enabled() or os.environ.get("INTELLIPRINT_SEED_DEMO_USERS", "").strip().lower() in ("1", "true", "yes", "on")
+        bootstrap_admin_pwd = os.environ.get("INTELLIPRINT_BOOTSTRAP_ADMIN_PASSWORD", "").strip()
+
         default_users = [
             ("admin", "admin123", "Administrador IntelliPrint", "admin", "admin@salesianosurnieta.com"),
             ("responsable", "taller123", "Mikel Arregi (Jefe de Taller)", "responsable", "taller@salesianosurnieta.com"),
@@ -287,17 +310,29 @@ def init_auth_db(db_path: Optional[Path] = None, force: bool = False):
             ("alumno", "alumno123", "Iker Agirre (Alumno FP)", "alumno", "alumno@salesianosurnieta.com"),
         ]
         now_iso = datetime.now(timezone.utc).isoformat()
-        for username, pwd, full_name, role, email in default_users:
-            exists = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+        if seed_demo:
+            for username, pwd, full_name, role, email in default_users:
+                exists = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+                if not exists:
+                    salt, pwd_hash = hash_password(pwd)
+                    conn.execute("""
+                        INSERT INTO users (
+                            username, password_hash, salt, full_name, role, email,
+                            requested_role, approval_status, is_active, created_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 1, ?)
+                    """, (username, pwd_hash, salt, full_name, role, email, role, now_iso))
+        elif bootstrap_admin_pwd:
+            exists = conn.execute("SELECT id FROM users WHERE username = 'admin'").fetchone()
             if not exists:
-                salt, pwd_hash = hash_password(pwd)
+                salt, pwd_hash = hash_password(bootstrap_admin_pwd)
                 conn.execute("""
                     INSERT INTO users (
                         username, password_hash, salt, full_name, role, email,
                         requested_role, approval_status, is_active, created_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 1, ?)
-                """, (username, pwd_hash, salt, full_name, role, email, role, now_iso))
+                    VALUES ('admin', ?, ?, 'Administrador IntelliPrint', 'admin', 'admin@salesianosurnieta.com', 'admin', 'ACTIVE', 1, ?)
+                """, (pwd_hash, salt, now_iso))
         conn.commit()
 
     final_key = get_db_cache_key(db_path)
@@ -472,10 +507,12 @@ def update_user_access(
     role: Optional[str] = None,
     is_active: Optional[bool] = None,
     approval_status: Optional[str] = None,
+    actor_role: Optional[str] = None,
     db_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Permite al administrador aprobar solicitudes, asignar roles o activar/desactivar usuarios."""
     init_auth_db(db_path)
+    valid_statuses = {"ACTIVE", "PENDING", "REJECTED", "DISABLED"}
     with get_db_connection(db_path) as conn:
         current = conn.execute(
             "SELECT id, username, email, full_name, role, requested_role, approval_status, is_active FROM users WHERE id = ?",
@@ -484,17 +521,29 @@ def update_user_access(
         if not current:
             raise FileNotFoundError("Usuario no encontrado.")
 
+        if actor_role is not None and actor_role != "admin":
+            if current["role"] == "admin":
+                raise PermissionError("Solo un administrador puede modificar cuentas de administrador.")
+
         new_role = _normalize_role(role) if role is not None else current["role"]
         if new_role not in VALID_ROLES:
             raise ValueError(f"Rol no válido: {new_role}")
+        if actor_role is not None and actor_role != "admin" and new_role == "admin":
+            raise PermissionError("Solo un administrador puede asignar el rol admin.")
 
-        new_active = int(is_active) if is_active is not None else int(current["is_active"])
+        new_active = int(bool(is_active)) if is_active is not None else int(current["is_active"])
         if approval_status is not None:
             new_status = approval_status.strip().upper()
+            if new_status not in valid_statuses:
+                raise ValueError(f"Estado de aprobación no válido: {new_status}")
+            if new_status in ("REJECTED", "DISABLED", "PENDING"):
+                new_active = 0
         elif new_active == 1:
             new_status = "ACTIVE"
         else:
             new_status = current.get("approval_status") or "DISABLED"
+            if new_status == "ACTIVE":
+                new_status = "DISABLED"
 
         conn.execute("""
             UPDATE users
@@ -518,6 +567,36 @@ def update_user_access(
     }
 
 
+def change_user_password(
+    user_id: int,
+    current_password: str,
+    new_password: str,
+    db_path: Optional[Path] = None,
+) -> None:
+    """Cambia la contraseña de un usuario autenticado verificando la clave actual."""
+    init_auth_db(db_path)
+    if not current_password or not new_password or len(new_password) < 8:
+        raise ValueError("La nueva contraseña debe tener al menos 8 caracteres.")
+
+    with get_db_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, salt, password_hash FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if not row:
+            raise FileNotFoundError("Usuario no encontrado.")
+        if not verify_password(current_password, row["salt"], row["password_hash"]):
+            raise PermissionError("La contraseña actual es incorrecta.")
+
+        new_salt, new_hash = hash_password(new_password)
+        conn.execute(
+            "UPDATE users SET salt = ?, password_hash = ? WHERE id = ?",
+            (new_salt, new_hash, user_id),
+        )
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        conn.commit()
+
+
 # ---------------------------------------------------------------------------
 # GESTIÓN DE SESIONES (SESIÓN ÚNICA ACTIVA POR CUENTA)
 # ---------------------------------------------------------------------------
@@ -531,6 +610,7 @@ def create_user_session(user_id: int, db_path: Optional[Path] = None, single_ses
     Con single_session=True (por defecto), cierra cualquier sesión anterior de esa misma
     cuenta para impedir que dos personas usen simultáneamente el mismo usuario.
     """
+    init_auth_db(db_path)
     session_id = secrets.token_urlsafe(32)
     now = int(time.time())
     expires = now + SESSION_DURATION_SECONDS
@@ -552,6 +632,7 @@ def get_user_from_session(session_id: str, db_path: Optional[Path] = None) -> Op
     """Obtiene el usuario asociado a una sesión activa válida."""
     if not session_id:
         return None
+    init_auth_db(db_path)
 
     now = int(time.time())
     with get_db_connection(db_path) as conn:
@@ -575,6 +656,7 @@ def delete_session(session_id: str, db_path: Optional[Path] = None):
     """Cierra la sesión eliminándola de la base de datos."""
     if not session_id:
         return
+    init_auth_db(db_path)
     with get_db_connection(db_path) as conn:
         conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
         conn.commit()
@@ -586,6 +668,7 @@ def authenticate_user_detailed(
     db_path: Optional[Path] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Autentica por usuario o email, devolviendo (usuario, motivo_error)."""
+    init_auth_db(db_path)
     clean_id = (identifier or "").strip()
     if not clean_id or not password:
         return None, "missing_credentials"
@@ -633,6 +716,7 @@ def authenticate_user(username: str, password: str, db_path: Optional[Path] = No
 
 def generate_client_approval_link(job_id: str, base_url: str = "", db_path: Optional[Path] = None) -> Dict[str, Any]:
     """Genera un token y enlace seguro único para que el cliente apruebe el PDF."""
+    init_auth_db(db_path)
     token = secrets.token_urlsafe(24)
     now_str = datetime.now(timezone.utc).isoformat()
 
@@ -657,6 +741,7 @@ def generate_client_approval_link(job_id: str, base_url: str = "", db_path: Opti
 
 def get_client_approval_by_token(token: str, db_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
     """Obtiene los datos de aprobación de cliente por su token seguro."""
+    init_auth_db(db_path)
     with get_db_connection(db_path) as conn:
         cursor = conn.execute("SELECT * FROM client_approvals WHERE token = ?", (token,))
         row = cursor.fetchone()
@@ -673,6 +758,7 @@ def submit_client_decision(
     db_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Registra la decisión formal del cliente (APPROVED o REJECTED)."""
+    init_auth_db(db_path)
     if decision not in ("approved", "rejected", "approved_with_notes"):
         raise ValueError("Decisión no válida: debe ser approved o rejected.")
 
@@ -684,11 +770,14 @@ def submit_client_decision(
         row = cursor.fetchone()
         if not row:
             raise FileNotFoundError("Token de aprobación no encontrado.")
+        existing_status = (row.get("status") or "PENDING").upper()
+        if existing_status != "PENDING":
+            raise ValueError("Esta solicitud de Visto Bueno ya fue respondida anteriormente.")
 
         conn.execute("""
             UPDATE client_approvals
             SET status = ?, client_name = ?, client_email = ?, decision = ?, notes = ?, decided_at = ?, client_ip = ?
-            WHERE token = ?
+            WHERE token = ? AND UPPER(COALESCE(status, 'PENDING')) = 'PENDING'
         """, (status_str, client_name.strip(), client_email, decision, notes or "", now_str, client_ip or "", token))
         conn.commit()
 

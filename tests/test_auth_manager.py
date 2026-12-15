@@ -251,6 +251,86 @@ class AuthManagerTests(unittest.TestCase):
             app.JOBS_DIR = orig_jobs
             auth_manager.DB_PATH = orig_db
 
+    def test_privilege_escalation_blocked_password_change_and_no_approval_replay(self):
+        import os
+        from unittest.mock import patch
+
+        orig_jobs = app.JOBS_DIR
+        app.JOBS_DIR = self.jobs_dir
+        orig_db = auth_manager.DB_PATH
+        auth_manager.DB_PATH = self.test_db
+        try:
+            client = TestClient(app.app)
+
+            # A) Responsable no puede ascender un usuario a admin ni desactivar al admin
+            client.post("/api/auth/login", json={"username": "responsable", "password": "taller123"})
+            users = auth_manager.list_users(db_path=self.test_db)
+            alumno = next(u for u in users if u["username"] == "alumno")
+            admin_u = next(u for u in users if u["username"] == "admin")
+
+            resp_esc = client.post(f"/api/admin/users/{alumno['id']}/access", json={"role": "admin"})
+            self.assertEqual(resp_esc.status_code, 403)
+            resp_mod_admin = client.post(f"/api/admin/users/{admin_u['id']}/access", json={"is_active": False})
+            self.assertEqual(resp_mod_admin.status_code, 403)
+
+            # B) REJECTED fuerza is_active = False
+            upd = auth_manager.update_user_access(
+                alumno["id"], approval_status="REJECTED", is_active=True, actor_role="admin", db_path=self.test_db
+            )
+            self.assertFalse(upd["is_active"])
+            self.assertEqual(upd["approval_status"], "REJECTED")
+            auth_manager.update_user_access(
+                alumno["id"], approval_status="ACTIVE", is_active=True, actor_role="admin", db_path=self.test_db
+            )
+
+            # C) Alumno logueado recibe 403 en release/hotfolder/profiles
+            client.post("/api/auth/login", json={"username": "alumno", "password": "alumno123"})
+            self.assertEqual(client.post("/api/hotfolder/stop").status_code, 403)
+            self.assertEqual(client.post("/api/profiles/custom", json={"name": "Hack"}).status_code, 403)
+
+            # D) Cambio de contraseña propio
+            self.assertEqual(
+                client.post("/api/auth/change-password", json={"current_password": "wrong", "new_password": "newpass123"}).status_code,
+                403,
+            )
+            self.assertEqual(
+                client.post("/api/auth/change-password", json={"current_password": "alumno123", "new_password": "123"}).status_code,
+                400,
+            )
+            ok_pwd = client.post(
+                "/api/auth/change-password",
+                json={"current_password": "alumno123", "new_password": "NuevaClaveSegura99"},
+            )
+            self.assertEqual(ok_pwd.status_code, 200)
+            self.assertIsNone(auth_manager.authenticate_user("alumno", "alumno123", db_path=self.test_db))
+            self.assertIsNotNone(auth_manager.authenticate_user("alumno", "NuevaClaveSegura99", db_path=self.test_db))
+
+            # E) Replay de token de cliente rechazado (409)
+            link_data = auth_manager.generate_client_approval_link("job_replay", db_path=self.test_db)
+            token = link_data["token"]
+            self.assertEqual(
+                client.post(f"/api/client-approval/submit/{token}", json={"client_name": "Cliente 1", "decision": "approved"}).status_code,
+                200,
+            )
+            self.assertEqual(
+                client.post(f"/api/client-approval/submit/{token}", json={"client_name": "Cliente 2", "decision": "rejected"}).status_code,
+                409,
+            )
+
+            # F) INTELLIPRINT_DEMO_MODE=false desactiva botones demo y seeding de admin123
+            no_demo_db = Path(self.tmp.name) / "no_demo.db"
+            with patch.dict(os.environ, {"INTELLIPRINT_DEMO_MODE": "false", "INTELLIPRINT_REQUIRE_AUTH": "true"}):
+                auth_manager.init_auth_db(no_demo_db, force=True)
+                self.assertEqual(auth_manager.list_users(db_path=no_demo_db), [])
+                client.post("/api/auth/logout")
+                me_anon = client.get("/api/auth/me").json()
+                self.assertFalse(me_anon["demo_mode"])
+                self.assertTrue(me_anon["auth_required"])
+                self.assertEqual(client.post("/api/profiles/custom", json={"name": "Anon"}).status_code, 401)
+        finally:
+            app.JOBS_DIR = orig_jobs
+            auth_manager.DB_PATH = orig_db
+
 
 if __name__ == "__main__":
     unittest.main()

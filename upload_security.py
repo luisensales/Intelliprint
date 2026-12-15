@@ -1,6 +1,8 @@
 """Validación común de nombres recibidos en subidas PDF."""
 
 import hashlib
+import re
+from pathlib import Path
 from security_limits import MAX_FILE_BYTES, ResourceLimitError
 
 
@@ -31,11 +33,25 @@ def read_bounded_upload(upload):
 
 def validate_pdf_filename(filename: str | None) -> str:
     """Rechaza rutas tanto de Windows como de POSIX, en cualquier servidor."""
-    if not filename or len(filename) > 240 or any(c in filename for c in '/\\:') or any(ord(c) < 32 for c in filename):
+    if (
+        not filename
+        or len(filename) > 240
+        or any(c in filename for c in '/\\:')
+        or any(ord(c) < 32 for c in filename)
+    ):
         raise ValueError("El nombre del PDF no puede contener rutas ni caracteres de control.")
     if not filename.lower().endswith('.pdf') or not filename[:-4].strip():
         raise ValueError("El archivo subido debe ser un documento PDF.")
     return filename
+
+
+def sanitize_download_filename(filename: str | None, fallback: str = "documento.pdf") -> str:
+    """Neutraliza caracteres peligrosos para HTML attributes y Content-Disposition."""
+    name = Path(str(filename or fallback)).name
+    cleaned = re.sub(r'[\x00-\x1f\x7f"\\;/<>]+', "_", name).strip()
+    if not cleaned or cleaned in (".", ".."):
+        return fallback
+    return cleaned[:240]
 
 
 def discard_failed_upload(folder, upload_root):

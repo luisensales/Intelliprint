@@ -3410,13 +3410,16 @@
         </button>
       </div>
 
-      <!-- Selector de Pestañas Login / Registro -->
+      <!-- Selector de Pestañas Login / Registro / Cambiar Clave -->
       <div class="flex border-b border-slate-200 bg-slate-50 px-6 pt-3 gap-2 shrink-0">
         <button id="authTabLoginBtn" onclick="switchAuthTab('login')" class="px-3.5 py-2 text-xs font-bold rounded-t-lg border-b-2 border-blue-600 text-blue-700 bg-white transition cursor-pointer">
           Iniciar Sesión
         </button>
         <button id="authTabRegisterBtn" onclick="switchAuthTab('register')" class="px-3.5 py-2 text-xs font-bold rounded-t-lg border-b-2 border-transparent text-slate-500 hover:text-slate-700 transition cursor-pointer">
           Crear Cuenta (Email)
+        </button>
+        <button id="authTabPasswordBtn" onclick="switchAuthTab('password')" class="hidden px-3.5 py-2 text-xs font-bold rounded-t-lg border-b-2 border-transparent text-slate-500 hover:text-slate-700 transition cursor-pointer">
+          Cambiar Clave
         </button>
       </div>
 
@@ -3432,8 +3435,8 @@
           <input type="password" data-id="authPasswordInput" placeholder="••••••••" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:ring-2 focus:ring-blue-500 outline-none">
         </div>
 
-        <!-- Cuentas Rápidas Demo/FP -->
-        <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+        <!-- Cuentas Rápidas Demo/FP (visibles sólo cuando demo_mode está activo) -->
+        <div id="authDemoAccountsBox" class="hidden p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
           <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Cuentas Demo (Sesión Única Activa):</span>
           <div class="flex flex-wrap gap-1.5">
             <button onclick="fillAuthCredentials('responsable', 'taller123')" class="px-2 py-1 rounded bg-white hover:bg-blue-50 border border-slate-200 text-[11px] font-semibold text-slate-700 transition cursor-pointer">
@@ -3510,6 +3513,26 @@
 
         <button onclick="submitUserRegister()" class="w-full py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-lg text-xs font-bold shadow-xs transition flex items-center justify-center gap-2 cursor-pointer">
           <i class="fa-solid fa-user-plus"></i> Crear Cuenta Individual
+        </button>
+      </div>
+
+      <!-- Formulario Cambiar Contraseña -->
+      <div id="authChangePwdPanel" class="hidden p-6 space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Contraseña actual:</label>
+          <input type="password" data-id="pwdCurrentInput" placeholder="••••••••" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:ring-2 focus:ring-blue-500 outline-none">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Nueva contraseña (mín. 8 caracteres):</label>
+          <input type="password" data-id="pwdNewInput" placeholder="••••••••" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:ring-2 focus:ring-blue-500 outline-none">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Confirmar nueva contraseña:</label>
+          <input type="password" data-id="pwdConfirmInput" placeholder="••••••••" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:ring-2 focus:ring-blue-500 outline-none">
+        </div>
+        <div id="pwdStatusMsg" class="hidden p-2.5 rounded-lg text-xs font-medium"></div>
+        <button onclick="submitChangePassword()" class="w-full py-2.5 bg-gradient-to-r from-sky-600 to-blue-700 hover:from-sky-700 hover:to-blue-800 text-white rounded-lg text-xs font-bold shadow-xs transition flex items-center justify-center gap-2 cursor-pointer">
+          <i class="fa-solid fa-key"></i> Actualizar mi Contraseña
         </button>
       </div>
     </div>
@@ -8761,9 +8784,9 @@
           const sel = document.getElementById('smPageSelect');
           if (sel && data.pages) {
             sel.innerHTML = data.pages.map((p, idx) => {
-              const spineTxt = p.spine_side ? ` · Lomo ${p.spine_side}` : '';
-              const issuesTxt = p.total_issues > 0 ? ` (${p.total_issues} avisos)` : ' (OK)';
-              return `<option value="${idx}">Página ${p.page_number}${spineTxt}${issuesTxt}</option>`;
+              const spineTxt = p.spine_side ? ` · Lomo ${escapeHtml(String(p.spine_side))}` : '';
+              const issuesTxt = Number(p.total_issues) > 0 ? ` (${Number(p.total_issues)} avisos)` : ' (OK)';
+              return `<option value="${idx}">Página ${escapeHtml(String(p.page_number ?? idx + 1))}${spineTxt}${issuesTxt}</option>`;
             }).join('');
             if (selectedSafetyMarginPageIndex >= data.pages.length) {
               selectedSafetyMarginPageIndex = 0;
@@ -9133,8 +9156,8 @@
     function populateScenarioSelect(scenarios) {
       const sel = document.getElementById('wsScenarioSelect');
       if (!sel) return;
-      sel.innerHTML = scenarios.map(s => `
-        <option value="${s.id}">${s.title}</option>
+      sel.innerHTML = (scenarios || []).map(s => `
+        <option value="${escapeHtml(String(s.id ?? ''))}">${escapeHtml(String(s.title ?? ''))}</option>
       `).join('');
     }
 
@@ -10350,27 +10373,27 @@
 
       cardA.innerHTML = `
         <div class="flex items-center justify-between border-b border-slate-200 pb-1.5">
-          <span class="font-bold text-slate-900">${a.id}: ${escapeHtml(a.label)}</span>
+          <span class="font-bold text-slate-900">${escapeHtml(String(a.id ?? ''))}: ${escapeHtml(a.label)}</span>
           ${a.is_approved ? '<span class="text-[9px] px-1.5 py-0.2 rounded bg-emerald-600 text-white font-bold">APROBADA</span>' : ''}
         </div>
         <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-600">
-          <div>Páginas: <strong class="text-slate-900 font-mono">${a.page_count}</strong></div>
-          <div>Tamaño: <strong class="text-slate-900 font-mono">${Math.round(a.size_bytes / 1024)} KiB</strong></div>
-          <div>Corte: <strong class="text-slate-900 font-mono">${a.dimensions_mm ? a.dimensions_mm.join(' × ') + ' mm' : 'N/A'}</strong></div>
-          <div class="truncate" title="${a.sha256}">SHA: <span class="font-mono text-[10px]">${a.sha256.substring(0, 10)}...</span></div>
+          <div>Páginas: <strong class="text-slate-900 font-mono">${escapeHtml(String(a.page_count ?? 0))}</strong></div>
+          <div>Tamaño: <strong class="text-slate-900 font-mono">${Math.round((Number(a.size_bytes) || 0) / 1024)} KiB</strong></div>
+          <div>Corte: <strong class="text-slate-900 font-mono">${a.dimensions_mm ? escapeHtml(a.dimensions_mm.join(' × ')) + ' mm' : 'N/A'}</strong></div>
+          <div class="truncate" title="${escapeHtml(String(a.sha256 ?? ''))}">SHA: <span class="font-mono text-[10px]">${escapeHtml(String(a.sha256 ?? '').substring(0, 10))}...</span></div>
         </div>
       `;
 
       cardB.innerHTML = `
         <div class="flex items-center justify-between border-b border-slate-200 pb-1.5">
-          <span class="font-bold text-slate-900">${b.id}: ${escapeHtml(b.label)}</span>
+          <span class="font-bold text-slate-900">${escapeHtml(String(b.id ?? ''))}: ${escapeHtml(b.label)}</span>
           ${b.is_approved ? '<span class="text-[9px] px-1.5 py-0.2 rounded bg-emerald-600 text-white font-bold">APROBADA</span>' : ''}
         </div>
         <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-600">
-          <div>Páginas: <strong class="text-slate-900 font-mono">${b.page_count}</strong></div>
-          <div>Tamaño: <strong class="text-slate-900 font-mono">${Math.round(b.size_bytes / 1024)} KiB (${comp.size_diff_bytes >= 0 ? '+' : ''}${Math.round(comp.size_diff_bytes / 1024)} KiB)</strong></div>
-          <div>Corte: <strong class="text-slate-900 font-mono">${b.dimensions_mm ? b.dimensions_mm.join(' × ') + ' mm' : 'N/A'}</strong></div>
-          <div class="truncate" title="${b.sha256}">SHA: <span class="font-mono text-[10px]">${b.sha256.substring(0, 10)}...</span></div>
+          <div>Páginas: <strong class="text-slate-900 font-mono">${escapeHtml(String(b.page_count ?? 0))}</strong></div>
+          <div>Tamaño: <strong class="text-slate-900 font-mono">${Math.round((Number(b.size_bytes) || 0) / 1024)} KiB (${comp.size_diff_bytes >= 0 ? '+' : ''}${Math.round((Number(comp.size_diff_bytes) || 0) / 1024)} KiB)</strong></div>
+          <div>Corte: <strong class="text-slate-900 font-mono">${b.dimensions_mm ? escapeHtml(b.dimensions_mm.join(' × ')) + ' mm' : 'N/A'}</strong></div>
+          <div class="truncate" title="${escapeHtml(String(b.sha256 ?? ''))}">SHA: <span class="font-mono text-[10px]">${escapeHtml(String(b.sha256 ?? '').substring(0, 10))}...</span></div>
         </div>
       `;
     }
@@ -10473,6 +10496,9 @@
 
           const isCurrentActive = job.job_id === currentJobId;
 
+          const safeJobId = escapeHtml(String(job.job_id ?? ''));
+          const safeJobUrl = encodeURIComponent(String(job.job_id ?? ''));
+
           return `
             <div class="bg-white rounded-xl border ${isCurrentActive ? 'border-indigo-400 ring-2 ring-indigo-200' : 'border-slate-200'} p-4 shadow-xs hover:border-slate-300 transition flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div class="space-y-1.5 flex-1 min-w-0">
@@ -10482,33 +10508,33 @@
                   ${isCurrentActive ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-300"><i class="fa-solid fa-arrow-pointer mr-1"></i>ACTUAL</span>' : ''}
                 </div>
                 <div class="flex items-center gap-2 text-xs text-slate-500 font-mono flex-wrap">
-                  <span>ID: <strong class="text-slate-800">${job.job_id}</strong></span>
-                  <button onclick="copyJobIdToClipboard('${job.job_id}')" class="text-indigo-600 hover:text-indigo-800 text-[11px] font-sans" title="Copiar ID"><i class="fa-regular fa-copy"></i></button>
+                  <span>ID: <strong class="text-slate-800">${safeJobId}</strong></span>
+                  <button onclick="copyJobIdToClipboard('${safeJobId}')" class="text-indigo-600 hover:text-indigo-800 text-[11px] font-sans" title="Copiar ID"><i class="fa-regular fa-copy"></i></button>
                   <span class="text-slate-300">·</span>
                   <span class="font-sans text-slate-600"><i class="fa-solid fa-sliders text-indigo-500 mr-1"></i>${escapeHtml(job.profile_name)}</span>
                   <span class="text-slate-300">·</span>
-                  <span class="font-sans text-slate-600"><i class="fa-solid fa-file text-slate-400 mr-1"></i>${job.page_count} pág(s)</span>
+                  <span class="font-sans text-slate-600"><i class="fa-solid fa-file text-slate-400 mr-1"></i>${Number(job.page_count) || 0} pág(s)</span>
                   ${job.operator ? `<span class="text-slate-300">·</span><span class="font-sans text-slate-600"><i class="fa-solid fa-user-check text-emerald-600 mr-1"></i>${escapeHtml(job.operator)}</span>` : ''}
                 </div>
                 <div class="flex items-center gap-2 text-xs flex-wrap">
                   <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold border ${expClass}">
-                    <i class="fa-regular fa-clock"></i> Caduca en: ${exp.remaining_human || '24 h'}
+                    <i class="fa-regular fa-clock"></i> Caduca en: ${escapeHtml(String(exp.remaining_human || '24 h'))}
                   </span>
                   ${isExpSoon ? '<span class="text-[11px] font-bold text-red-600">¡Caduca pronto! Descarga el paquete de producción.</span>' : ''}
-                  ${job.versions_count > 1 ? `<span class="text-[11px] text-slate-500"><i class="fa-solid fa-code-branch text-purple-600 mr-1"></i>${job.versions_count} versiones</span>` : ''}
+                  ${Number(job.versions_count) > 1 ? `<span class="text-[11px] text-slate-500"><i class="fa-solid fa-code-branch text-purple-600 mr-1"></i>${Number(job.versions_count)} versiones</span>` : ''}
                   ${job.has_imposed_pdf ? '<span class="text-[11px] text-teal-600 font-semibold"><i class="fa-solid fa-table-cells mr-1"></i>Imposición lista</span>' : ''}
                 </div>
               </div>
 
               <!-- Actions -->
               <div class="flex items-center gap-2 shrink-0 flex-wrap">
-                <button onclick="recoverJobById('${job.job_id}')" class="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-xs flex items-center gap-1.5 transition cursor-pointer" title="Cargar y visualizar este trabajo en la pantalla principal">
+                <button onclick="recoverJobById('${safeJobId}')" class="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-xs flex items-center gap-1.5 transition cursor-pointer" title="Cargar y visualizar este trabajo en la pantalla principal">
                   <i class="fa-solid fa-folder-open"></i> <span>Cargar</span>
                 </button>
-                <a href="/api/production-package/${job.job_id}" target="_blank" class="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-900 bg-amber-300 hover:bg-amber-400 shadow-xs flex items-center gap-1.5 transition cursor-pointer" title="Descargar paquete de producción completo en ZIP">
+                <a href="/api/production-package/${safeJobUrl}" target="_blank" class="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-900 bg-amber-300 hover:bg-amber-400 shadow-xs flex items-center gap-1.5 transition cursor-pointer" title="Descargar paquete de producción completo en ZIP">
                   <i class="fa-solid fa-box-archive"></i> <span>Paquete ZIP</span>
                 </a>
-                <a href="/api/download-pdf/${job.job_id}" target="_blank" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 flex items-center gap-1 transition" title="Descargar PDF">
+                <a href="/api/download-pdf/${safeJobUrl}" target="_blank" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 flex items-center gap-1 transition" title="Descargar PDF">
                   <i class="fa-solid fa-file-pdf text-red-600"></i>
                 </a>
               </div>
@@ -10656,13 +10682,13 @@
               <i class="fa-solid fa-sliders text-indigo-600"></i> Perfil Técnico Propuesto
             </span>
             <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold border border-indigo-200">
-              ${recipe.recommended_profile_id}
+              ${escapeHtml(String(recipe.recommended_profile_id ?? ''))}
             </span>
           </div>
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs text-slate-600">
-            <div>Límite TAC: <strong class="text-slate-900 font-mono">${recipe.recommended_tac} %</strong></div>
-            <div>Norma Color: <strong class="text-slate-900">${recipe.paper.icc_standard}</strong></div>
-            <div>Sangrado Mín: <strong class="text-slate-900 font-mono">${imp.bleed_mm} mm</strong></div>
+            <div>Límite TAC: <strong class="text-slate-900 font-mono">${escapeHtml(String(recipe.recommended_tac ?? ''))} %</strong></div>
+            <div>Norma Color: <strong class="text-slate-900">${escapeHtml(String((recipe.paper && recipe.paper.icc_standard) ?? ''))}</strong></div>
+            <div>Sangrado Mín: <strong class="text-slate-900 font-mono">${escapeHtml(String(imp.bleed_mm ?? ''))} mm</strong></div>
           </div>
         </div>
 
@@ -10677,9 +10703,9 @@
             </span>
           </div>
           <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs text-slate-600">
-            <div>Pliego: <strong class="text-slate-900 font-mono">${imp.sheet_size}</strong> (${imp.orientation})</div>
-            <div>Calles X/Y: <strong class="text-slate-900 font-mono">${imp.gutter_x_mm} / ${imp.gutter_y_mm} mm</strong></div>
-            <div>Pinza/Margen: <strong class="text-slate-900 font-mono">${imp.sheet_margin_mm} mm</strong></div>
+            <div>Pliego: <strong class="text-slate-900 font-mono">${escapeHtml(String(imp.sheet_size ?? ''))}</strong> (${escapeHtml(String(imp.orientation ?? ''))})</div>
+            <div>Calles X/Y: <strong class="text-slate-900 font-mono">${escapeHtml(String(imp.gutter_x_mm ?? ''))} / ${escapeHtml(String(imp.gutter_y_mm ?? ''))} mm</strong></div>
+            <div>Pinza/Margen: <strong class="text-slate-900 font-mono">${escapeHtml(String(imp.sheet_margin_mm ?? ''))} mm</strong></div>
           </div>
         </div>
 
@@ -10690,14 +10716,14 @@
               <i class="fa-solid fa-boxes-stacked text-amber-600"></i> Cálculo de Pliegos & Merma de Taller
             </span>
             <span class="text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-              ${mat.gross_sheets} Pliegos Brutos
+              ${escapeHtml(String(mat.gross_sheets ?? 0))} Pliegos Brutos
             </span>
           </div>
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs text-slate-600">
-            <div>Pliegos Netos: <strong class="text-slate-900 font-mono">${mat.net_sheets}</strong></div>
-            <div>Merma Prensa: <strong class="text-slate-900 font-mono">+${mat.setup_waste_sheets}</strong></div>
-            <div>Merma Acabados: <strong class="text-slate-900 font-mono">+${mat.finishing_waste_sheets}</strong></div>
-            <div>% Merma Total: <strong class="text-amber-700 font-mono">${mat.waste_ratio_percent} %</strong></div>
+            <div>Pliegos Netos: <strong class="text-slate-900 font-mono">${escapeHtml(String(mat.net_sheets ?? 0))}</strong></div>
+            <div>Merma Prensa: <strong class="text-slate-900 font-mono">+${escapeHtml(String(mat.setup_waste_sheets ?? 0))}</strong></div>
+            <div>Merma Acabados: <strong class="text-slate-900 font-mono">+${escapeHtml(String(mat.finishing_waste_sheets ?? 0))}</strong></div>
+            <div>% Merma Total: <strong class="text-amber-700 font-mono">${escapeHtml(String(mat.waste_ratio_percent ?? 0))} %</strong></div>
           </div>
         </div>
 
@@ -10949,6 +10975,12 @@
 
     let currentAuthUser = null;
     let currentDbStatus = null;
+    let currentDemoMode = false;
+
+    function updateDemoAccountsVisibility() {
+      const demoBox = document.getElementById('authDemoAccountsBox');
+      if (demoBox) demoBox.classList.toggle('hidden', !currentDemoMode);
+    }
 
     function renderDbStatusBadge() {
       const authEl = document.getElementById('authDbStatusBadge');
@@ -10973,6 +11005,7 @@
         if (resp.ok) {
           const data = await resp.json();
           currentDbStatus = data.db_status || null;
+          currentDemoMode = Boolean(data.demo_mode);
           if (data.authenticated && data.user) {
             currentAuthUser = data.user;
           } else {
@@ -10982,6 +11015,7 @@
       } catch (err) {
         console.warn('Sesión auth no disponible:', err);
       }
+      updateDemoAccountsVisibility();
       renderAuthUserBadge();
       renderDbStatusBadge();
     }
@@ -11003,6 +11037,9 @@
             <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
             <span class="font-bold text-white">${escapeHtml(firstName)}</span>
             <span class="px-1.5 py-0.2 rounded text-[9px] font-black uppercase text-white ${roleBg}">${escapeHtml(roleLabel)}</span>
+            <button onclick="openAuthModal('password')" class="text-slate-400 hover:text-sky-300 ml-1 transition cursor-pointer" title="Cambiar mi contraseña">
+              <i class="fa-solid fa-key"></i>
+            </button>
             <button onclick="submitUserLogout()" class="text-slate-400 hover:text-red-400 ml-1 transition cursor-pointer" title="Cerrar sesión">
               <i class="fa-solid fa-right-from-bracket"></i>
             </button>
@@ -11036,19 +11073,67 @@
     function switchAuthTab(tab) {
       const loginPanel = document.getElementById('authLoginPanel');
       const regPanel = document.getElementById('authRegisterPanel');
+      const pwdPanel = document.getElementById('authChangePwdPanel');
       const loginBtn = document.getElementById('authTabLoginBtn');
       const regBtn = document.getElementById('authTabRegisterBtn');
+      const pwdBtn = document.getElementById('authTabPasswordBtn');
       const isReg = tab === 'register';
+      const isPwd = tab === 'password';
 
-      if (loginPanel) loginPanel.classList.toggle('hidden', isReg);
+      if (pwdBtn) pwdBtn.classList.toggle('hidden', !currentAuthUser);
+      if (loginPanel) loginPanel.classList.toggle('hidden', isReg || isPwd);
       if (regPanel) regPanel.classList.toggle('hidden', !isReg);
+      if (pwdPanel) pwdPanel.classList.toggle('hidden', !isPwd);
       if (loginBtn) {
-        loginBtn.className = `px-3.5 py-2 text-xs font-bold rounded-t-lg border-b-2 transition cursor-pointer ${isReg ? 'border-transparent text-slate-500 hover:text-slate-700' : 'border-blue-600 text-blue-700 bg-white'}`;
+        loginBtn.className = `px-3.5 py-2 text-xs font-bold rounded-t-lg border-b-2 transition cursor-pointer ${(!isReg && !isPwd) ? 'border-blue-600 text-blue-700 bg-white' : 'border-transparent text-slate-500 hover:text-slate-700'}`;
       }
       if (regBtn) {
         regBtn.className = `px-3.5 py-2 text-xs font-bold rounded-t-lg border-b-2 transition cursor-pointer ${isReg ? 'border-emerald-600 text-emerald-700 bg-white' : 'border-transparent text-slate-500 hover:text-slate-700'}`;
       }
+      if (pwdBtn) {
+        pwdBtn.className = `px-3.5 py-2 text-xs font-bold rounded-t-lg border-b-2 transition cursor-pointer ${currentAuthUser ? '' : 'hidden '} ${isPwd ? 'border-sky-600 text-sky-700 bg-white' : 'border-transparent text-slate-500 hover:text-slate-700'}`;
+      }
       toggleRegisterRoleHints();
+    }
+
+    async function submitChangePassword() {
+      const currEl = document.querySelector('[data-id="pwdCurrentInput"]');
+      const newEl = document.querySelector('[data-id="pwdNewInput"]');
+      const confEl = document.querySelector('[data-id="pwdConfirmInput"]');
+      const msgBox = document.getElementById('pwdStatusMsg');
+      const showPwdMsg = (text, ok) => {
+        if (!msgBox) return;
+        msgBox.textContent = text;
+        msgBox.className = `p-2.5 rounded-lg text-xs font-medium ${ok ? 'bg-emerald-50 border border-emerald-200 text-emerald-800' : 'bg-red-50 border border-red-200 text-red-700'}`;
+      };
+
+      const current_password = currEl ? currEl.value : '';
+      const new_password = newEl ? newEl.value : '';
+      const confirm_password = confEl ? confEl.value : '';
+      if (!current_password || new_password.length < 8) {
+        showPwdMsg('Introduce tu contraseña actual y una nueva de al menos 8 caracteres.', false);
+        return;
+      }
+      if (new_password !== confirm_password) {
+        showPwdMsg('Las nuevas contraseñas no coinciden.', false);
+        return;
+      }
+
+      try {
+        const resp = await fetch('/api/auth/change-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ current_password, new_password })
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || 'Error actualizando contraseña');
+        if (currEl) currEl.value = '';
+        if (newEl) newEl.value = '';
+        if (confEl) confEl.value = '';
+        showPwdMsg('Contraseña actualizada correctamente.', true);
+      } catch (err) {
+        showPwdMsg(err.message, false);
+      }
     }
 
     function toggleRegisterRoleHints() {

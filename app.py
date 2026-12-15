@@ -22,7 +22,13 @@ from fastapi.middleware.cors import CORSMiddleware
 import pymupdf
 from pdf_utils import copy_pdf
 from artifact_retention import cleanup_expired_artifacts, artifact_storage_bytes
-from upload_security import validate_pdf_filename, discard_failed_upload, save_bounded_upload, read_bounded_upload
+from upload_security import (
+    validate_pdf_filename,
+    sanitize_download_filename,
+    discard_failed_upload,
+    save_bounded_upload,
+    read_bounded_upload,
+)
 from manual_content import MANUAL_SOURCE, MANUAL_EDITION, MANUAL_UPDATED, MANUAL_TITLE, render_manual_page
 
 from preflight_engine import IntelliPrintEngine
@@ -136,6 +142,7 @@ from auth_manager import (
     register_user,
     list_users,
     update_user_access,
+    change_user_password,
     user_has_permission,
     create_user_session,
     get_user_from_session,
@@ -144,6 +151,7 @@ from auth_manager import (
     get_client_approval_by_token,
     submit_client_decision,
     get_db_status,
+    is_demo_mode_enabled,
 )
 from db_store import restore_cloud_job_snapshot, save_cloud_job_snapshot
 from fp_classroom import (
@@ -358,15 +366,20 @@ app = FastAPI(
     version="1.2.0"
 )
 
+_raw_cors_origins = [
+    o.strip() for o in os.environ.get("INTELLIPRINT_CORS_ORIGINS", "").split(",") if o.strip()
+]
+
+app.add_middleware(RequestLimitsMiddleware)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_raw_cors_origins,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-app.add_middleware(RequestLimitsMiddleware)
 
 engine = IntelliPrintEngine()
 
@@ -439,8 +452,9 @@ def get_profiles():
 
 
 @app.post("/api/profiles/custom")
-def create_profile_endpoint(payload: dict):
+def create_profile_endpoint(request: Request, payload: dict):
     """Crea un nuevo perfil personalizado de preflight."""
+    _require_optional_permission(request, "manage_profiles")
     try:
         new_p = create_custom_profile(payload)
     except (ValueError, TypeError, AttributeError) as exc:
@@ -449,8 +463,9 @@ def create_profile_endpoint(payload: dict):
 
 
 @app.put("/api/profiles/custom/{profile_id}")
-def update_profile_endpoint(profile_id: str, payload: dict):
+def update_profile_endpoint(request: Request, profile_id: str, payload: dict):
     """Actualiza un perfil personalizado de preflight."""
+    _require_optional_permission(request, "manage_profiles")
     try:
         updated = update_custom_profile(profile_id, payload)
     except (ValueError, TypeError, AttributeError) as exc:
@@ -461,8 +476,9 @@ def update_profile_endpoint(profile_id: str, payload: dict):
 
 
 @app.delete("/api/profiles/custom/{profile_id}")
-def delete_profile_endpoint(profile_id: str):
+def delete_profile_endpoint(request: Request, profile_id: str):
     """Elimina un perfil personalizado de preflight."""
+    _require_optional_permission(request, "manage_profiles")
     ok = delete_custom_profile(profile_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Perfil no encontrado o no se puede eliminar.")
@@ -477,8 +493,9 @@ def export_profiles_endpoint():
 
 
 @app.post("/api/profiles/import")
-def import_profiles_endpoint(payload: dict):
+def import_profiles_endpoint(request: Request, payload: dict):
     """Importa perfiles personalizados desde un JSON."""
+    _require_optional_permission(request, "manage_profiles")
     try:
         return import_custom_profiles(payload.get("custom_profiles", []))
     except ValueError as exc:
@@ -666,12 +683,13 @@ def release_production(
     if decision not in ("approved", "approved_with_warnings", "rejected"):
         raise HTTPException(status_code=422, detail="Decisión no válida: usa approved, approved_with_warnings o rejected.")
     is_approved = decision in ("approved", "approved_with_warnings")
+    # En entorno con sesión iniciada (o INTELLIPRINT_REQUIRE_AUTH=true) validar rol con permiso
+    auth_user = _require_optional_permission(request, "release_production")
     job_json_path = get_job_json_path(job_id)
     if not job_json_path.exists():
         raise HTTPException(status_code=404, detail="Trabajo no encontrado.")
 
     # Si hay sesión de usuario autenticado, su identidad y rol firman oficialmente
-    auth_user = get_authenticated_user(request)
     if auth_user:
         effective_operator = auth_user["full_name"]
         auth_username = auth_user["username"]
@@ -851,8 +869,9 @@ def storage_status():
 
 
 @app.post("/api/cleanup-now")
-def cleanup_now():
+def cleanup_now(request: Request):
     """Fuerza la limpieza inmediata de jobs antiguos."""
+    _require_optional_permission(request, "control_hotfolder")
     result = _cleanup_old_jobs()
     return {
         "status": "ok",
@@ -870,17 +889,20 @@ def cleanup_now():
 
 @app.get("/api/jobs")
 def list_jobs_endpoint(
+    request: Request,
     q: Optional[str] = Query(None, description="Búsqueda por texto (nombre, ID, perfil, operador)"),
     status: Optional[str] = Query("all", description="Filtro de estado: all, approved, rejected, pending, errors"),
     limit: int = Query(50, ge=1, le=200, description="Límite de resultados"),
 ):
     """Búsqueda y listado filtrado de trabajos almacenados con estado de caducidad."""
+    _require_optional_permission(request, "view_job")
     return list_managed_jobs(JOBS_DIR, query=q, status_filter=status, limit=limit, ttl_hours=JOB_TTL_HOURS)
 
 
 @app.get("/api/jobs/{job_id}/expiration")
-def get_job_expiration_endpoint(job_id: str):
+def get_job_expiration_endpoint(request: Request, job_id: str):
     """Devuelve los datos de caducidad y tiempo restante de retención (24 h)."""
+    _require_optional_permission(request, "view_job")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -891,8 +913,9 @@ def get_job_expiration_endpoint(job_id: str):
 
 
 @app.get("/api/jobs/{job_id}/load")
-def load_job_endpoint(job_id: str):
+def load_job_endpoint(request: Request, job_id: str):
     """Recupera y rehidrata completamente un trabajo para su carga inmediata en la interfaz."""
+    _require_optional_permission(request, "view_job")
     safe_id = safe_job_id(job_id)
     try:
         return get_job_data_for_recovery(safe_id, JOBS_DIR, ttl_hours=JOB_TTL_HOURS)
@@ -902,15 +925,17 @@ def load_job_endpoint(job_id: str):
 
 @app.get("/api/jobs/{job_id}/production-package")
 @app.get("/api/production-package/{job_id}")
-def download_production_package_endpoint(job_id: str):
+def download_production_package_endpoint(request: Request, job_id: str):
     """Descarga el paquete completo de producción (.zip) con PDF final, certificados, informes, CIP3 e historial."""
+    _require_optional_permission(request, "view_job")
     safe_id = safe_job_id(job_id)
     try:
         zip_bytes, zip_filename = build_production_package(safe_id, JOBS_DIR, upload_dir=UPLOAD_DIR, engine=engine)
+        safe_zip_name = sanitize_download_filename(zip_filename, f"IntelliPrint_Package_{safe_id}.zip")
         return Response(
             content=zip_bytes,
             media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="{zip_filename}"'},
+            headers={"Content-Disposition": f'attachment; filename="{safe_zip_name}"'},
         )
     except JobManagerError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -1175,6 +1200,26 @@ def _require_auth(request: Request) -> Dict[str, Any]:
     return user
 
 
+def is_auth_required() -> bool:
+    """Devuelve True cuando el despliegue exige sesión autenticada para acciones sensibles."""
+    return os.environ.get("INTELLIPRINT_REQUIRE_AUTH", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _require_optional_permission(request: Request, permission: str) -> Optional[Dict[str, Any]]:
+    """Enforce RBAC whenever a session is active, or strictly if INTELLIPRINT_REQUIRE_AUTH=true."""
+    user = get_authenticated_user(request)
+    if not user:
+        if is_auth_required():
+            raise HTTPException(status_code=401, detail="Debes iniciar sesión para realizar esta operación.")
+        return None
+    if not user_has_permission(user, permission):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Tu rol ({user.get('role')}) no tiene permiso para esta operación ({permission}).",
+        )
+    return user
+
+
 def _require_permission(request: Request, permission: str) -> Dict[str, Any]:
     user = _require_auth(request)
     if not user_has_permission(user, permission):
@@ -1213,6 +1258,7 @@ def auth_login_endpoint(request: Request, response: Response, body: dict = Body(
         key="intelliprint_session",
         value=session_id,
         httponly=True,
+        secure=(request.url.scheme == "https"),
         samesite="lax",
         max_age=86400,  # 24h
         path="/",
@@ -1271,6 +1317,7 @@ def auth_register_endpoint(request: Request, response: Response, body: dict = Bo
             key="intelliprint_session",
             value=session_id,
             httponly=True,
+            secure=(request.url.scheme == "https"),
             samesite="lax",
             max_age=86400,
             path="/",
@@ -1304,17 +1351,59 @@ def auth_logout_endpoint(request: Request, response: Response):
     return {"status": "ok"}
 
 
+@app.post("/api/auth/change-password")
+def auth_change_password_endpoint(request: Request, response: Response, body: dict = Body(default={})):
+    """Permite al usuario autenticado cambiar su propia contraseña de acceso."""
+    user = _require_auth(request)
+    current_password = body.get("current_password") or ""
+    new_password = body.get("new_password") or ""
+    try:
+        change_user_password(
+            user_id=user["id"],
+            current_password=current_password,
+            new_password=new_password,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    new_session_id = create_user_session(user["id"], single_session=True)
+    response.set_cookie(
+        key="intelliprint_session",
+        value=new_session_id,
+        httponly=True,
+        secure=(request.url.scheme == "https"),
+        samesite="lax",
+        max_age=86400,
+        path="/",
+    )
+    return {"status": "ok", "message": "Contraseña actualizada correctamente."}
+
+
 @app.get("/api/auth/me")
 def auth_me_endpoint(request: Request):
     """Devuelve los datos del usuario autenticado actual, permisos RBAC y estado BD."""
     user = get_authenticated_user(request)
     db_st = get_db_status()
+    demo_mode = is_demo_mode_enabled()
+    auth_req = is_auth_required()
     if not user:
-        return {"authenticated": False, "user": None, "db_status": db_st}
+        return {
+            "authenticated": False,
+            "user": None,
+            "db_status": db_st,
+            "demo_mode": demo_mode,
+            "auth_required": auth_req,
+        }
     return {
         "authenticated": True,
         "user": user,
         "db_status": db_st,
+        "demo_mode": demo_mode,
+        "auth_required": auth_req,
     }
 
 
@@ -1328,7 +1417,7 @@ def admin_list_users_endpoint(request: Request):
 @app.post("/api/admin/users/{user_id}/access")
 def admin_update_user_access_endpoint(user_id: int, request: Request, body: dict = Body(default={})):
     """Aprueba solicitudes de rol, cambia roles o activa/desactiva cuentas."""
-    _require_permission(request, "manage_users")
+    actor = _require_permission(request, "manage_users")
     role = body.get("role")
     is_active = body.get("is_active")
     approval_status = body.get("approval_status")
@@ -1338,8 +1427,11 @@ def admin_update_user_access_endpoint(user_id: int, request: Request, body: dict
             role=role,
             is_active=is_active,
             approval_status=approval_status,
+            actor_role=actor.get("role"),
         )
         return {"status": "ok", "user": updated}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
@@ -1658,6 +1750,7 @@ def fp_student_submit_endpoint(request: Request, body: dict = Body(default={})):
 @app.post("/api/client-approval/create/{job_id}")
 def create_client_approval_endpoint(job_id: str, request: Request):
     """Genera un enlace y token protegido para enviar al cliente para Visto Bueno."""
+    _require_optional_permission(request, "share_client_approval")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
@@ -1745,8 +1838,9 @@ def client_approval_view_endpoint(token: str):
         job_data = json.load(f)
 
     meta = job_data.get("job_meta", {})
-    orig_filename = meta.get("filename", "documento.pdf")
-    filename = html.escape(orig_filename)
+    raw_orig_filename = str(meta.get("filename", "documento.pdf"))
+    orig_filename = sanitize_download_filename(raw_orig_filename, "documento.pdf")
+    filename = html.escape(raw_orig_filename, quote=True)
 
     pdf_p = get_latest_cumulative_pdf(meta)
     if not pdf_p or not os.path.exists(pdf_p):
@@ -1769,11 +1863,13 @@ def client_approval_view_endpoint(token: str):
 
     fixes_history = meta.get("applied_fixes_history", [])
     has_fixes = bool(fixes_history or meta.get("last_fixed_pdf_path"))
-    current_sha = meta.get("current_sha256") or meta.get("sha256") or ""
-    v_tag = current_sha[:8] if current_sha else str(int(time.time()))
+    current_sha = html.escape(str(meta.get("current_sha256") or meta.get("sha256") or ""), quote=True)
+    v_tag = html.escape(current_sha[:8] if current_sha else str(int(time.time())), quote=True)
+    escaped_token = html.escape(token, quote=True)
 
     stem = Path(orig_filename).stem
-    download_filename = f"{stem}_produccion_corregido.pdf" if has_fixes else f"IntelliPrint_{orig_filename}"
+    raw_download_filename = f"{stem}_produccion_corregido.pdf" if has_fixes else f"IntelliPrint_{orig_filename}"
+    download_filename = html.escape(sanitize_download_filename(raw_download_filename, "produccion.pdf"), quote=True)
 
     profile_id = meta.get("profile_id") or job_data.get("job_summary", {}).get("profile_id", "OFFSET_300")
     color_family = job_data.get("job_summary", {}).get("required_color_family")
@@ -1851,7 +1947,7 @@ def client_approval_view_endpoint(token: str):
           </h3>
           <p class="text-xs text-slate-500">{form_desc}</p>
 
-          <form id="approvalForm" onsubmit="submitApproval(event)" class="space-y-4">
+          <form id="approvalForm" onsubmit="event.preventDefault();" class="space-y-4">
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label class="block text-xs font-bold text-slate-700 mb-1">Nombre y Apellidos / Empresa: *</label>
@@ -1915,7 +2011,7 @@ def client_approval_view_endpoint(token: str):
         </div>
       </div>
       <div class="text-right text-xs text-slate-400 hidden sm:block">
-        <span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono">Token: {token[:12]}...</span>
+        <span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-mono">Token: {escaped_token[:12]}...</span>
       </div>
     </div>
   </header>
@@ -1975,7 +2071,7 @@ def client_approval_view_endpoint(token: str):
       if (!confirm(`¿Confirmas que deseas ${{actionText}}?`)) return;
 
       try {{
-        const resp = await fetch('/api/client-approval/submit/{token}', {{
+        const resp = await fetch('/api/client-approval/submit/{escaped_token}', {{
           method: 'POST',
           headers: {{ 'Content-Type': 'application/json' }},
           body: JSON.stringify({{
@@ -2058,6 +2154,10 @@ def submit_client_approval_decision_endpoint(token: str, request: Request, body:
                 json.dump(job_data, f, ensure_ascii=False, indent=2)
 
         return {"status": "ok", "result": result}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Error registrando aprobación: {exc}")
 
@@ -2191,10 +2291,13 @@ def download_pdf_file(job_id: str):
     if not pdf_p or not os.path.exists(pdf_p):
         raise HTTPException(status_code=404, detail="Archivo PDF no encontrado en el servidor.")
 
-    orig_filename = meta.get("filename", "documento.pdf")
+    orig_filename = sanitize_download_filename(meta.get("filename", "documento.pdf"), "documento.pdf")
     stem = Path(orig_filename).stem
     has_fixes = bool(meta.get("applied_fixes_history") or meta.get("last_fixed_pdf_path"))
-    out_filename = f"{stem}_produccion_corregido.pdf" if has_fixes else f"IntelliPrint_{orig_filename}"
+    out_filename = sanitize_download_filename(
+        f"{stem}_produccion_corregido.pdf" if has_fixes else f"IntelliPrint_{orig_filename}",
+        "documento.pdf",
+    )
 
     return FileResponse(
         path=pdf_p,
@@ -4420,20 +4523,23 @@ def _navigate_history(job_id: str, operation: str, version_id: str = None):
 
 
 @app.post("/api/history/{job_id}/undo")
-def undo_job_version_endpoint(job_id: str):
+def undo_job_version_endpoint(request: Request, job_id: str):
     """Deshace la última corrección y vuelve a la versión previa."""
+    _require_optional_permission(request, "apply_fixes")
     return _navigate_history(job_id, operation="undo")
 
 
 @app.post("/api/history/{job_id}/redo")
-def redo_job_version_endpoint(job_id: str):
+def redo_job_version_endpoint(request: Request, job_id: str):
     """Rehace la corrección deshecha."""
+    _require_optional_permission(request, "apply_fixes")
     return _navigate_history(job_id, operation="redo")
 
 
 @app.post("/api/history/{job_id}/restore/{version_id}")
-def restore_job_version_endpoint(job_id: str, version_id: str):
+def restore_job_version_endpoint(request: Request, job_id: str, version_id: str):
     """Restaura cualquier versión histórica del PDF y re-evalúa el perfil."""
+    _require_optional_permission(request, "apply_fixes")
     return _navigate_history(job_id, operation="restore", version_id=version_id)
 
 
@@ -5126,22 +5232,25 @@ def hotfolder_status_endpoint():
 
 
 @app.post("/api/hotfolder/start")
-def hotfolder_start_endpoint():
+def hotfolder_start_endpoint(request: Request):
     """Inicia el demonio de vigilancia de hotfolder/in/."""
+    _require_optional_permission(request, "control_hotfolder")
     hotfolder_service.start()
     return {"status": "success", "message": "Servicio de Carpeta Caliente iniciado.", "running": True}
 
 
 @app.post("/api/hotfolder/stop")
-def hotfolder_stop_endpoint():
+def hotfolder_stop_endpoint(request: Request):
     """Detiene el demonio de vigilancia de hotfolder/in/."""
+    _require_optional_permission(request, "control_hotfolder")
     hotfolder_service.stop()
     return {"status": "success", "message": "Servicio de Carpeta Caliente detenido.", "running": False}
 
 
 @app.post("/api/hotfolder/process-now")
-def hotfolder_process_now_endpoint():
+def hotfolder_process_now_endpoint(request: Request):
     """Fuerza el procesamiento inmediato de todos los PDFs presentes en hotfolder/in/."""
+    _require_optional_permission(request, "control_hotfolder")
     in_files = sorted(list(IN_DIR.glob("*.pdf")), key=lambda p: p.stat().st_mtime)
     processed = []
     for f in in_files:
@@ -5152,8 +5261,9 @@ def hotfolder_process_now_endpoint():
 
 
 @app.get("/api/hotfolder/download-all/{category}")
-def hotfolder_download_all_endpoint(category: str):
+def hotfolder_download_all_endpoint(request: Request, category: str):
     """Descarga como ZIP todos los archivos de aprobados o rechazados."""
+    _require_optional_permission(request, "control_hotfolder")
     if category not in ("approved", "rejected"):
         raise HTTPException(status_code=422, detail="Categoría de hotfolder no válida.")
     target_dir = APPROVED_DIR if category == "approved" else REJECTED_DIR
