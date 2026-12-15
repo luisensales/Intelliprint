@@ -98,9 +98,9 @@ El perfil de preflight establece las condiciones que se comprueban. El perfil IC
 
 ### Límites que conviene conocer antes de empezar
 
-La aplicación comprueba las reglas que tiene implementadas; no sustituye una validación completa de cualquier variante PDF/X, una prueba contractual de color ni una verificación certificada de códigos. La estimación TAC combina las muestras de imágenes CMYK con una composición de página hasta 72 ppp y resolución de render limitada. Un detalle vectorial muy pequeño o un comportamiento específico del RIP requiere comprobación adicional.
+La aplicación comprueba las reglas que tiene implementadas; no sustituye una validación completa de cualquier variante PDF/X, una prueba contractual de color ni una verificación certificada de códigos. La estimación TAC combina las muestras de imágenes CMYK con una composición del área imprimible (`BleedBox`/`TrimBox`, excluyendo marcas de registro exteriores) hasta 72 ppp y resolución de render limitada. Un detalle vectorial muy pequeño o un comportamiento específico del RIP requiere comprobación adicional.
 
-La conversión automática RGB a CMYK trabaja sobre imágenes embebidas. No es una conversión general de todos los textos, vectores, patrones y transparencias del documento. El limitador TAC modifica imágenes CMYK y conserva el canal K; una cobertura excesiva que proceda de otros objetos puede seguir apareciendo en el informe. Estas limitaciones explican por qué una acción puede completarse y quedar todavía un dictamen «NO CUMPLE».
+El botón general **Convertir a CMYK** permite convertir tanto imágenes embebidas como textos y trazados vectoriales RGB (pasando negros y grises neutros a `100 % K`). El limitador TAC actúa por defecto sobre imágenes CMYK conservando K, y ofrece una segunda acción contextual para limitar también vectores y degradados CMYK cuando persiste exceso (aplicada de forma conjunta dentro de **Taller en 1 Clic**). Para proteger la memoria en despliegues compartidos, las operaciones pesadas de PDF se ejecutan ordenadamente de una en una en una cola de hasta 5 peticiones y hasta **60 segundos** de espera antes de devolver aviso de servidor ocupado (`429`).
 
 ## 2 Acceso y navegación de la interfaz
 
@@ -196,7 +196,7 @@ No se establece aquí un tamaño máximo universal: la viabilidad depende de las
 | Packaging y Cartoncillo | 300 ppp; 5 mm; TAC máximo 300 %. | CMYK; filete 0,25 pt; seguridad 4 mm; admite directas; exige fuentes incrustadas. |
 | Gran Formato y Cartelería | 150 ppp; 5 mm; TAC máximo 320 %. | CMYK; filete 0,35 pt; seguridad 5 mm; admite directas; exige fuentes incrustadas. |
 
-Estos valores son los perfiles incluidos en la aplicación, no una receta válida para todas las prensas o soportes. Acuerda con el taller el ICC, la cobertura, la resolución y la geometría reales. El sangrado se comprueba analizando las zonas de corte mediante detección de contenido en los bordes: si el diseño tiene fondo blanco limpio y ningún elemento cromático o gráfico toca los márgenes, el motor no exige sangre innecesariamente.
+Estos valores son los perfiles incluidos en la aplicación, no una receta válida para todas las prensas o soportes. Acuerda con el taller el ICC, la cobertura, la resolución y la geometría reales. El sangrado se comprueba analizando las zonas de corte mediante detección de contenido en los bordes (incluyendo imágenes, fondos vectoriales y filetes o trazos no blancos pegados al `TrimBox`): si el diseño tiene fondo blanco limpio y ningún elemento toca los márgenes, el motor no exige sangre innecesariamente. Además, en perfiles de imprenta que requieren sangrado, la ausencia de pautas de corte exteriores al `TrimBox` se marca como error bloqueante (`ERROR`).
 
 La zona de seguridad guardada en un perfil sirve de referencia de configuración. El inspector **Margen & Lomo** dispone de sus propios campos de corte y medianil: comprueba y ajusta allí los valores que quieras inspeccionar. No supongas que cambiar un perfil mueve textos o aplica automáticamente ese margen en el diseño.
 
@@ -276,10 +276,10 @@ Cuando un hallazgo dispone del botón **Ver en PDF**, al pulsarlo se abre el **V
 | OutputIntent ausente o incompatible | Declarar un ICC válido para el destino y comprobar el color de los objetos. |
 | Sangrado insuficiente | Revisar cajas y contenido real. Expandir cajas no dibuja automáticamente la parte que falta. |
 | Blanco en sobreimpresión | Revisar la reserva o el texto blanco y la herramienta de sobreimpresión. Puede desaparecer en plancha. |
-| Negro enriquecido pequeño o negro en calado | Examinar el tamaño, los canales y la sobreimpresión del texto. |
+| Negro enriquecido pequeño o negro en calado | Examinar el tamaño, los canales y la sobreimpresión del texto. Los textos `100 % K` sobre fondo blanco (`0 %` de tinta CMYK bajo los glifos) no generan aviso de calado. |
 | Barniz o tinta técnica en calado | Confirmar el acabado y aplicar sobreimpresión técnica cuando corresponda. |
 | Filete demasiado fino | Comparar con el umbral del perfil; engrosar y revisar detalle, códigos y tramas. |
-| Exceso de TAC | Identificar si procede de imágenes o de otros objetos. El limitador de imágenes puede no resolver toda la página. |
+| Exceso de TAC | Identificar si procede de imágenes o de vectores/degradados CMYK. Tras limitar imágenes, si queda exceso vectorial aparece el botón **Limitar vectores CMYK**. |
 | Tinta directa no admitida | Revisar el destino y convertir únicamente las tintas que deban ser cuatricromía. |
 
 Los contadores pueden representar imágenes, operaciones de texto u objetos, según la regla. No deben leerse automáticamente como un número de palabras, glifos, planchas o páginas defectuosas. La severidad de una incidencia puede depender del perfil y de sus umbrales.
@@ -322,18 +322,17 @@ Pulsa **Convertir a CMYK** para desplegar el panel cuando el PDF contiene imáge
 <!-- ui-values: sepTacLimitSelect=240,280,300,320,340 -->
 <!-- ui-values: sepViewMode=color,grayscale -->
 
-El visor ayuda a comprobar qué ocurre al activar o desactivar canales y cómo cambia la apariencia simulada. Trabaja sobre el documento disponible del trabajo, incluida su versión corregida cuando existe. Es una previsualización rasterizada; no es una prueba contractual ni una medida de densidad tomada en una prensa.
+El visor ayuda a comprobar qué ocurre al activar o desactivar canales y cómo cambia la apariencia simulada. Trabaja sobre el documento disponible del trabajo, incluida su versión corregida cuando existe, escalando automáticamente también los documentos pequeños para aprovechar todo el lienzo de trabajo. Es una previsualización rasterizada; no es una prueba contractual ni una medida de densidad tomada en una prensa.
 
 | Control | Opciones y uso |
 | --- | --- |
 | Página | Escribe un número válido o usa las flechas anterior y siguiente. La numeración visible comienza en 1. |
 | Perfil de simulación | Según selección inicial, PSO Uncoated v3 FOGRA52, PSO Coated v3 FOGRA51, ISO Coated v2 300 % FOGRA39 o ISO Coated v2 ECI. Cambia la simulación visual, no convierte el archivo. |
-| Cian Magenta Amarillo Negro | Cuatro casillas inicialmente activadas. Desactiva una para examinar la contribución de esa plancha. |
-| Tintas directas | Casillas generadas para las tintas detectadas. Sirven para estudiar la previsualización; apagarlas no elimina la separación del PDF descargado. |
+| Cian Magenta Amarillo Negro | Cuatro casillas inicialmente activadas. Desactiva una o varias (incluso todas) para examinar la contribución restante o aislar únicamente las tintas planas activas. |
+| Tintas directas | Casillas generadas para las tintas detectadas. Si desactivas las cuatro placas CMYK dejando marcada una tinta plana (p. ej. Pantone), esta sigue mostrándose en color; apagarlas no elimina la separación del PDF descargado. |
 | Todas CMYK | Activa los cuatro canales de proceso. |
 | Sin Negro CMY | Desactiva K. Ayuda a localizar contribuciones CMY y a revisar un supuesto negro puro. |
-| Solo Plancha K | Aísla el canal negro. Resulta útil para textos y códigos. |
-| Solo Cian | Aísla C para inspeccionar esa contribución. Para M o Y, usa las casillas. |
+| Solo Plancha K | Aísla el canal negro y desactiva las tintas planas en la vista previa. Resulta útil para textos y códigos. |
 | Mapa de Calor TAC y Límite | Activa la superposición de alerta sobre zonas cuyo TAC excede el límite elegido (`240 %`, `280 %`, `300 %`, `320 %` o `340 %`), mostrando el exceso moderado en ámbar y el severo (`+30 %`) en rojo neón, junto con el pico máximo y el porcentaje de área afectada. |
 | Guías de Cajas PDF | Superpone líneas discontinuas en verde (`TrimBox`), rojo-naranja (`BleedBox`) y azul (`MediaBox`) con sus dimensiones reales en milímetros. |
 | Modo de vista | Simulación Color o Película RIP Gris. La vista en gris de una sola plancha representa su intensidad de tinta. No genera una película certificada de producción. |
@@ -466,11 +465,11 @@ Si el PDF ya contiene marcas, evita duplicarlas sin motivo. El motor de imposici
 
 ### Limitar TAC
 
-**Limitar TAC** reduce la suma de C, M e Y de las imágenes CMYK que superen el límite, conservando K. El límite se toma del contexto del perfil cuando se usa el control correspondiente; un valor nominal de 300 % en un texto de ayuda no debe sustituir la comprobación del destino real.
+**Limitar TAC** reduce primero la suma de C, M e Y de las imágenes CMYK que superen el límite, conservando K. Si tras esa operación persiste un exceso procedente de rellenos, trazados vectoriales o degradados CMYK, la tarjeta de incidencia muestra el resumen aplicado y habilita el botón **Limitar vectores CMYK** para acotar también esos objetos al límite del perfil. El límite se toma del contexto del perfil cuando se usa el control correspondiente; un valor nominal de 300 % en un texto de ayuda no debe sustituir la comprobación del destino real.
 
-El limitador admite límites entre 100 y 400 %. No es una conversión integral de color a un perfil con un GCR o UCR específico de la imprenta. Puede cambiar el equilibrio visual de una imagen y no corrige automáticamente cualquier relleno vectorial, transparencia, tinta directa o acumulación de objetos. Si el nuevo informe sigue indicando exceso, identifica su origen en el diseño.
+El limitador admite límites entre 100 y 400 %. No es una conversión integral de color a un perfil con un GCR o UCR específico de la imprenta. Puede cambiar el equilibrio visual de una imagen y una transparencia o superposición compleja de tintas directas puede seguir requiriendo revisión en el original o en el RIP. Si el nuevo informe sigue indicando exceso, identifica su origen en el diseño.
 
-La medición TAC posterior es estimada. Utiliza los resultados como diagnóstico y confirma los casos críticos en el RIP. Un campo sin medición debe mostrarse y tratarse como no medido, no como un valor favorable por defecto.
+La medición TAC posterior es estimada y se recorta al área imprimible (`BleedBox`/`TrimBox`) para no penalizar marcas de registro exteriores al 400 %. Utiliza los resultados como diagnóstico y confirma los casos críticos en el RIP. Un campo sin medición debe mostrarse y tratarse como no medido, no como un valor favorable por defecto.
 
 ### Opciones de Taller en 1 Clic
 
@@ -489,7 +488,7 @@ Este panel corrige **un trabajo**, con sus opciones seleccionadas. No es la cola
 | Textos y vectores RGB a CMYK / 100 % K | Activada en perfiles CMYK | Convierte texto/vector negro o gris neutro RGB a negro 100 % K puro (con sobreimpresión en textos negros) y cromáticos RGB a CMYK vía ICC. |
 | Tintas planas a CMYK | Desactivada | Descomposición de tintas comerciales tratables preservando las técnicas identificadas. |
 | OutputIntent ICC | Activada | Declaración ICC de destino del flujo. Revisar cuál queda informado en el resultado. |
-| Limitación TAC | Activada | Limitación de imágenes CMYK según el perfil. No garantiza que desaparezca cualquier exceso vectorial. |
+| Limitación TAC | Activada | Limitación de imágenes, vectores y degradados CMYK al máximo del perfil. Las superposiciones con transparencias o tintas directas requieren revisión adicional. |
 | Pautas de corte y registro | Activada en perfiles CMYK de imprenta | Marcas fuera de la sangre, conservando el tamaño de corte. Desactivar si el destino no requiere marcas en la pieza individual. |
 
 Al abrir el taller por primera vez para un trabajo de imprenta se proponen la extensión del fondo y las pautas. En un perfil RGB de pantalla se dejan desmarcadas y el flujo no añade marcas de imprenta. Puedes desmarcar cualquiera de las opciones propuestas; al volver a abrir el panel del mismo trabajo se conserva tu elección. Para otro trabajo se vuelven a proponer las opciones de su perfil.
@@ -506,28 +505,28 @@ El flujo sigue un orden de correcciones; no ejecuta necesariamente las casillas 
 <!-- ui-values: name:impMode=step_and_repeat,booklet -->
 <!-- ui-values: impSheetSize=SRA3,500x700,A3,A4,B3,SRA4 -->
 <!-- ui-values: impOrientation=auto,landscape,portrait -->
-<!-- ui-values: impGapXSelect=4.0,0.0,2.0,3.0,5.0,6.0,8.0,10.0 -->
-<!-- ui-values: impGapYSelect=4.0,0.0,2.0,3.0,5.0,6.0,8.0,10.0 -->
-<!-- ui-values: impBleedSelect=2.0,3.0,0.0 -->
+<!-- ui-values: impGapXSelect=0.0,2.0,3.0,4.0,5.0,6.0,8.0,10.0 -->
+<!-- ui-values: impGapYSelect=0.0,2.0,3.0,4.0,5.0,6.0,8.0,10.0 -->
+<!-- ui-values: impBleedSelect=3.0,2.0,0.0 -->
 
 Abre **Imposición Pliego** después de revisar el PDF. La imposición prepara otro archivo de pliegos; no sustituye la edición del diseño. Observa la cuadrícula calculada, tamaño de pose, orientación, número de pliegos y avisos antes de generar.
 
 | Control | Opciones disponibles |
 | --- | --- |
-| Modo | Paso y repetición o Cuadernillo grapado. El primero es el inicial. Una sola página se repite; un documento de varias páginas se distribuye según el plan. |
+| Modo | Paso y repetición o Cuadernillo grapado. El primero es el inicial. Una sola página se repite; un PDF de 2 páginas (p. ej. tarjeta anverso/reverso) genera dos pliegos completos (**Blanco · Cara A** con todas las páginas 1 y **Retiración · Cara B** con todas las páginas 2); un documento de más páginas se distribuye en secuencia según el plan. |
 | Formato de pliego | SRA3 320 × 450 mm inicial; 500 × 700 mm B2 Offset; A3 297 × 420 mm; A4 210 × 297 mm; B3 350 × 500 mm; SRA4 225 × 320 mm. |
 | Orientación de pliego | Auto Máximo poses inicial; Horizontal Apaisado; Vertical. Auto busca aprovechamiento, no conoce las restricciones reales de pinza o fibra de la máquina. |
-| Calle horizontal X | 0, 2, 3, 4, 5, 6, 8 o 10 mm. Inicial 4. Separa columnas. |
-| Calle vertical Y | Los mismos valores, independiente de X. Inicial 4. Separa filas. |
-| Sangrado por pose | 2 mm inicial; 3 mm estándar; 0 mm corte neto. Seleccionar 3 no crea contenido que falte en el PDF de origen. |
+| Calle horizontal X | 0, 2, 3, 4, 5, 6, 8 o 10 mm. Inicial 0 mm (corte compartido). Separa columnas. |
+| Calle vertical Y | Los mismos valores, independiente de X. Inicial 0 mm (corte compartido). Separa filas. |
+| Sangrado por pose | 3 mm estándar inicial; 2 mm; 0 mm corte neto. Seleccionar 3 no crea contenido que falte en el PDF de origen. |
 | Marcas de corte | Activadas inicialmente. Generan referencias de corte en el pliego. |
 | Cruces de registro | Activadas inicialmente. Añaden referencias para el registro de impresión. |
 | Tira o barra de control | Activada inicialmente. Añade el elemento de control de color previsto. |
 | Slug o información | Activado inicialmente. Añade información exterior del trabajo y los elementos asociados del generador. |
 
-Una calle de 0 mm es corte compartido y exige que la producción lo permita. No la elijas solo para obtener una pose más si puede aparecer contaminación entre piezas o faltar espacio para el sangrado. X e Y permiten calles diferentes para adaptar el corte; ninguna de las dos configura físicamente una guillotina.
+Una calle de 0 mm es corte compartido (valor por defecto en Paso y Repetición) y exige que la guillotina y el diseño sin sangrado conflictivo lo permitan. Añade calles de 2–4 mm o más si la pieza lleva sangre alrededor y necesita doble corte entre poses. X e Y permiten calles diferentes para adaptar el corte; ninguna de las dos configura físicamente una guillotina.
 
-La vista previa se recalcula al cambiar parámetros. **Generar Pliego PDF** crea el archivo descargable con esos valores. Consulta después el número de páginas del resultado, las marcas, los bordes y el orden real. Si cambias opciones tras generar, vuelve a generar antes de descargar el resultado definitivo; una vista previa nueva no reescribe por sí sola un PDF ya generado.
+La vista previa se recalcula al cambiar parámetros y dispone de botones de cara/pliego (**Blanco · Cara A** / **Retiración · Cara B** o selector de página) con caché rápida para alternar caras al instante. **Generar Pliego PDF** crea el archivo descargable con esos valores. Consulta después el número de páginas del resultado, las marcas, los bordes y el orden real. Si cambias opciones tras generar, vuelve a generar antes de descargar el resultado definitivo; una vista previa nueva no reescribe por sí sola un PDF ya generado.
 
 ### Cuadernillo y geometrías de origen
 
@@ -663,7 +662,7 @@ El módulo docente de IntelliPrint (**Panel Docente** en la cabecera o **Entrega
 2. **Matriculación ágil del alumnado:** El profesor comunica el código al grupo. Durante el registro individual en la aplicación o desde la pestaña **Mis Prácticas (Alumno)**, el estudiante introduce dicho código en la casilla correspondiente, quedando matriculado al instante en el grupo de su profesor.
 3. **Publicación, Modo Examen y tarjetas interactivas de práctica:** El docente puede asignar ejercicios vinculados a cualquiera de los 20 retos formativos del catálogo, subir sus propios PDFs con errores mediante **Retos Propios del Docente (Plantillas PDF Reutilizables)** (**Subir y Publicar Reto Docente**) para reutilizarlos en cualquier grupo o en la categoría **Retos Docentes** del Simulador FP, o proponer prácticas libres sobre PDFs reales de imprenta. En cualquier práctica puede definir el perfil técnico objetivo y activar opcionalmente la casilla **Modo Examen (sin "Taller en 1 Clic")**, que bloquea el botón de autocorrección masiva y obliga a resolver las incidencias paso a paso. El alumnado dispone en **Mis Prácticas (Alumno)** de tarjetas interactivas con el botón **Cargar Reto y Empezar** / **Activar Práctica** y una barra superior persistente en el espacio de trabajo mientras la práctica está activa. El motor verifica automáticamente en la entrega si el estudiante trabajó paso a paso o utilizó 1-Clic.
 4. **Constructor de rúbricas ponderadas y evaluación comparativa:** Además de la rúbrica estándar por defecto, el docente cuenta en **Grupos y Prácticas** con el **Constructor de Rúbricas Ponderadas** (**Nueva Rúbrica Ponderada**) para crear criterios propios y porcentajes personalizados (%). Al recibir la entrega del alumno, el motor compara el PDF inicial con el corregido, registra la trazabilidad de acciones y propone una nota automática justificada que el docente puede ajustar antes de guardar.
-5. **Perfil competencial por 4 áreas FP, informes, CSV y administración:** Tanto el panel del alumno (**Mi Perfil Competencial FP**) como la pestaña docente **Evolución del Alumnado** desglosan el desempeño acumulado en 4 competencias técnicas (*Color, Tintas y TAC*; *Geometría, Sangrado e Imposición*; *Tipografía, Fuentes y Legibilidad*; y *PDF/X, Preflight y Calidad*), combinando entregas prácticas y cuestionarios. El docente puede descargar actas PDF individuales, exportar calificaciones en **CSV** y aprobar roles desde **Usuarios y Roles**.
+5. **Perfil competencial por 4 áreas FP, informes y CSV:** Tanto el panel del alumno (**Mi Perfil Competencial FP**) como la pestaña docente **Evolución del Alumnado** desglosan el desempeño acumulado en 4 competencias técnicas (*Color, Tintas y TAC*; *Geometría, Sangrado e Imposición*; *Tipografía, Fuentes y Legibilidad*; y *PDF/X, Preflight y Calidad*), combinando entregas prácticas y cuestionarios. El docente puede descargar actas PDF individuales y exportar calificaciones en **CSV** (la aprobación o cambio de roles desde **Usuarios y Roles** corresponde a los perfiles de Responsable de Taller o Administrador).
 
 ### Las cuatro pestañas de Alumnos FP
 
@@ -862,9 +861,9 @@ Es una consecuencia del trazado: los glifos se convierten en formas. Conserva un
 
 ### El límite TAC aplicado no elimina todos los excesos
 
-El corrector modifica imágenes CMYK y conserva K. Un relleno vectorial, una transparencia o una superposición puede seguir excediendo la referencia. Consulta el nuevo informe y revisa el origen del exceso en una herramienta que permita examinar esos objetos o en el RIP.
+El limitador por defecto modifica imágenes CMYK conservando K. Si persiste exceso procedente de rellenos, trazados o degradados CMYK, utiliza el botón **Limitar vectores CMYK** que aparece en la misma incidencia (o el lote completo en **Taller en 1 Clic**). Una transparencia compleja, sobreimpresión o tinta directa puede seguir requiriendo revisión en el origen o en el RIP.
 
-El resultado de cobertura es una estimación. Una cifra favorable en la previsualización no sustituye el tratamiento de color de producción y las comprobaciones requeridas por la imprenta.
+El resultado de cobertura es una estimación calculada sobre el área imprimible (`BleedBox`/`TrimBox`). Una cifra favorable en la previsualización no sustituye el tratamiento de color de producción y las comprobaciones requeridas por la imprenta.
 
 ### He añadido sangre y todavía aparece un borde blanco
 
@@ -906,7 +905,7 @@ Puede haberse limpiado o perdido en un reinicio del servicio. Descarga y archiva
 
 ### El análisis tarda mucho o aparece un fallo de conexión
 
-Espera si hay una operación en curso y evita lanzar varias correcciones simultáneas. Los archivos con imágenes grandes, muchas páginas o transparencias pueden necesitar más recursos. Si la página se ha recargado o el servidor se ha reiniciado, puede ser necesario cargar de nuevo el original.
+El servidor ejecuta las operaciones pesadas de PDF de una en una en una cola de hasta 5 peticiones y **60 segundos** de espera máxima para evitar desbordar la memoria. Si varias personas suben o corrigen archivos pesados exactamente a la vez, la petición espera su turno y, si supera ese límite o llena la cola, muestra el aviso de servidor ocupado (`429`) para reintentar en unos segundos. Los archivos con imágenes grandes, muchas páginas o transparencias requieren más tiempo; si el servidor se ha reiniciado, puede ser necesario cargar de nuevo el original.
 
 Conserva el mensaje y el identificador del trabajo para el administrador. Antes de reenviar un resultado al cliente, comprueba que has descargado el archivo completo y que corresponde a la última operación terminada.
 
