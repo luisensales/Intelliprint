@@ -41,6 +41,7 @@ MAX_BATCH_FILES = 10
 MAX_PDF_PAGES = 300
 MAX_IMAGE_PIXELS = 20_000_000
 UPLOAD_TIMEOUT_SEC = 30
+QUEUE_WAIT_TIMEOUT_SEC = 60
 MAX_RENDER_PIXELS = 4_000_000
 MAX_RENDER_EDGE = 4096
 MAX_PREVIEW_DPI = 200
@@ -214,7 +215,7 @@ class RequestLimitsMiddleware:
         async def acquire_processing():
             nonlocal acquired, slot_token
             if expensive:
-                acquired = await run_in_threadpool(self.active.acquire, timeout=10)
+                acquired = await run_in_threadpool(self.active.acquire, timeout=QUEUE_WAIT_TIMEOUT_SEC)
                 if not acquired:
                     return False
                 slot_token = _owns_pdf_slot.set(True)

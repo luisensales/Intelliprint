@@ -250,6 +250,9 @@ class RequestBoundaryTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(5):
             middleware.admitted.release()
 
+    def test_queue_wait_timeout_is_60_seconds(self):
+        self.assertEqual(limits.QUEUE_WAIT_TIMEOUT_SEC, 60)
+
 
 if __name__ == '__main__':
     unittest.main()
