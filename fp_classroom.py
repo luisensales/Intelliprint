@@ -292,8 +292,11 @@ def _summarize_findings(findings: List[Dict[str, Any]], summary: Dict[str, Any])
         "total_issues": critical + warnings,
         "categories": categories,
         "items": items[:25],
-        "page_count": summary.get("page_count", 1) if isinstance(summary, dict) else 1,
-        "tac_max": summary.get("max_tac") if isinstance(summary, dict) else None,
+        "page_count": (summary.get("pages") or summary.get("page_count") or 1) if isinstance(summary, dict) else 1,
+        "tac_max": (
+            (summary.get("max_tac") if summary.get("max_tac") is not None else (summary.get("tac_measurement") or {}).get("peak_percent"))
+            if isinstance(summary, dict) else None
+        ),
         "color_spaces": summary.get("color_spaces", []) if isinstance(summary, dict) else [],
     }
 
@@ -473,14 +476,16 @@ def build_submission_comparison(
     suggested_scores: Dict[str, float] = {}
     for c in (rubric_criteria or DEFAULT_RUBRICS[0]["criteria"]):
         cid = c["id"]
+        max_s = float(c.get("max_score", 10) or 10.0)
         if "diag" in cid or "detec" in cid:
-            suggested_scores[cid] = round(diag_score, 1)
+            raw_10 = diag_score
         elif "decis" in cid or "correc" in cid:
-            suggested_scores[cid] = round(decision_score, 1)
+            raw_10 = decision_score
         elif "final" in cid or "verif" in cid or "calidad" in cid:
-            suggested_scores[cid] = round(final_score, 1)
+            raw_10 = final_score
         else:
-            suggested_scores[cid] = round(taller_score, 1)
+            raw_10 = taller_score
+        suggested_scores[cid] = round((raw_10 / 10.0) * max_s, 1)
 
     return {
         "initial_source": initial_source,
@@ -732,6 +737,8 @@ def submit_job_for_assignment(
         asg = conn.execute("SELECT * FROM fp_assignments WHERE id = ?", (assignment_id,)).fetchone()
         if not asg:
             raise FileNotFoundError("Práctica no encontrada.")
+        if asg.get("is_open") is not None and not bool(asg["is_open"]):
+            raise ValueError("Esta práctica está cerrada y no admite nuevas entregas.")
 
         # Auto-matricular si aún no estaba inscrito y la práctica está abierta
         enrolled = conn.execute(
@@ -1158,6 +1165,14 @@ def get_student_evolution(
     }
 
 
+def _csv_safe_cell(value: Any) -> str:
+    """Neutralize spreadsheet formula injection (=, +, -, @, tab, cr) in CSV cells."""
+    text = "" if value is None else str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
 def export_grades_csv(group_id: Optional[int] = None, db_path: Optional[Path] = None) -> str:
     """Exporta las actas de entregas y notas en CSV (UTF-8 con BOM para Excel)."""
     subs = list_submissions(group_id=group_id, db_path=db_path)
@@ -1185,18 +1200,18 @@ def export_grades_csv(group_id: Optional[int] = None, db_path: Optional[Path] = 
         pct = (comp.get("delta") or {}).get("critical_resolution_pct", 0)
         writer.writerow([
             s["id"],
-            s.get("group_name", ""),
-            s.get("assignment_title", ""),
-            s.get("student_name", ""),
-            s.get("student_email", ""),
-            s.get("filename", ""),
+            _csv_safe_cell(s.get("group_name", "")),
+            _csv_safe_cell(s.get("assignment_title", "")),
+            _csv_safe_cell(s.get("student_name", "")),
+            _csv_safe_cell(s.get("student_email", "")),
+            _csv_safe_cell(s.get("filename", "")),
             (s.get("submitted_at") or "")[:19].replace("T", " "),
             init_c,
             fin_c,
             f"{pct}%",
             s["final_grade"] if s.get("final_grade") is not None else "Pendiente",
-            s.get("status", ""),
-            (s.get("teacher_feedback") or "").replace("\n", " "),
+            _csv_safe_cell(s.get("status", "")),
+            _csv_safe_cell((s.get("teacher_feedback") or "").replace("\n", " ")),
         ])
     return "\ufeff" + buf.getvalue()
 

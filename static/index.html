@@ -111,6 +111,24 @@
       border-color: #2c4166 !important;
       color: #e2e8f0 !important;
     }
+    body.theme-kiosk-d50 .text-amber-800,
+    body.theme-kiosk-d50 .text-amber-900,
+    body.theme-kiosk-d50 .text-amber-950 {
+      color: #fcd34d !important;
+    }
+    body.theme-kiosk-d50 .text-emerald-800,
+    body.theme-kiosk-d50 .text-emerald-900 {
+      color: #6ee7b7 !important;
+    }
+    body.theme-kiosk-d50 .text-red-800,
+    body.theme-kiosk-d50 .text-rose-800 {
+      color: #fda4af !important;
+    }
+    body.theme-kiosk-d50 .text-indigo-800,
+    body.theme-kiosk-d50 .text-sky-800,
+    body.theme-kiosk-d50 .text-teal-800 {
+      color: #93c5fd !important;
+    }
     /* Paneles modales en modo cabina */
     body.theme-kiosk-d50 .relative.bg-white {
       background-color: #0a1122 !important;
@@ -1643,8 +1661,6 @@
       </div>
     </div>
   </div>
-    </div>
-  </div>
 
   <!-- ======================================================================
        MODAL: IMPOSICIÓN DE PLIEGOS DE TALLER (Step & Repeat / Booklet)
@@ -2164,7 +2180,7 @@
   <!-- ========================================================================= -->
   <!-- MODAL: PROCESAMIENTO POR LOTE Y CARPETA CALIENTE (HOT-FOLDER) -->
   <!-- ========================================================================= -->
-  <div id="batchHotfolderModal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="batchModalTitle">
+  <div id="batchHotfolderModal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="batchHotfolderModalTitle">
     <!-- Backdrop -->
     <div class="absolute inset-0 bg-slate-950/70 backdrop-blur-sm" onclick="closeBatchHotfolderModal()"></div>
     <!-- Panel -->
@@ -2177,7 +2193,7 @@
               <i class="fa-solid fa-layer-group text-amber-300 text-lg"></i>
             </div>
             <div>
-              <h3 id="batchModalTitle" class="text-sm font-bold flex items-center gap-2">
+              <h3 id="batchHotfolderModalTitle" class="text-sm font-bold flex items-center gap-2">
                 Procesamiento por Lote y Carpeta Caliente (Hot-Folder)
                 <span class="text-[10px] bg-amber-400 text-slate-950 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">Flujo de Taller</span>
               </h3>
@@ -2823,7 +2839,7 @@
       <div class="flex items-center justify-between gap-4 px-5 py-3 bg-slate-900 text-white shrink-0">
         <div>
           <h3 id="manualModalTitle" class="font-bold">Manual completo de usuario de IntelliPrint</h3>
-          <p class="text-xs text-slate-300">Edición 2026.11.2 · Todas las herramientas, opciones y actividades de FP</p>
+          <p class="text-xs text-slate-300">Edición 2026.12.1 · Todas las herramientas, opciones y actividades de FP</p>
         </div>
         <button onclick="closeManualModal()" aria-label="Cerrar manual" class="p-2 rounded-lg hover:bg-white/10"><i class="fa-solid fa-xmark text-lg"></i></button>
       </div>
@@ -5627,6 +5643,10 @@
         if (currentJobId !== operationJobId || currentReport !== operationReport) return;
         if (res.ok && data.status === 'success') {
           if (data.report) {
+            if (btn) {
+              btn.disabled = false;
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+            }
             currentReport = data.report;
             renderResults(currentReport);
             return;
@@ -5831,6 +5851,10 @@
         if (currentJobId !== operationJobId || currentReport !== operationReport) return;
         if (res.ok && data.status === 'success') {
           if (data.report) {
+            if (btn) {
+              btn.disabled = false;
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+            }
             currentReport = data.report;
             renderResults(currentReport);
             return;
@@ -5923,6 +5947,10 @@
         if (currentJobId !== operationJobId || currentReport !== operationReport) return;
         if (res.ok && data.status === 'success') {
           if (data.report) {
+            if (btn) {
+              btn.disabled = false;
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+            }
             currentReport = data.report;
             renderResults(currentReport);
             return;
@@ -6026,6 +6054,10 @@
         if (currentJobId !== operationJobId || currentReport !== operationReport) return;
         if (res.ok && data.status === 'success') {
           if (data.report) {
+            if (btn) {
+              btn.disabled = false;
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+            }
             currentReport = data.report;
             renderResults(currentReport);
             return;
@@ -6124,6 +6156,10 @@
         if (currentJobId !== operationJobId || currentReport !== operationReport) return;
         if (res.ok && data.status === 'success') {
           if (data.report) {
+            if (btn) {
+              btn.disabled = false;
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+            }
             currentReport = data.report;
             renderResults(currentReport);
             return;
@@ -6221,6 +6257,10 @@
         if (currentJobId !== operationJobId || currentReport !== operationReport) return;
         if (res.ok && data.status === 'success') {
           if (data.report) {
+            if (btn) {
+              btn.disabled = false;
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+            }
             currentReport = data.report;
             renderResults(currentReport);
             return;
@@ -6408,6 +6448,10 @@
         if (currentJobId !== operationJobId || currentReport !== operationReport) return;
         if (res.ok && data.status === 'success') {
           if (data.report) {
+            if (btn) {
+              btn.disabled = false;
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+            }
             currentReport = data.report;
             renderResults(currentReport);
             return;
@@ -6534,6 +6578,10 @@
         if (currentJobId !== operationJobId || currentReport !== operationReport) return;
         if (res.ok && data.status === 'success') {
           if (data.report) {
+            if (btn) {
+              btn.disabled = false;
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+            }
             currentReport = data.report;
             renderResults(currentReport);
             return;
@@ -6899,6 +6947,10 @@
 
         if (res.ok && data.status === 'success') {
           if (data.report) {
+            if (btn) {
+              btn.disabled = false;
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+            }
             currentReport = data.report;
             renderResults(currentReport);
             return;
@@ -7534,6 +7586,10 @@
     }
 
     async function executeBatchFix(btn) {
+      if (typeof activeFpAssignment !== 'undefined' && activeFpAssignment && activeFpAssignment.exam_mode) {
+        alert(`Modo Examen activo en "${activeFpAssignment.title}": el Taller en 1 Clic está deshabilitado para evaluar tu corrección manual.`);
+        return;
+      }
       if (!currentJobId) return;
       const jobId = currentJobId;
       const trapping    = document.getElementById('batchChkTrapping')?.checked ?? true;
@@ -7568,6 +7624,9 @@
           tac,
           printer_marks: marks
         });
+        if (typeof activeFpAssignment !== 'undefined' && activeFpAssignment && activeFpAssignment.id) {
+          params.set('assignment_id', String(activeFpAssignment.id));
+        }
         const resp = await fetch(`/api/batch-fix/${jobId}?${params.toString()}`, { method: 'POST' });
         const rawText = await resp.text();
         let data = {};
@@ -8578,6 +8637,8 @@
             currentReport !== previousReport || currentJobId !== previousId) return;
         currentReport = data;
         currentJobId = jobId;
+        const resSec = typeof document !== 'undefined' ? document.getElementById('resultsSection') : null;
+        if (resSec && resSec.classList) resSec.classList.remove('hidden');
         renderResults(data);
         closeBatchHotfolderModal();
       } catch (err) {
@@ -9803,9 +9864,7 @@
         alert('No hay ningún trabajo activo. Sube y analiza un PDF primero.');
         return;
       }
-      if (sourceHint) {
-        cip3SourcePref = sourceHint;
-      }
+      cip3SourcePref = sourceHint || 'auto';
       const modal = document.getElementById('cip3Modal');
       if (modal) {
         modal.classList.remove('hidden');
@@ -10564,10 +10623,13 @@
           throw new Error(errData.detail || 'No se pudo recuperar el trabajo.');
         }
         const data = await resp.json();
+        currentJobId = (data.job_meta && data.job_meta.job_id) || jobId;
+        currentReport = data;
         closeJobsManagementModal();
+        const resultsEl = typeof document !== 'undefined' ? document.getElementById('resultsSection') : null;
+        if (resultsEl && resultsEl.classList) resultsEl.classList.remove('hidden');
         renderResults(data);
-        const resultsEl = document.getElementById('resultsSection');
-        if (resultsEl) resultsEl.scrollIntoView({ behavior: 'smooth' });
+        if (resultsEl && typeof resultsEl.scrollIntoView === 'function') resultsEl.scrollIntoView({ behavior: 'smooth' });
       } catch (err) {
         alert(`Error al recuperar el trabajo: ${err.message}`);
       }

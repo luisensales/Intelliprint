@@ -1224,3 +1224,38 @@ test('Phase 1: demo accounts stay hidden unless demo_mode is true and dynamic te
   });
   assertInert(document.getElementById('poRecipeContent').innerHTML);
 });
+
+test('Phase 4: unique batchModalTitle, manual edition alignment, CIP3 source reset, and recoverJobById reveals results', async () => {
+  assert.equal((html.match(/id="batchModalTitle"/g) || []).length, 1, 'batchModalTitle must be unique');
+  assert.ok(html.includes('id="batchHotfolderModalTitle"'));
+  assert.ok(html.includes('Edición 2026.12.1'));
+
+  const document = fakeDocument();
+  document.getElementById('resultsSection').classList.add('hidden');
+  let removedHidden = false;
+  document.getElementById('resultsSection').classList.remove = (c) => {
+    if (c === 'hidden') removedHidden = true;
+  };
+  let renderedReport = null;
+  const context = {
+    document,
+    currentJobId: 'oldjob',
+    currentReport: null,
+    cip3SourcePref: 'imposed',
+    closeJobsManagementModal() {},
+    renderResults(r) { renderedReport = r; },
+    fetchCip3Data() {},
+    fetch: async () => ({
+      ok: true,
+      json: async () => ({ job_meta: { job_id: 'rec99', profile_id: 'OFFSET_300' }, findings: [] }),
+    }),
+    alert: assert.fail,
+  };
+  loadFunctions(context, ['openCip3Modal', 'recoverJobById']);
+  context.openCip3Modal();
+  assert.equal(context.cip3SourcePref, 'auto');
+  await context.recoverJobById('rec99');
+  assert.equal(context.currentJobId, 'rec99');
+  assert.equal(renderedReport.job_meta.job_id, 'rec99');
+  assert.ok(removedHidden, 'recoverJobById must reveal #resultsSection');
+});

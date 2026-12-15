@@ -47,6 +47,8 @@ STANDARD_SHEET_SIZES_MM: Dict[str, Tuple[float, float]] = {
     "500X700": (500.0, 700.0), # Pliego 500 × 700 mm (B2 Offset comercial)
     "50X70": (500.0, 700.0),   # Alias 50 × 70 cm
     "B2": (500.0, 700.0),      # Formato B2 Offset
+    "B1": (700.0, 1000.0),     # Formato B1 Gran Formato (70 × 100 cm)
+    "700X1000": (700.0, 1000.0),
     "A3": (297.0, 420.0),
     "A4": (210.0, 297.0),
     "B3": (350.0, 500.0),      # Medio pliego offset pequeño formato (50 × 35 cm)
@@ -389,6 +391,19 @@ def calculate_imposition_plan(
                 r = int((avail_h + gy_mm) // (ph + gy_mm))
 
             poses = c * r
+            if mode == "2up" and not (user_cols and user_rows):
+                poses = min(poses, 2)
+                if poses == 2:
+                    c, r = (2, 1) if c >= 2 else (1, 2)
+            elif mode == "4up" and not (user_cols and user_rows):
+                poses = min(poses, 4)
+                if poses == 4:
+                    if c >= 2 and r >= 2:
+                        c, r = 2, 2
+                    elif c >= 4:
+                        c, r = 4, 1
+                    elif r >= 4:
+                        c, r = 1, 4
             if poses > MAX_IMPOSITION_POSES:
                 raise ValueError("La imposición supera el límite de 2500 poses por cara.")
             if poses <= 0:
@@ -413,15 +428,16 @@ def calculate_imposition_plan(
                     ]
                 else:
                     face_labels = [f"Pliego {i + 1} · Cara A (Pág. {i + 1})" for i in range(total_doc_pages)]
+                is_duplex = total_doc_pages > 1 and total_doc_pages % 2 == 0
                 best_option = {
                     "mode": mode,
                     "sheet_size": sheet_size.upper(),
                     "sheet_dimensions_mm": [s_w, s_h],
                     "orientation": s_orient,
                     "original_pages": total_doc_pages,
-                    "sheets_needed": total_doc_pages,
+                    "sheets_needed": math.ceil(total_doc_pages / 2) if is_duplex else total_doc_pages,
                     "total_sheet_faces": total_doc_pages,
-                    "is_duplex_step_repeat": total_doc_pages > 1 and total_doc_pages % 2 == 0,
+                    "is_duplex_step_repeat": is_duplex,
                     "face_labels": face_labels,
                     "pose_size_mm": [trim_w_mm, trim_h_mm],
                     "pose_with_bleed_mm": [pose_base_w, pose_base_h],
@@ -487,6 +503,7 @@ def _draw_registration_cross(page: pymupdf.Page, cx: float, cy: float, radius: f
 
 _CACHED_STRIP_PDF: Optional[pymupdf.Document] = None
 _CACHED_STRIP_CROP = pymupdf.Rect(15.0, 155.0, 1348.5, 188.5)
+_STRIP_CACHE_LOCK = threading.Lock()
 
 
 def _inline_svg_css(svg_bytes: bytes) -> bytes:
@@ -541,25 +558,26 @@ def _inline_svg_css(svg_bytes: bytes) -> bytes:
 def _get_strip_pdf_doc() -> Optional[pymupdf.Document]:
     """Carga y convierte a PDF vectorial en memoria la Tira de control 25-50-75.svg."""
     global _CACHED_STRIP_PDF
-    if _CACHED_STRIP_PDF is not None:
-        return _CACHED_STRIP_PDF
+    with _STRIP_CACHE_LOCK:
+        if _CACHED_STRIP_PDF is not None:
+            return _CACHED_STRIP_PDF
 
-    possible_paths = [
-        Path("assets/Tira de control 25-50-75.svg"),
-        Path(__file__).parent / "assets" / "Tira de control 25-50-75.svg",
-    ]
-    for p in possible_paths:
-        if p.exists():
-            try:
-                raw_svg = p.read_bytes()
-                inlined_svg = _inline_svg_css(raw_svg)
-                svg_doc = pymupdf.open("svg", inlined_svg)
-                pdf_bytes = svg_doc.convert_to_pdf()
-                svg_doc.close()
-                _CACHED_STRIP_PDF = pymupdf.open("pdf", pdf_bytes)
-                return _CACHED_STRIP_PDF
-            except Exception as e:
-                print(f"Error cargando tira de control SVG: {e}")
+        possible_paths = [
+            Path("assets/Tira de control 25-50-75.svg"),
+            Path(__file__).parent / "assets" / "Tira de control 25-50-75.svg",
+        ]
+        for p in possible_paths:
+            if p.exists():
+                try:
+                    raw_svg = p.read_bytes()
+                    inlined_svg = _inline_svg_css(raw_svg)
+                    svg_doc = pymupdf.open("svg", inlined_svg)
+                    pdf_bytes = svg_doc.convert_to_pdf()
+                    svg_doc.close()
+                    _CACHED_STRIP_PDF = pymupdf.open("pdf", pdf_bytes)
+                    return _CACHED_STRIP_PDF
+                except Exception as e:
+                    print(f"Error cargando tira de control SVG: {e}")
     return None
 
 

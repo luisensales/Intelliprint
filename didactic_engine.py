@@ -904,10 +904,18 @@ def generate_scenario_pdf(scenario_id: str, output_path: Path) -> Path:
             cs = p0['/Resources']['/ColorSpace']
             spot_list = ['PANTONE 186 C', 'PANTONE 286 C', 'PANTONE 368 C', 'PANTONE 123 C', 'PANTONE Reflex Blue C']
             for i, name in enumerate(spot_list):
+                tint_fn = pikepdf.Dictionary(
+                    FunctionType=2,
+                    Domain=pikepdf.Array([0.0, 1.0]),
+                    C0=pikepdf.Array([0.0, 0.0, 0.0, 0.0]),
+                    C1=pikepdf.Array([0.15 * ((i + 1) % 3), 0.75, 0.85 if i % 2 == 0 else 0.25, 0.0]),
+                    N=1,
+                )
                 cs[f'/CS_SPOT_{i}'] = pikepdf.Array([
                     pikepdf.Name('/Separation'),
                     pikepdf.Name(f'/{name}'),
-                    pikepdf.Name('/DeviceCMYK')
+                    pikepdf.Name('/DeviceCMYK'),
+                    pdoc.make_indirect(tint_fn),
                 ])
             pdoc.save(str(output_path))
             pdoc.close()
@@ -923,10 +931,18 @@ def generate_scenario_pdf(scenario_id: str, output_path: Path) -> Path:
             if '/ColorSpace' not in p0['/Resources']:
                 p0['/Resources']['/ColorSpace'] = pikepdf.Dictionary()
             cs = p0['/Resources']['/ColorSpace']
+            varnish_fn = pikepdf.Dictionary(
+                FunctionType=2,
+                Domain=pikepdf.Array([0.0, 1.0]),
+                C0=pikepdf.Array([0.0, 0.0, 0.0, 0.0]),
+                C1=pikepdf.Array([0.2, 0.0, 0.15, 0.0]),
+                N=1,
+            )
             cs['/CS_VARNISH'] = pikepdf.Array([
                 pikepdf.Name('/Separation'),
                 pikepdf.Name('/Barniz_UVI_Brillo'),
-                pikepdf.Name('/DeviceCMYK')
+                pikepdf.Name('/DeviceCMYK'),
+                pdoc.make_indirect(varnish_fn),
             ])
             pdoc.save(str(output_path))
             pdoc.close()

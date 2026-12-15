@@ -151,7 +151,7 @@ MACHINE_PROFILES = {
         "id": "offset_b1",
         "name": "Prensa Offset Gran Formato B1 (70 × 100 cm)",
         "type": "offset",
-        "standard_sheet": "500X700",  # Compatible con catálogo estándar
+        "standard_sheet": "B1",
         "sheet_dimensions_mm": (700.0, 1000.0),
         "min_gripper_margin_mm": 15.0,
         "recommended_profile": "OFFSET_300",
@@ -334,14 +334,12 @@ def propose_production_recipe(
         sheets_per_book = math.ceil(pages / 4)
         net_sheets = sheets_per_book * quantity
     else:
-        # Estimación aproximada de poses por pliego
-        # Margen perimetral de 10mm a cada lado
+        # Estimación aproximada de poses por pliego probando orientación normal y 90°
         avail_w = max(50.0, sheet_w - 20.0)
         avail_h = max(50.0, sheet_h - 20.0)
-        cols = max(1, int(avail_w // (pose_w + gutter_x)))
-        rows = max(1, int(avail_h // (pose_h + gutter_y)))
-        poses_per_sheet = max(1, cols * rows)
-        sheets_per_copy = 1  # 1 hoja para flyer/tarjeta
+        poses_normal = max(0, int((avail_w + gutter_x) // (pose_w + gutter_x))) * max(0, int((avail_h + gutter_y) // (pose_h + gutter_y)))
+        poses_rot = max(0, int((avail_w + gutter_x) // (pose_h + gutter_x))) * max(0, int((avail_h + gutter_y) // (pose_w + gutter_y)))
+        poses_per_sheet = max(1, poses_normal, poses_rot)
         net_sheets = math.ceil(quantity / poses_per_sheet)
 
     # Merma de puesta a punto de máquina
@@ -422,7 +420,13 @@ def validate_pdf_against_order(
     """
     findings = []
     meta = job_data.get("job_meta") or {}
-    pages = (job_data.get("paginas") or {}).get("total_paginas") or meta.get("page_count") or 1
+    summary = job_data.get("job_summary") or {}
+    pages = int(
+        summary.get("pages")
+        or meta.get("page_count")
+        or (job_data.get("paginas") or {}).get("total_paginas")
+        or 1
+    )
 
     prod_id = order_recipe.get("product", {}).get("id")
 
@@ -439,7 +443,11 @@ def validate_pdf_against_order(
     # 2. Tintas técnicas exigidas por acabados
     finishings = order_recipe.get("finishings") or []
     separations = job_data.get("separaciones") or {}
-    spot_names = [s.get("nombre", "").lower() for s in separations.get("tintas_directas", [])]
+    raw_spots = list(summary.get("spot_colors") or []) + list(separations.get("tintas_directas") or [])
+    spot_names = [
+        (s.get("nombre", "") if isinstance(s, dict) else str(s)).lower()
+        for s in raw_spots
+    ]
 
     for fin in finishings:
         req_ink = fin.get("requires_spot_ink")
@@ -454,7 +462,11 @@ def validate_pdf_against_order(
                 })
 
     # 3. Límite TAC de papel
-    measured_tac = (job_data.get("analisis_tac") or {}).get("tac_maximo") or (job_data.get("job_summary") or {}).get("tac_measurement", {}).get("peak_percent", 0)
+    measured_tac = float(
+        (job_data.get("analisis_tac") or {}).get("tac_maximo")
+        or (summary.get("tac_measurement") or {}).get("peak_percent")
+        or 0
+    )
     allowed_tac = order_recipe.get("recommended_tac", 300)
     if measured_tac > allowed_tac:
         findings.append({

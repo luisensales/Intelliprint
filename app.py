@@ -4012,13 +4012,21 @@ def batch_fix_endpoint(
     spot_colors: bool = False,
     fonts: bool = True,
     tac: bool = True,
-    printer_marks: bool = True
+    printer_marks: bool = True,
+    assignment_id: Optional[int] = None,
 ):
     """
     Fase 3: Lote de Acciones en 1 Clic (One-Click Batch Fixer).
     Ejecuta secuencial y acumulativamente las correcciones estándar seleccionadas.
     """
     try:
+        if assignment_id is not None:
+            asg = next((a for a in fp_list_assignments() if int(a["id"]) == int(assignment_id)), None)
+            if asg and asg.get("exam_mode"):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Modo Examen activo: Taller en 1 Clic está deshabilitado para esta práctica.",
+                )
         safe_id = safe_job_id(job_id)
         job_json_path = get_job_json_path(safe_id)
         if not job_json_path.exists():

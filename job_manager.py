@@ -134,23 +134,30 @@ def list_managed_jobs(
             continue
 
         meta = job_data.get("job_meta") or {}
+        summary = job_data.get("job_summary") or {}
         tr = job_data.get("triple_result") or {}
         rel = tr.get("release") or {}
         tech = tr.get("technical") or {}
         prod = tr.get("production") or {}
 
         filename = meta.get("filename") or "documento.pdf"
-        profile_name = (job_data.get("perfil_seleccionado") or {}).get("nombre") or meta.get("profile_name") or "Estándar"
-        profile_id = (job_data.get("perfil_seleccionado") or {}).get("id") or meta.get("profile_id") or ""
+        profile_name = (
+            meta.get("profile_name")
+            or summary.get("profile_name")
+            or (job_data.get("perfil_seleccionado") or {}).get("nombre")
+            or meta.get("profile_id")
+            or "Estándar"
+        )
+        profile_id = meta.get("profile_id") or summary.get("profile_id") or (job_data.get("perfil_seleccionado") or {}).get("id") or ""
         release_status = rel.get("status") or "PENDING"
-        operator = rel.get("operator_name") or ""
+        operator = rel.get("operator") or rel.get("operator_name") or ""
         is_approved = release_status == "AUTHORIZED"
 
         tech_summary = tech.get("summary") or {}
-        errors_count = tech_summary.get("errors", 0)
-        warnings_count = tech_summary.get("warnings", 0)
+        errors_count = tech.get("errors_count") if tech.get("errors_count") is not None else tech_summary.get("errors", 0)
+        warnings_count = tech.get("warnings_count") if tech.get("warnings_count") is not None else tech_summary.get("warnings", 0)
 
-        page_count = (job_data.get("paginas") or {}).get("total_paginas") or meta.get("page_count") or 1
+        page_count = summary.get("pages") or meta.get("page_count") or (job_data.get("paginas") or {}).get("total_paginas") or 1
         file_size_bytes = meta.get("file_size_bytes") or 0
 
         exp = calculate_job_expiration(job_data, manifest_path=manifest, ttl_hours=ttl_hours)
@@ -179,7 +186,7 @@ def list_managed_jobs(
             if errors_count == 0:
                 continue
 
-        history = job_data.get("version_history") or {}
+        history = job_data.get("version_history") or job_data.get("version_history_summary") or {}
         versions_count = len(history.get("versions", []))
         has_imposed_pdf = bool(meta.get("imposed_pdf_path"))
         has_ppf = bool(contained_job_path(jobs_root, f"{job_id}").exists() and list(contained_job_path(jobs_root, f"{job_id}").glob("*.ppf"))) if (jobs_root / job_id).exists() else False

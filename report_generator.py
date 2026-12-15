@@ -284,7 +284,7 @@ def generate_preflight_certificate_pdf(job_data, output_path):
     page.insert_text(pymupdf.Point(45, y + 18),
                      "REGISTRO FORMAL DE AUTORIZACIÓN PARA PRODUCCIÓN",
                      fontsize=9, fontname="helv", color=r_color)
-    op_line = f"Operario Responsable: {release.get('operator', 'No firmado')}   |   Decisión: {release.get('decision', 'Autorizar paso a producción (Aprobado)')}"
+    op_line = f"Operario Responsable: {release.get('operator', 'No firmado')}   |   Decisión: {release.get('decision', 'Pendiente de autorización')}"
     if len(op_line) > 90: op_line = op_line[:87] + "..."
     page.insert_text(pymupdf.Point(45, y + 36), op_line, fontsize=8.5, fontname="helv", color=p["navy"])
     obs = release.get("notes") or "Sin observaciones particulares. Documento verificado conforme a los estándares de taller."

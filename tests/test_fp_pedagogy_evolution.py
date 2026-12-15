@@ -323,6 +323,74 @@ class FPPedagogyEvolutionTests(unittest.TestCase):
             catalog_after = student_client.get("/api/didactic/scenarios").json()["scenarios"]
             self.assertFalse(any(s["id"] == cid for s in catalog_after))
 
+    def test_phase4_production_order_job_manager_csv_imposition_and_exam_batch_lock(self):
+        import imposition_engine
+        import job_manager
+        import production_order
+        import pymupdf
+
+        # 1. production_order handles job_summary.pages/spot_colors/None TAC and B1
+        recipe = production_order.propose_production_recipe("catalogo_grapado", "offset_b1", "estucado_brillo", quantity=100, finishings=["barniz_uvi"], page_count=2)
+        self.assertEqual(recipe["imposition"]["sheet_size"], "B1")
+        findings = production_order.validate_pdf_against_order({
+            "job_summary": {"pages": 2, "spot_colors": ["Pantone 485"], "tac_measurement": {"peak_percent": None}},
+        }, recipe)
+        codes = {f["code"] for f in findings}
+        self.assertIn("PO_BOOKLET_PAGES_NOT_MULTIPLE_OF_4", codes)
+        self.assertIn("PO_MISSING_TECHNICAL_SPOT", codes)
+
+        # 2. job_manager reads actual app manifest schema
+        jdir = Path(self.tmp.name) / "phase4_jobs"
+        jdir.mkdir(exist_ok=True)
+        (jdir / "p4job01.json").write_text(json.dumps({
+            "job_meta": {"job_id": "p4job01", "filename": "folleto.pdf", "profile_id": "OFFSET_300", "profile_name": "Offset 300"},
+            "job_summary": {"pages": 4},
+            "triple_result": {
+                "technical": {"errors_count": 2, "warnings_count": 1},
+                "release": {"status": "AUTHORIZED", "operator": "Mikel"},
+            },
+            "version_history_summary": {"versions": [{"id": "v1"}, {"id": "v2"}]},
+        }), encoding="utf-8")
+        listed = job_manager.list_managed_jobs(jdir)["jobs"][0]
+        self.assertEqual((listed["errors_count"], listed["warnings_count"], listed["operator"], listed["page_count"], listed["versions_count"]), (2, 1, "Mikel", 4, 2))
+
+        # 3. imposition B1 + duplex sheets_needed == 1 for 2-page PDF
+        two_pg = Path(self.tmp.name) / "card2.pdf"
+        with pymupdf.open() as d:
+            d.new_page(width=241, height=156)
+            d.new_page(width=241, height=156)
+            d.save(two_pg)
+        plan = imposition_engine.calculate_imposition_plan(two_pg, sheet_size="B1", mode="step_and_repeat")
+        self.assertEqual(plan["sheets_needed"], 1)
+        self.assertEqual(plan["total_sheet_faces"], 2)
+
+        # 4. CSV injection neutralization & custom rubric max_score scaling & batch-fix exam lock
+        comp = fp_classroom.build_submission_comparison(
+            {"job_meta": {}, "job_summary": {"pages": 1}, "findings": []},
+            rubric_criteria=[{"id": "final_q", "name": "Calidad", "weight": 100, "max_score": 4}],
+        )
+        self.assertLessEqual(comp["suggested_scores"]["final_q"], 4.0)
+
+        teacher_client = TestClient(app.app)
+        with patch.dict(os.environ, {"INTELLIPRINT_DOCENTE_CODE": "SALESIANOS-FP"}, clear=False):
+            teacher_client.post("/api/auth/register", json={
+                "full_name": "=CMD()", "email": "p4doc@fp.edu", "password": "Password123!",
+                "role": "docente", "invite_code": "SALESIANOS-FP",
+            })
+        grp = teacher_client.post("/api/fp/teacher/groups", json={"name": "=2+2", "center": "C", "module_name": "M"}).json()["group"]
+        asg = teacher_client.post("/api/fp/teacher/assignments", json={"group_id": grp["id"], "title": "@SUM(1,2)", "exam_mode": True}).json()["assignment"]
+        stu_client = TestClient(app.app)
+        stu = stu_client.post("/api/auth/register", json={"full_name": "+HACK", "email": "p4stu@fp.edu", "password": "Password123!", "role": "alumno", "class_code": grp["join_code"]}).json()["user"]
+        fp_classroom.submit_job_for_assignment(stu["id"], asg["id"], "job_csv", {"job_meta": {"filename": "-evil.pdf"}, "findings": []})
+        csv_out = fp_classroom.export_grades_csv(group_id=grp["id"])
+        self.assertIn("'=2+2", csv_out)
+        self.assertIn("'+HACK", csv_out)
+        self.assertIn("'-evil.pdf", csv_out)
+
+        # Exam mode server-side lock on /api/batch-fix
+        blocked_batch = stu_client.post(f"/api/batch-fix/somejob?assignment_id={asg['id']}")
+        self.assertEqual(blocked_batch.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

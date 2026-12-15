@@ -1,6 +1,6 @@
 # Manual de usuario de IntelliPrint
 
-**Edición 2026.11.2 · Actualizado el 12 de noviembre de 2026**
+**Edición 2026.12.1 · Actualizado el 15 de diciembre de 2026**
 
 Guía de operación para preimpresión, taller gráfico y Formación Profesional.
 
