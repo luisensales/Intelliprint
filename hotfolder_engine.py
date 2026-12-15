@@ -60,6 +60,26 @@ for d in (IN_DIR, PROCESSING_DIR, APPROVED_DIR, REJECTED_DIR):
 # Cadena de Auto-Corrección Completa (Reutilizable)
 # ---------------------------------------------------------------------------
 
+def _resolve_hotfolder_cmyk_icc(profile: Dict[str, Any], icc_dir: Path) -> Tuple[Path, str]:
+    """Select the target CMYK ICC profile matching coated vs uncoated/newspaper press profiles."""
+    hint = f"{profile.get('id', '')} {profile.get('name', '')} {profile.get('destination', '')}".lower()
+    is_uncoated_or_news = (
+        any(k in hint for k in ("uncoated", "prensa", "periódico", "periodico", "rotativa", "news"))
+        or float(profile.get("max_tac") or 300) <= 260
+    )
+    candidates = (
+        ["PSOuncoated_v3_FOGRA52.icc", "ISOcoated_v2_300_bas.icc", "ISOcoated_v2_eci.icc"]
+        if is_uncoated_or_news
+        else ["ISOcoated_v2_eci.icc", "ISOcoated_v2_300_bas.icc", "PSOcoated_v3.icc"]
+    )
+    for name in candidates:
+        cand = icc_dir / name
+        if cand.exists():
+            return cand, name
+    fallback = icc_dir / "ISOcoated_v2_300_bas.icc"
+    return fallback, fallback.name
+
+
 def apply_full_batch_fix(
     source_pdf: str | Path,
     output_pdf: str | Path,
@@ -140,9 +160,7 @@ def apply_full_batch_fix(
         if print_color:
             cmyk_out = JOBS_DIR / f"{safe_id}_hf_cmyk.pdf"
             temp_files.append(cmyk_out)
-            dst_icc = ICC_DIR / "ISOcoated_v2_eci.icc"
-            if not dst_icc.exists():
-                dst_icc = ICC_DIR / "ISOcoated_v2_300_bas.icc"
+            dst_icc, target_icc = _resolve_hotfolder_cmyk_icc(profile, ICC_DIR)
             cmyk_res = convert_rgb_images_to_cmyk(
                 pdf_path=str(current_in),
                 dst_icc_path=str(dst_icc),
@@ -152,7 +170,7 @@ def apply_full_batch_fix(
                 current_in = cmyk_out
                 steps_applied.append({"action": "cmyk_images", "details": cmyk_res})
 
-            # 4. Limitación de TAC al 300%
+            # 4. Limitación de TAC al máximo del perfil
             tac_out = JOBS_DIR / f"{safe_id}_hf_tac.pdf"
             temp_files.append(tac_out)
             tac_res = limit_pdf_tac(str(current_in), str(tac_out), max_tac_percent=profile["max_tac"])
@@ -164,7 +182,6 @@ def apply_full_batch_fix(
             icc_out = JOBS_DIR / f"{safe_id}_hf_icc.pdf"
             temp_files.append(icc_out)
             shutil.copyfile(str(current_in), str(icc_out))
-            target_icc = "ISOcoated_v2_eci.icc" if (ICC_DIR / "ISOcoated_v2_eci.icc").exists() else "ISOcoated_v2_300_bas.icc"
             applied_icc = apply_icc_to_pdf(icc_out, target_icc)
             if applied_icc and icc_out.exists():
                 current_in = icc_out
@@ -179,17 +196,17 @@ def apply_full_batch_fix(
             steps_applied.append({"action": "barcodes", "details": bc_res})
 
         # 7. Mirror Bleed si el documento no tiene sangrado
-        doc = pymupdf.open(str(current_in))
-        p0 = doc[0]
         has_bleed = False
-        try:
-            tb = p0.trimbox
-            bb = p0.bleedbox
-            if tb and bb and (bb.width - tb.width > 3 or bb.height - tb.height > 3):
-                has_bleed = True
-        except Exception:
-            pass
-        doc.close()
+        with pymupdf.open(str(current_in)) as doc:
+            if len(doc) > 0:
+                p0 = doc[0]
+                try:
+                    tb = p0.trimbox
+                    bb = p0.bleedbox
+                    if tb and bb and (bb.width - tb.width > 3 or bb.height - tb.height > 3):
+                        has_bleed = True
+                except Exception:
+                    pass
 
         if not has_bleed and profile["min_bleed_mm"] > 0:
             mb_out = JOBS_DIR / f"{safe_id}_hf_mb.pdf"

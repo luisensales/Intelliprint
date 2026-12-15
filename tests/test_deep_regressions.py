@@ -796,6 +796,43 @@ class DeepRegressionTests(unittest.TestCase):
             manifest_txt = zf.read('MANIFIESTO_PRODUCCION.txt').decode('utf-8')
             self.assertIn('Ikasle', manifest_txt)
 
+    def test_hotfolder_icc_resolution_and_color_converter_no_partial_write(self):
+        from unittest.mock import patch
+        from PIL import Image
+        import io
+        import hotfolder_engine
+        import color_converter
+        from icc_manager import ICC_DIR
+
+        icc_path, icc_name = hotfolder_engine._resolve_hotfolder_cmyk_icc(
+            {'id': 'PERIODICO_TAC240', 'name': 'Prensa', 'destination': 'Rotativa', 'max_tac': 240},
+            ICC_DIR,
+        )
+        self.assertEqual(icc_name, 'PSOuncoated_v3_FOGRA52.icc')
+        self.assertTrue(icc_path.exists())
+
+        coated_path, coated_name = hotfolder_engine._resolve_hotfolder_cmyk_icc(
+            {'id': 'OFFSET_300', 'name': 'Offset', 'destination': 'Estucado', 'max_tac': 300},
+            ICC_DIR,
+        )
+        self.assertIn(coated_name, ('ISOcoated_v2_eci.icc', 'ISOcoated_v2_300_bas.icc', 'PSOcoated_v3.icc'))
+        self.assertTrue(coated_path.exists())
+
+        # Failed image conversion must NOT create a partial output file
+        src_pdf = self.root / 'rgb_partial_src.pdf'
+        out_pdf = self.root / 'rgb_partial_out.pdf'
+        img_buf = io.BytesIO()
+        Image.new('RGB', (16, 16), (255, 0, 0)).save(img_buf, format='PNG')
+        with pymupdf.open() as doc:
+            pg = doc.new_page(width=100, height=100)
+            pg.insert_image(pymupdf.Rect(10, 10, 50, 50), stream=img_buf.getvalue())
+            doc.save(src_pdf)
+
+        with patch.object(color_converter, '_image_to_cmyk_bytes', side_effect=ValueError('boom')):
+            res = color_converter.convert_rgb_images_to_cmyk(src_pdf, dst_icc_path=coated_path, output_path=out_pdf)
+        self.assertFalse(res['success'])
+        self.assertFalse(out_pdf.exists(), 'Partial output PDF must not be written when errors occur')
+
 
 if __name__ == '__main__':
     unittest.main()

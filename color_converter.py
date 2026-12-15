@@ -238,10 +238,14 @@ def convert_rgb_images_to_cmyk(
             tmp_doc.close()
 
     try:
-        with atomic_output(output_path) as temporary:
-            pike_doc.save(str(temporary))
+        if result["errors"]:
             pike_doc.close()
-        result["success"] = not result["errors"]
+            result["success"] = False
+        else:
+            with atomic_output(output_path) as temporary:
+                pike_doc.save(str(temporary))
+                pike_doc.close()
+            result["success"] = True
     except Exception as e:
         result["errors"].append(f"Error guardando PDF convertido: {e}")
         try:
