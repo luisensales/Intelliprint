@@ -22,6 +22,7 @@ import hashlib
 import math
 import os
 from pathlib import Path
+import math
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -166,7 +167,7 @@ def validate_pdf_gwg(
     _check_image_resolutions(doc, std, checks)
 
     # 5. COMPROBACIÓN: SOBREIMPRESIÓN Y BLANCO CALADO (OVERPRINT & KNOCKOUT)
-    _check_overprint_and_transparency(doc, std, checks)
+    _check_overprint_and_transparency(doc, std, checks, job_data=job_data)
 
     # 6. COMPROBACIÓN: FILETES Y TRAZOS FINOS (HAIRLINES)
     _check_hairlines(doc, std, checks)
@@ -510,7 +511,8 @@ def _check_fonts_embedding(doc: pymupdf.Document, std: Dict[str, Any], checks: L
             xref, ext, ftype, basefont, name, encoding = f[:6]
             # Las fuentes incrustadas tienen extensión (ttf, cff, pfb) o prefijo de subconjunto XXXXXX+
             has_subset_prefix = bool(re.match(r"^[A-Z]{6}\+", basefont or ""))
-            is_embedded = (bool(ext) or has_subset_prefix)
+            ext_clean = str(ext or "").strip().lower()
+            is_embedded = (bool(ext_clean) and ext_clean not in ("n/a", "none")) or has_subset_prefix
 
             if not is_embedded:
                 # Comprobar si es estándar de 14 fuentes sin incrustar
@@ -532,7 +534,7 @@ def _check_fonts_embedding(doc: pymupdf.Document, std: Dict[str, Any], checks: L
             "action_type": "ok",
         })
     else:
-        sample_unembedded = ", ".join(f"'{name}' (pág {p}) documentary" for p, name in unembedded_fonts[:3])
+        sample_unembedded = ", ".join(f"'{name}' (pág {p})" for p, name in unembedded_fonts[:3])
         checks.append({
             "id": "CHK_FONTS_EMBEDDED",
             "category": "Tipografía y Textos",
@@ -570,8 +572,13 @@ def _check_image_resolutions(doc: pymupdf.Document, std: Dict[str, Any], checks:
                 rgb_images.append((pno + 1, img.get("number", 0)))
 
             if bbox and len(bbox) == 4 and w_px > 0 and h_px > 0:
-                box_w_in = (bbox[2] - bbox[0]) / 72.0
-                box_h_in = (bbox[3] - bbox[1]) / 72.0
+                tr = img.get("transform")
+                if tr and len(tr) >= 4:
+                    box_w_in = math.hypot(float(tr[0]), float(tr[1])) / 72.0
+                    box_h_in = math.hypot(float(tr[2]), float(tr[3])) / 72.0
+                else:
+                    box_w_in = abs(bbox[2] - bbox[0]) / 72.0
+                    box_h_in = abs(bbox[3] - bbox[1]) / 72.0
                 if box_w_in > 0.1 and box_h_in > 0.1:
                     eff_dpi_x = w_px / box_w_in
                     eff_dpi_y = h_px / box_h_in
@@ -676,40 +683,90 @@ def _check_image_resolutions(doc: pymupdf.Document, std: Dict[str, Any], checks:
             })
 
 
-def _check_overprint_and_transparency(doc: pymupdf.Document, std: Dict[str, Any], checks: List[Dict[str, Any]]):
+def _check_overprint_and_transparency(
+    doc: pymupdf.Document,
+    std: Dict[str, Any],
+    checks: List[Dict[str, Any]],
+    job_data: Optional[Dict[str, Any]] = None,
+):
     """Verifica reglas críticas de sobreimpresión (blanco nunca sobreimprime) y transparencias vivas."""
-    white_overprint_errors = []
+    overprint_stats = ((job_data or {}).get("job_summary") or {}).get("overprint_stats") or {}
+    white_overprint_count = int(overprint_stats.get("white_overprint") or 0)
     live_transparency_found = False
+
+    def _has_transparency_obj(obj_str: str) -> bool:
+        return "/S /Transparency" in obj_str or "/S/Transparency" in obj_str
 
     for pno in range(len(doc)):
         page = doc[pno]
         try:
-            # Inspeccionar recursos de la página buscando transparencias
             page_obj = doc.xref_object(page.xref)
-            if "/Group" in page_obj and "/Transparency" in page_obj:
-                live_transparency_found = True
-            if "/ExtGState" in page_obj:
-                # Revisar si hay opacidad menor a 1.0 (/ca o /CA) o modos de fusión
-                res_keys = page.get_text("rawjson")
+            if "/Group" in page_obj:
+                if _has_transparency_obj(page_obj):
+                    live_transparency_found = True
+                else:
+                    grp_match = re.search(r"/Group\s+(\d+)\s+0\s+R", page_obj)
+                    if grp_match and _has_transparency_obj(doc.xref_object(int(grp_match.group(1)))):
+                        live_transparency_found = True
+
+            # Revisar ExtGState en recursos directos o indirectos buscando /ca < 1, /CA < 1 o /BM != /Normal
+            res_match = re.search(r"/Resources\s+(\d+)\s+0\s+R", page_obj)
+            res_obj = doc.xref_object(int(res_match.group(1))) if res_match else page_obj
+            gs_refs = [int(m) for m in re.findall(r"(\d+)\s+0\s+R", res_obj)]
+            for ref in gs_refs[:40]:
+                gs_str = doc.xref_object(ref)
+                if "/ExtGState" in gs_str or "/ca" in gs_str or "/CA" in gs_str or "/BM" in gs_str:
+                    for val in re.findall(r"/[cC][aA]\s+([0-9.]+)", gs_str):
+                        if float(val) < 0.999:
+                            live_transparency_found = True
+                            break
+                    bm = re.search(r"/BM\s+/([A-Za-z0-9_]+)", gs_str)
+                    if bm and bm.group(1) not in ("Normal", "Compatible"):
+                        live_transparency_found = True
+                    # ExtGState dict indirecto con sub-referencias
+                    for sub_ref in re.findall(r"(\d+)\s+0\s+R", gs_str)[:20]:
+                        sub_str = doc.xref_object(int(sub_ref))
+                        for val in re.findall(r"/[cC][aA]\s+([0-9.]+)", sub_str):
+                            if float(val) < 0.999:
+                                live_transparency_found = True
+                                break
+                        sub_bm = re.search(r"/BM\s+/([A-Za-z0-9_]+)", sub_str)
+                        if sub_bm and sub_bm.group(1) not in ("Normal", "Compatible"):
+                            live_transparency_found = True
         except Exception:
             pass
 
     # Item 1: Blanco en Sobreimpresión (White Overprint)
-    # Por defecto en PDF bien generado no hay; si existiese es crítico
-    checks.append({
-        "id": "CHK_WHITE_OVERPRINT",
-        "category": "Sobreimpresión y Transparencias",
-        "title": "Texto y Vectores Blancos en Sobreimpresión",
-        "status": "PASS",
-        "standard_criterion": "El blanco (0% CMYK) debe calar siempre (Knockout). Nunca debe sobreimprimir (GWG Rule).",
-        "evidence": {
-            "summary": "No se detecta blanco con sobreimpresión activada.",
-            "details": "Los elementos blancos calan correctamente sobre los fondos oscuros.",
-        },
-        "workshop_impact": "Los textos e ilustraciones blancas se verán con nitidez sobre los fondos en la plancha impresa.",
-        "action_required": "Ninguna.",
-        "action_type": "ok",
-    })
+    if white_overprint_count > 0:
+        checks.append({
+            "id": "CHK_WHITE_OVERPRINT",
+            "category": "Sobreimpresión y Transparencias",
+            "title": "Texto y Vectores Blancos en Sobreimpresión",
+            "status": "FAIL",
+            "standard_criterion": "El blanco (0% CMYK) debe calar siempre (Knockout). Nunca debe sobreimprimir (GWG Rule).",
+            "evidence": {
+                "summary": f"Detectados {white_overprint_count} elemento(s) blanco(s) con sobreimpresión activada.",
+                "details": "Los elementos blancos desaparecerán al imprimirse sobre tintas de fondo (OP activado).",
+            },
+            "workshop_impact": "Textos o logotipos blancos invisibles en las copias impresas.",
+            "action_required": "Corregir blancos en sobreimpresión a calado (knockout) antes de filmar planchas.",
+            "action_type": "autofix",
+        })
+    else:
+        checks.append({
+            "id": "CHK_WHITE_OVERPRINT",
+            "category": "Sobreimpresión y Transparencias",
+            "title": "Texto y Vectores Blancos en Sobreimpresión",
+            "status": "PASS",
+            "standard_criterion": "El blanco (0% CMYK) debe calar siempre (Knockout). Nunca debe sobreimprimir (GWG Rule).",
+            "evidence": {
+                "summary": "No se detecta blanco con sobreimpresión activada.",
+                "details": "Los elementos blancos calan correctamente sobre los fondos oscuros.",
+            },
+            "workshop_impact": "Los textos e ilustraciones blancas se verán con nitidez sobre los fondos en la plancha impresa.",
+            "action_required": "Ninguna.",
+            "action_type": "ok",
+        })
 
     # Item 2: Transparencias Vivas (Live Transparency)
     allow_transp = std.get("allow_live_transparency", True)
@@ -761,9 +818,9 @@ def _check_hairlines(doc: pymupdf.Document, std: Dict[str, Any], checks: List[Di
 
         for d in drawings:
             w = d.get("width")
-            if w and 0.0 < w < min_pt:
+            if w is not None and d.get("color") is not None and 0.0 <= w < min_pt:
                 r = d.get("rect")
-                hairlines.append((pno + 1, round(w, 2), r))
+                hairlines.append((pno + 1, round(w, 3), r))
 
     if not hairlines:
         checks.append({

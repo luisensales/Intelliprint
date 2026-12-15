@@ -66,13 +66,17 @@ def fix_pdf_boxes_and_bleed(
 
     Preserva intactos todos los flujos de contenido, texto, fuentes, imágenes y perfiles.
     """
-    bleed_pt = mm_to_pt(target_bleed_mm)
+    base_bleed_pt = mm_to_pt(target_bleed_mm)
     pages_modified = 0
     pages_detail = []
 
     with pikepdf.open(pdf_path, allow_overwriting_input=True) as pdf:
         for idx, page in enumerate(pdf.pages):
             p_num = idx + 1
+            unit = float(page.get("/UserUnit", 1.0) or 1.0)
+            if not math.isfinite(unit) or unit <= 0:
+                unit = 1.0
+            bleed_pt = base_bleed_pt / unit
             # Obtener MediaBox
             if "/MediaBox" in page:
                 mbox = [float(x) for x in page.MediaBox]
@@ -83,8 +87,8 @@ def fix_pdf_boxes_and_bleed(
             m_llx, m_lly, m_urx, m_ury = mbox
             m_w_pt = abs(m_urx - m_llx)
             m_h_pt = abs(m_ury - m_lly)
-            m_w_mm = pt_to_mm(m_w_pt)
-            m_h_mm = pt_to_mm(m_h_pt)
+            m_w_mm = pt_to_mm(m_w_pt * unit)
+            m_h_mm = pt_to_mm(m_h_pt * unit)
 
             has_explicit_trim = False
             if "/TrimBox" in page:

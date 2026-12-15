@@ -308,6 +308,7 @@ def check_pdf(file_path, target_dpi=300):
         return
 
     print(f"--- Analizando: {os.path.basename(file_path)} ---")
+    results = {"warnings_details": [], "errors_details": []}
     try:
         doc = fitz.open(file_path)
     except Exception as e:

@@ -147,6 +147,16 @@ def limit_pdf_tac(pdf_path, output_path, max_tac_percent=300.0, include_vectors=
                     seen.add(xref)
                     pix = None
                     try:
+                        obj = pdf.get_object(xref, 0)
+                        cs_obj = obj.get("/ColorSpace")
+                        is_native_cmyk = str(cs_obj) == "/DeviceCMYK" or (
+                            isinstance(cs_obj, pikepdf.Array)
+                            and len(cs_obj) >= 2
+                            and str(cs_obj[0]) == "/ICCBased"
+                            and int(cs_obj[1].get("/N", 0)) == 4
+                        )
+                        if not is_native_cmyk or obj.get("/ImageMask"):
+                            continue
                         pix = pymupdf.Pixmap(doc, xref)
                         if not pix.colorspace or pix.colorspace.n != 4 or pix.alpha:
                             continue

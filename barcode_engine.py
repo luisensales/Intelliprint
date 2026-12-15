@@ -163,7 +163,7 @@ def _detect_qrcodes_in_page(
     mat = pymupdf.Matrix(zoom, zoom)
     pix = page.get_pixmap(matrix=mat, alpha=False)
     img = np.frombuffer(pix.samples, dtype=np.uint8).reshape((pix.height, pix.width, pix.n))
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if pix.n >= 3 else img
+    gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY) if pix.n >= 3 else img
 
     results = []
     qd = cv2.QRCodeDetector()
@@ -245,49 +245,49 @@ def _detect_1d_barcodes_in_page(
     mat = pymupdf.Matrix(zoom, zoom)
     pix = page.get_pixmap(matrix=mat, alpha=False)
     img = np.frombuffer(pix.samples, dtype=np.uint8).reshape((pix.height, pix.width, pix.n))
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if pix.n >= 3 else img
+    gray = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY) if pix.n >= 3 else img
 
     results = []
-
-    # 1. Gradiente morfológico Scharr para detectar transiciones de barras verticales
-    grad_x = cv2.Sobel(gray, ddepth=cv2.CV_32F, dx=1, dy=0, ksize=-1)
-    grad_y = cv2.Sobel(gray, ddepth=cv2.CV_32F, dx=0, dy=1, ksize=-1)
-    gradient = cv2.subtract(grad_x, grad_y)
-    gradient = cv2.convertScaleAbs(gradient)
-
-    blurred = cv2.blur(gradient, (9, 9))
-    _, thresh = cv2.threshold(blurred, 180, 255, cv2.THRESH_BINARY)
-
-    # Conectar barras horizontales adyacentes
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (21, 7))
-    closed = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, kernel)
-    closed = cv2.erode(closed, None, iterations=4)
-    closed = cv2.dilate(closed, None, iterations=4)
-
-    contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     scale = 72.0 / dpi
-
-    # Extraer todas las palabras y números de la página para asociar dígitos EAN
     text_words = page.get_text("words")
 
-    for c in contours:
-        x, y, w, h = cv2.boundingRect(c)
-        aspect = float(w) / float(h) if h > 0 else 0.0
-        area = w * h
+    # 1. Gradiente morfológico Scharr para detectar barras tanto horizontales (0°) como verticales (90°)
+    grad_x = cv2.Sobel(gray, ddepth=cv2.CV_32F, dx=1, dy=0, ksize=-1)
+    grad_y = cv2.Sobel(gray, ddepth=cv2.CV_32F, dx=0, dy=1, ksize=-1)
 
-        # Filtro de forma: un código de barras 1D tiene anchura >= altura y un área mínima
-        if area > 1400 and (0.7 <= aspect <= 6.0):
-            # Verificar si dentro de la caja hay una alta densidad de cambios de color blanco/negro
+    orientation_passes = [
+        ("horizontal", cv2.convertScaleAbs(cv2.subtract(grad_x, grad_y)), (21, 7)),
+        ("vertical", cv2.convertScaleAbs(cv2.subtract(grad_y, grad_x)), (7, 21)),
+    ]
+    seen_boxes = []
+
+    for orient, gradient, ksize in orientation_passes:
+        blurred = cv2.blur(gradient, (9, 9))
+        _, thresh = cv2.threshold(blurred, 180, 255, cv2.THRESH_BINARY)
+
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, ksize)
+        closed = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, kernel)
+        closed = cv2.erode(closed, None, iterations=4)
+        closed = cv2.dilate(closed, None, iterations=4)
+
+        contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+        for c in contours:
+            x, y, w, h = cv2.boundingRect(c)
+            aspect = float(w) / float(h) if h > 0 else 0.0
+            area = w * h
+
+            valid_aspect = (0.7 <= aspect <= 6.0) if orient == "horizontal" else (0.16 <= aspect <= 1.4)
+            if area <= 1400 or not valid_aspect:
+                continue
+
             crop_patch = gray[y:y+h, x:x+w]
             if crop_patch.shape[0] < 10 or crop_patch.shape[1] < 10:
                 continue
 
-            mid_row = crop_patch[crop_patch.shape[0] // 2, :]
-            # Contar transiciones claro/oscuro a lo largo de la línea central
-            diffs = np.abs(np.diff(mid_row.astype(int)))
+            scan_line = crop_patch[crop_patch.shape[0] // 2, :] if orient == "horizontal" else crop_patch[:, crop_patch.shape[1] // 2]
+            diffs = np.abs(np.diff(scan_line.astype(int)))
             transitions = np.sum(diffs > 40)
-
-            # Un código EAN/Code128 tiene típicamente entre 30 y 110 barras/transiciones
             if transitions < 18:
                 continue
 
@@ -295,23 +295,22 @@ def _detect_1d_barcodes_in_page(
             pt_y0 = y * scale
             pt_x1 = (x + w) * scale
             pt_y1 = (y + h) * scale
+            cand_rect = pymupdf.Rect(pt_x0, pt_y0, pt_x1, pt_y1)
+            if any((cand_rect & prev).get_area() > 0.5 * min(cand_rect.get_area(), prev.get_area()) for prev in seen_boxes):
+                continue
+            seen_boxes.append(cand_rect)
 
-            # Buscar dígitos cercanos en el texto (típicamente justo debajo o encima del código)
             matched_code = ""
             best_dist = 999999.0
-
-            # Buscar bloques de 8 a 13 dígitos
             for w_item in text_words:
                 wx0, wy0, wx1, wy1, word_text = w_item[0], w_item[1], w_item[2], w_item[3], w_item[4]
                 clean_digits = re.sub(r"[^\d]", "", word_text)
                 if len(clean_digits) in (8, 12, 13):
-                    # Distancia al centro de la caja detectada
-                    dist = abs(((wx0 + wx1) / 2.0) - ((pt_x0 + pt_x1) / 2.0)) + abs(wy0 - pt_y1)
-                    if dist < best_dist and dist < 50.0:  # Dentro de 50 pt
+                    dist = math.hypot(((wx0 + wx1) / 2.0) - ((pt_x0 + pt_x1) / 2.0), ((wy0 + wy1) / 2.0) - ((pt_y0 + pt_y1) / 2.0))
+                    if dist < best_dist and dist < max(60.0, max(pt_x1 - pt_x0, pt_y1 - pt_y0)):
                         best_dist = dist
                         matched_code = clean_digits
 
-            # Clasificar tipo de código
             if len(matched_code) == 13:
                 code_type = "EAN-13"
                 checksum_valid = _validate_ean_checksum(matched_code)
@@ -326,7 +325,7 @@ def _detect_1d_barcodes_in_page(
                 checksum_valid = None
 
             pad_pt = 2.0 * PT_PER_MM
-            pt_rect = pymupdf.Rect(pt_x0, pt_y0, pt_x1, pt_y1)
+            pt_rect = cand_rect
             pt_rect_padded = pymupdf.Rect(
                 max(0, pt_rect.x0 - pad_pt),
                 max(0, pt_rect.y0 - pad_pt),
@@ -533,6 +532,7 @@ def fix_barcodes_in_pdf(
             captured_samples = bytes(capture.samples)
             captured_width, captured_height = capture.width, capture.height
 
+            preserved_digit_words = []
             if add_quiet_zone:
                 pad_pt = quiet_zone_margin_mm * PT_PER_MM
                 q_rect = pymupdf.Rect(
@@ -541,11 +541,27 @@ def fix_barcodes_in_pdf(
                     min(page.rect.x1, rect_pt.x1 + pad_pt),
                     min(page.rect.y1, rect_pt.y1 + pad_pt),
                 )
+                for w_item in page.get_text("words"):
+                    w_txt = w_item[4].strip()
+                    w_rect = pymupdf.Rect(w_item[:4])
+                    if w_rect.intersects(q_rect) and not w_rect.intersects(rect_pt) and re.fullmatch(r"[\d\s\-<>]+", w_txt):
+                        preserved_digit_words.append((w_rect, w_txt))
+
                 shape = page.new_shape()
                 shape.draw_rect(q_rect)
                 # Blanco puro opaco en calado (fill=(1,1,1))
                 shape.finish(fill=(1, 1, 1), color=None)
                 shape.commit()
+
+                for w_rect, w_txt in preserved_digit_words:
+                    fsize = max(5.0, min(14.0, w_rect.height * 0.85))
+                    page.insert_text(
+                        pymupdf.Point(w_rect.x0, w_rect.y1 - max(0.5, w_rect.height * 0.15)),
+                        w_txt,
+                        fontsize=fsize,
+                        fontname="helv",
+                        color=(0, 0, 0),
+                    )
 
             # 2. Renderizado de alta resolución de la silueta de barras a 100% K puro
             if force_pure_k:

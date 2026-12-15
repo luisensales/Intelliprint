@@ -11,13 +11,20 @@ FILL_PATH = ('f', 'F', 'f*', 'B', 'B*', 'b', 'b*')
 STROKE_PATH = ('S', 's', 'B', 'B*', 'b', 'b*')
 
 
+def _has_visible_glyphs(val) -> bool:
+    if isinstance(val, (bytes, bytearray, pikepdf.String)):
+        raw = bytes(val)
+        return bool(raw) and (b'\x00' in raw or any(b not in b' \t\r\n\x0c' for b in raw))
+    return bool(str(val).strip())
+
+
 def visible_text(operator, operands):
     if not operands:
         return False
     if operator == 'TJ':
-        return any(str(item).strip() for item in operands[0]
+        return any(_has_visible_glyphs(item) for item in operands[0]
                    if not isinstance(item, (int, float, Decimal)))
-    return bool(str(operands[-1]).strip())
+    return _has_visible_glyphs(operands[-1])
 
 
 def resolve_color_space(reference, resources, seen=()):
@@ -42,6 +49,8 @@ def resolve_color_space(reference, resources, seen=()):
             if actual_family != {1: 'GRAY', 3: 'RGB', 4: 'CMYK'}[channels]:
                 raise ValueError('El perfil ICCBased no coincide con sus canales declarados.')
             return device, None
+        if family == 'Indexed' and len(reference) >= 2:
+            return resolve_color_space(reference[1], resources, seen)
         if family == 'Separation':
             return family, str(reference[1]).lstrip('/')
         if family == 'DeviceN':
@@ -54,7 +63,7 @@ def initial_color(space):
     family, names = space
     if family == 'DeviceCMYK':
         return (0., 0., 0., 1.)
-    if family == 'DeviceRGB':
+    if family in ('DeviceRGB', 'CalRGB', 'Lab'):
         return (0., 0., 0.)
     if family == 'Separation':
         return (1.,)
@@ -100,9 +109,9 @@ def painting_components(operator, operands, state):
 
 def color_is_white(space, color):
     family = space[0]
-    if family == 'DeviceGray':
+    if family in ('DeviceGray', 'CalGray'):
         return len(color) == 1 and color[0] >= .99
-    if family == 'DeviceRGB':
+    if family in ('DeviceRGB', 'CalRGB'):
         return len(color) == 3 and all(c >= .98 for c in color)
     if family == 'DeviceCMYK':
         return len(color) == 4 and all(c <= .01 for c in color)

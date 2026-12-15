@@ -126,10 +126,6 @@ def _looks_like_code_or_abbrev(word):
         return True
     if re.search(r'[A-Z][a-z]+[A-Z]', word):  # CamelCase
         return True
-    # Capitalised proper nouns / English brand names (Gemini, Claude, Basque, Factory…)
-    # These are capitalised, mostly non-Spanish, with no known inflection
-    if word[0].isupper() and len(word) >= 3:
-        return True  # Let the validity check handle capitalised Spanish words separately
     return False
 
 

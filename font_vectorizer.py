@@ -82,14 +82,19 @@ def outline_fonts_in_pdf(pdf_path, output_path, target_pages=None):
                     original.pages[index] = replacement
                     # Keep unused catalog resources too. They may document
                     # technical inks; only actual operators determine plate use.
-                    resources = original.pages[index].Resources
-                    if original_spaces and "/ColorSpace" not in resources:
-                        resources.ColorSpace = pikepdf.Dictionary()
-                    for key, value in original_spaces.items():
-                        if key not in resources.ColorSpace:
-                            resources.ColorSpace[key] = value
+                    if original_spaces and "/Resources" not in original.pages[index]:
+                        original.pages[index].Resources = pikepdf.Dictionary()
+                    resources = original.pages[index].get("/Resources")
+                    if original_spaces and isinstance(resources, pikepdf.Dictionary):
+                        if "/ColorSpace" not in resources:
+                            resources.ColorSpace = pikepdf.Dictionary()
+                        for key, value in original_spaces.items():
+                            if key not in resources.ColorSpace:
+                                resources.ColorSpace[key] = value
                     for key, values in boxes.items():
                         original.pages[index][key] = pikepdf.Array(values)
+                    if "/UserUnit" in page:
+                        original.pages[index].UserUnit = page["/UserUnit"]
                     original.pages[index].Rotate = rotation
                 spots_after = {s["name"] for s in extract_pdf_spot_colors(original)}
                 if spots_before != spots_after or used_before != used_spot_names(original):

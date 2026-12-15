@@ -274,14 +274,16 @@ def _silence_spots_in_pdf(pike_doc: pikepdf.Pdf, spots_to_silence: set[str]) -> 
                 spot_colorants = [c for c in colorants if c not in _PROCESS_ONLY_NAMES]
                 if spot_colorants and all(c in spots_to_silence for c in spot_colorants):
                     domain = pikepdf.Array([val for _ in colorants for val in (0.0, 1.0)])
-                    cs_v[2] = pikepdf.Name.DeviceCMYK
-                    cs_v[3] = pikepdf.Dictionary(
-                        FunctionType=2,
+                    ps_code = ("{ " + ("pop " * len(colorants)) + "0 0 0 0 }").encode("ascii")
+                    fn = pikepdf.Stream(
+                        pike_doc,
+                        ps_code,
+                        FunctionType=4,
                         Domain=domain,
-                        C0=pikepdf.Array([0.0, 0.0, 0.0, 0.0]),
-                        C1=pikepdf.Array([0.0, 0.0, 0.0, 0.0]),
-                        N=1,
+                        Range=pikepdf.Array([0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]),
                     )
+                    cs_v[2] = pikepdf.Name.DeviceCMYK
+                    cs_v[3] = pike_doc.make_indirect(fn)
                     modified = True
     return modified
 

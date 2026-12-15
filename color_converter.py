@@ -204,6 +204,9 @@ def convert_rgb_images_to_cmyk(
             del raw_bytes, img_info
 
             obj = pike_doc.get_object(xref, 0)
+            if obj.get("/ImageMask"):
+                result["images_skipped"] += 1
+                continue
             obj.write(cmyk_bytes, filter=pikepdf.Name("/DCTDecode"))
             del cmyk_bytes
             obj["/Width"] = w
@@ -212,8 +215,10 @@ def convert_rgb_images_to_cmyk(
             obj["/BitsPerComponent"] = 8
             obj["/Decode"] = pikepdf.Array([1, 0, 1, 0, 1, 0, 1, 0])
 
-            # Limpiar parametros tecnicos antiguos incompatibles con el nuevo stream DCTDecode
-            # NOTA: Se conservan expresamente /SMask y /Mask para preservar las mascaras de transparencia (canales alfa)
+            # Se conserva /SMask y /Mask cuando es stream; los Color Key Masks (Array RGB de 6 elems)
+            # son inválidos tras convertir a DeviceCMYK (4 canales).
+            if isinstance(obj.get("/Mask"), pikepdf.Array):
+                del obj["/Mask"]
             for key in ["/DecodeParms", "/Intent", "/Alternates"]:
                 try:
                     del obj[key]

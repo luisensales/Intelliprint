@@ -308,6 +308,99 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertEqual(dl.status_code, 200)
         self.assertEqual(dl.headers.get('content-type'), 'application/pdf')
 
+    def test_phase3_gwg_spellcheck_cid_devicen_safety_margin_and_checker(self):
+        import gwg_validator
+        import pdf_checker
+        import pdf_graphics
+        import safety_margin_engine
+        import separations_viewer
+        import spellcheck_engine
+
+        # 1. pdf_graphics.visible_text detects binary CID glyph 0x0009
+        self.assertTrue(pdf_graphics.visible_text('Tj', [pikepdf.String(b'\x00\x09')]))
+        self.assertFalse(pdf_graphics.visible_text('Tj', [pikepdf.String(b'   ')]))
+        self.assertEqual(pdf_graphics.initial_color(('CalRGB', None)), (0., 0., 0.))
+
+        # 2. spellcheck checks capitalized words too (sentence-start typo)
+        cap_pdf = self.root / 'cap_typo.pdf'
+        with pymupdf.open() as doc:
+            p = doc.new_page()
+            p.insert_text((72, 72), 'Inpresora preparada para produccion.', fontsize=12)
+            doc.save(cap_pdf)
+        with pymupdf.open(cap_pdf) as doc:
+            sp_findings = spellcheck_engine.PrepressSpellChecker().check_pdf_text(doc)
+        self.assertTrue(any(f['word'].lower() == 'inpresora' for f in sp_findings))
+
+        # 3. gwg_validator catches unembedded Base14 font, 0.0 w hairline, and white_overprint
+        raw_gwg = self.root / 'gwg_edge.pdf'
+        raw_pdf(raw_gwg, b'q 0 w 0 0 0 1 K 10 10 m 100 10 l S Q BT /F1 12 Tf 20 30 Td (Hola) Tj ET', font=True)
+        rep = gwg_validator.validate_pdf_gwg(
+            raw_gwg,
+            standard_id='gwg_2015_sheetfed',
+            job_data={'job_summary': {'overprint_stats': {'white_overprint': 2}}},
+        )
+        checks_map = {c['id']: c['status'] for c in rep['checks']}
+        self.assertEqual(checks_map['CHK_FONTS_EMBEDDED'], 'FAIL')
+        self.assertEqual(checks_map['CHK_WHITE_OVERPRINT'], 'FAIL')
+        self.assertEqual(checks_map['CHK_HAIRLINES'], 'WARNING')
+
+        # 4. separations_viewer._silence_spots_in_pdf produces FunctionType 4 on DeviceN
+        dn_pdf = self.root / 'devicen.pdf'
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page(page_size=(100, 100))
+            fn = pdf.make_stream(b'{ pop pop 0 0 0 0 }', FunctionType=4,
+                                 Domain=pikepdf.Array([0, 1, 0, 1]), Range=pikepdf.Array([0, 1, 0, 1, 0, 1, 0, 1]))
+            page.Resources = pikepdf.Dictionary(ColorSpace=pikepdf.Dictionary(
+                CS1=pikepdf.Array([pikepdf.Name.DeviceN, pikepdf.Array([pikepdf.Name('/P1'), pikepdf.Name('/P2')]), pikepdf.Name.DeviceCMYK, fn])))
+            separations_viewer._silence_spots_in_pdf(pdf, {'P1', 'P2'})
+            silenced_fn = page.Resources.ColorSpace.CS1[3]
+            self.assertEqual(int(silenced_fn.FunctionType), 4)
+            pdf.save(dn_pdf)
+
+        # 5. tac_limiter skips 4-ink /DeviceN images instead of overwriting ColorSpace to DeviceCMYK
+        dn_img_pdf = self.root / 'devicen_img.pdf'
+        dn_img_out = self.root / 'devicen_img_out.pdf'
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page(page_size=(100, 100))
+            im = pdf.make_stream(b'\xff\xff\xff\xff')
+            im.Type = pikepdf.Name.XObject
+            im.Subtype = pikepdf.Name.Image
+            im.Width = im.Height = 1
+            im.BitsPerComponent = 8
+            fn = pdf.make_stream(b'{ pop pop pop pop 1 1 1 1 }', FunctionType=4,
+                                 Domain=pikepdf.Array([0, 1, 0, 1, 0, 1, 0, 1]),
+                                 Range=pikepdf.Array([0, 1, 0, 1, 0, 1, 0, 1]))
+            im.ColorSpace = pikepdf.Array([
+                pikepdf.Name.DeviceN,
+                pikepdf.Array([pikepdf.Name('/Cyan'), pikepdf.Name('/Magenta'), pikepdf.Name('/Yellow'), pikepdf.Name('/Spot1')]),
+                pikepdf.Name.DeviceCMYK,
+                fn,
+            ])
+            page.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Im=im))
+            page.Contents = pdf.make_stream(b'q 100 0 0 100 0 0 cm /Im Do Q')
+            pdf.save(dn_img_pdf)
+        res_tac = limit_pdf_tac(dn_img_pdf, dn_img_out, max_tac_percent=280.0)
+        self.assertEqual(res_tac['images_clamped'], 0)
+
+        # 6. safety_margin_engine handles rotated page TrimBox cleanly
+        rot_pdf = self.root / 'rotated_trim.pdf'
+        with pymupdf.open() as doc:
+            p = doc.new_page(width=200, height=400)
+            p.set_trimbox(pymupdf.Rect(10, 10, 190, 390))
+            p.set_rotation(90)
+            p.insert_text((200, 100), 'TextoSeguroCentro', fontsize=12)
+            doc.save(rot_pdf)
+        sm = safety_margin_engine.inspect_safety_margins(rot_pdf, safety_margin_mm=3.0)
+        self.assertGreater(sm['pages'][0]['dimensions_mm'][0], sm['pages'][0]['dimensions_mm'][1])
+
+        # 7. pdf_checker.check_pdf does not raise NameError on edge elements without bleed
+        edge_pdf = self.root / 'edge_bleed.pdf'
+        with pymupdf.open() as doc:
+            p = doc.new_page(width=200, height=200)
+            p.draw_rect(pymupdf.Rect(0, 0, 200, 200), fill=(0.2, 0.4, 0.8), color=None)
+            doc.save(edge_pdf)
+        pdf_checker.check_pdf(str(edge_pdf))
+
 
 if __name__ == '__main__':
     unittest.main()

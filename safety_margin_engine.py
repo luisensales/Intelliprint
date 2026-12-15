@@ -64,6 +64,18 @@ def detect_document_binding_mode(
     return "bound_publication"
 
 
+def _visual_trimbox(page: pymupdf.Page) -> pymupdf.Rect:
+    """Devuelve el TrimBox en coordenadas visuales (alineado con page.rect / get_text)."""
+    trim = page.rect
+    try:
+        tb = page.trimbox
+        if tb and tb.is_valid and tb.width > 20 and tb.height > 20:
+            trim = tb * page.rotation_matrix
+    except Exception:
+        pass
+    return trim
+
+
 def inspect_safety_margins(
     pdf_path: str | Path,
     safety_margin_mm: float = 3.0,
@@ -97,14 +109,8 @@ def inspect_safety_margins(
         page = doc[page_idx]
         page_num = page_idx + 1
 
-        # Obtener TrimBox y BleedBox
-        trim = page.rect
-        try:
-            tb = page.trimbox
-            if tb and tb.is_valid and tb.width > 20 and tb.height > 20:
-                trim = tb
-        except Exception:
-            pass
+        # Obtener TrimBox visual alineado con page.rect y get_text()
+        trim = _visual_trimbox(page)
 
         trim_w_mm = round(trim.width * MM_PER_PT, 1)
         trim_h_mm = round(trim.height * MM_PER_PT, 1)
@@ -289,14 +295,8 @@ def render_safety_margin_preview(
     temp_page = temp_doc.new_page(width=page.rect.width, height=page.rect.height)
     temp_page.show_pdf_page(page.rect, doc, page_index)
 
-    # Coordenadas TrimBox
-    trim = page.rect
-    try:
-        tb = page.trimbox
-        if tb and tb.is_valid and tb.width > 20 and tb.height > 20:
-            trim = tb
-    except Exception:
-        pass
+    # Coordenadas TrimBox en espacio visual rotado
+    trim = _visual_trimbox(page)
 
     shape = temp_page.new_shape()
 
