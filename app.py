@@ -269,6 +269,67 @@ DIDACTIC_SCENARIOS_DIR = BASE_DIR / "didactic_scenarios"
 CUSTOM_CHALLENGES_DIR = DATA_DIR / "custom_challenges"
 WORKSHEETS_DIR = DATA_DIR / "worksheets"
 
+_JOB_PROGRESS_LOCK = threading.Lock()
+_JOB_PROGRESS: Dict[str, Dict[str, Any]] = {}
+
+
+def _set_job_progress(
+    job_id: str,
+    operation: str,
+    step: int,
+    total_steps: int,
+    label: str,
+    *,
+    status: str = "running",
+    percent: Optional[int] = None,
+) -> dict:
+    """Actualiza el progreso en memoria de una operación pesada por job_id."""
+    safe_total = max(1, int(total_steps or 1))
+    safe_step = max(0, min(int(step or 0), safe_total))
+    if percent is None:
+        pct = int(round((safe_step / safe_total) * 100))
+    else:
+        pct = int(percent)
+    pct = max(0, min(100, pct))
+    now = time.time()
+    payload = {
+        "job_id": job_id,
+        "operation": operation,
+        "status": status,
+        "step": safe_step,
+        "total_steps": safe_total,
+        "percent": pct,
+        "label": label,
+        "updated_at": now,
+    }
+    with _JOB_PROGRESS_LOCK:
+        if len(_JOB_PROGRESS) > 256:
+            stale = [
+                k for k, v in _JOB_PROGRESS.items()
+                if now - float(v.get("updated_at") or 0.0) > 900.0
+            ]
+            for k in stale:
+                _JOB_PROGRESS.pop(k, None)
+        _JOB_PROGRESS[job_id] = payload
+        return dict(payload)
+
+
+def _get_job_progress(job_id: str) -> dict:
+    """Devuelve la instantánea más reciente del progreso de una operación para job_id."""
+    with _JOB_PROGRESS_LOCK:
+        entry = _JOB_PROGRESS.get(job_id)
+        if not entry:
+            return {
+                "job_id": job_id,
+                "operation": None,
+                "status": "idle",
+                "step": 0,
+                "total_steps": 0,
+                "percent": 0,
+                "label": "",
+            }
+        return dict(entry)
+
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 JOBS_DIR.mkdir(parents=True, exist_ok=True)
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
@@ -413,6 +474,13 @@ app.add_middleware(
 )
 
 engine = IntelliPrintEngine()
+
+
+@app.get("/api/jobs/{job_id}/progress")
+def get_job_progress_endpoint(job_id: str):
+    """Devuelve el progreso por pasos de la operación en curso para un trabajo."""
+    safe_id = safe_job_id(job_id)
+    return _get_job_progress(safe_id)
 
 # ---------------------------------------------------------------------------
 # Limpieza automática de jobs antiguos
@@ -1165,36 +1233,57 @@ def verify_production_endpoint(job_id: str, request: Request, body: dict = Body(
         report["pdf_display_name"] = display_name
         report["pdf_filename"] = display_name
 
-        # Generar certificado PDF de conformidad
-        cert_path = JOBS_DIR / f"{safe_id}_certificado_gwg.pdf"
-        generate_gwg_certificate_pdf(job_data, report, cert_path)
+        lang = str(body.get("lang") or "es").strip().lower()
+        if lang not in ("es", "eu", "en"):
+            lang = "es"
+        # Limpiar certificados GWG previos de este trabajo para evitar cachés obsoletas tras re-validar
+        for suffix in ("", "_es", "_eu", "_en"):
+            stale_cert = JOBS_DIR / f"{safe_id}_certificado_gwg{suffix}.pdf"
+            if stale_cert.exists():
+                try:
+                    stale_cert.unlink(missing_ok=True)
+                except Exception:
+                    pass
+
+        # Generar certificado PDF de conformidad en el idioma solicitado
+        cert_suffix = "" if lang == "es" else f"_{lang}"
+        cert_path = JOBS_DIR / f"{safe_id}_certificado_gwg{cert_suffix}.pdf"
+        generate_gwg_certificate_pdf(job_data, report, cert_path, lang=lang)
 
         job_data["production_validation"] = report
         job_data["production_validation_certificate_path"] = str(cert_path)
         _write_job_json(job_json_path, job_data, pdf_path_for_cloud=target_pdf, save_cloud=True)
 
-        report["certificate_url"] = f"/api/validation/certificate/{job_id}"
+        report["certificate_url"] = (
+            f"/api/validation/certificate/{job_id}?lang={lang}"
+            if lang != "es"
+            else f"/api/validation/certificate/{job_id}"
+        )
         return report
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Error validando contra norma GWG: {exc}")
 
 
 @app.get("/api/validation/certificate/{job_id}")
-def download_validation_certificate_endpoint(job_id: str):
+def download_validation_certificate_endpoint(job_id: str, lang: Optional[str] = None):
     """Descarga el Certificado Oficial de Producción pericial en PDF firmado digitalmente."""
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
     if not job_json_path.exists():
         raise HTTPException(status_code=404, detail="Trabajo no encontrado.")
 
-    cert_path = JOBS_DIR / f"{safe_id}_certificado_gwg.pdf"
+    cert_lang = (lang or "es").strip().lower()
+    if cert_lang not in ("es", "eu", "en"):
+        cert_lang = "es"
+    cert_suffix = "" if cert_lang == "es" else f"_{cert_lang}"
+    cert_path = JOBS_DIR / f"{safe_id}_certificado_gwg{cert_suffix}.pdf"
     if not cert_path.exists():
         with open(job_json_path, "r", encoding="utf-8") as f:
             job_data = json.load(f)
         meta = job_data.get("job_meta", {})
         target_pdf = get_latest_cumulative_pdf(meta) or meta.get("file_path")
         report = job_data.get("production_validation") or validate_pdf_gwg(target_pdf, "gwg_2015_sheetfed", job_data)
-        generate_gwg_certificate_pdf(job_data, report, cert_path)
+        generate_gwg_certificate_pdf(job_data, report, cert_path, lang=cert_lang)
 
     return FileResponse(
         path=str(cert_path),
@@ -3549,6 +3638,14 @@ def limit_tac_endpoint(
         raise HTTPException(status_code=400, detail="PDF de origen no encontrado en el servidor.")
 
     output_path = JOBS_DIR / f"{safe_id}_tac_limited.pdf"
+    _set_job_progress(
+        safe_id,
+        "tac",
+        1,
+        3,
+        f"Limitando imágenes CMYK{' y vectores' if include_vectors else ''} a {int(round(max_tac))} %...",
+        percent=20,
+    )
     try:
         result = limit_pdf_tac(
             source_pdf,
@@ -3557,8 +3654,13 @@ def limit_tac_endpoint(
             include_vectors=include_vectors,
         )
     except ValueError as exc:
+        _set_job_progress(safe_id, "tac", 1, 3, "Error al limitar la tinta TAC.", status="error", percent=100)
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:
+        _set_job_progress(safe_id, "tac", 1, 3, "Error al limitar la tinta TAC.", status="error", percent=100)
+        raise
     if not result.get("success"):
+        _set_job_progress(safe_id, "tac", 1, 3, "No se pudo limitar la tinta de todas las imágenes.", status="error", percent=100)
         raise HTTPException(status_code=422, detail="No se pudo limitar la tinta de todas las imagenes.")
 
     job_meta["has_tac_limited"] = True
@@ -3567,7 +3669,9 @@ def limit_tac_endpoint(
     register_cumulative_fix(job_data, output_path, "tac_limited")
 
     # Regenerar certificado técnico PDF
+    _set_job_progress(safe_id, "tac", 2, 3, "Re-analizando PDF y verificando cobertura TAC final...", percent=70)
     refresh_job_analysis(job_data, get_latest_cumulative_pdf(job_meta))
+    _set_job_progress(safe_id, "tac", 3, 3, "Actualizando ficha técnica e historial...", percent=90)
     cert_path = JOBS_DIR / f"{safe_id}_ficha_tecnica.pdf"
     try:
         generate_preflight_certificate_pdf(job_data, cert_path)
@@ -3575,6 +3679,7 @@ def limit_tac_endpoint(
         print(f"[limit-tac] Error regenerando certificado: {e}")
 
     _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
+    _set_job_progress(safe_id, "tac", 3, 3, f"Limitación TAC a {int(round(max_tac))} % completada.", status="done", percent=100)
 
     return {
         "report": job_data,
@@ -4069,9 +4174,35 @@ def batch_fix_endpoint(
         steps_applied = []
         temp_files = []
 
+        run_cmyk_vectors = cmyk_images if cmyk_vectors is None else cmyk_vectors
+        batch_plan = [
+            (trapping, "Auto-Trapping y sobreimpresión 100% K / barnices"),
+            (hairlines, "Engrosado de filetes finos (hairlines)"),
+            (fonts, "Comprobación y trazado de tipografías"),
+            (geometry, "Normalización de cajas ISO y sangrado"),
+            (mirror_bleed and profile["min_bleed_mm"] > 0, "Sangrado sintético por reflejo (Mirror Bleed)"),
+            (cmyk_images and profile["color_family"] == "CMYK", "Conversión de imágenes RGB a CMYK"),
+            (run_cmyk_vectors and profile["color_family"] == "CMYK", "Conversión de textos y vectores RGB a CMYK / 100% K"),
+            (spot_colors, "Conversión de tintas planas Pantone a CMYK"),
+            (icc, "Aplicación de OutputIntent ICC"),
+            (tac and profile["color_family"] == "CMYK", "Limitación de cobertura total de tinta (TAC)"),
+            (printer_marks and profile["color_family"] == "CMYK", "Marcas de imprenta y registro"),
+        ]
+        batch_total_steps = max(2, sum(1 for enabled, _ in batch_plan if enabled) + 1)
+        batch_step_idx = 0
+
+        def _advance_batch_progress(label: str):
+            nonlocal batch_step_idx
+            batch_step_idx = min(batch_total_steps, batch_step_idx + 1)
+            pct = max(5, min(95, int(round((batch_step_idx / batch_total_steps) * 92))))
+            _set_job_progress(safe_id, "batch_fix", batch_step_idx, batch_total_steps, label, percent=pct)
+
+        _set_job_progress(safe_id, "batch_fix", 0, batch_total_steps, "Preparando cadena de correcciones automáticas...", percent=4)
+
         try:
             # 1. Trapping & Overprint Killer
             if trapping:
+                _advance_batch_progress("Auto-Trapping y sobreimpresión 100% K / barnices...")
                 step1_out = JOBS_DIR / f"{safe_id}_bstep1_trapping.pdf"
                 temp_files.append(step1_out)
                 w_out = JOBS_DIR / f"{safe_id}_bw_tmp.pdf"
@@ -4126,6 +4257,7 @@ def batch_fix_endpoint(
 
             # 2. Corrector de Hairlines (< 0.25 pt)
             if hairlines:
+                _advance_batch_progress("Engrosando filetes finos (hairlines)...")
                 step2_out = JOBS_DIR / f"{safe_id}_bstep2_hairlines.pdf"
                 temp_files.append(step2_out)
                 hl_res = fix_hairlines(str(current_in), str(step2_out), hairline_threshold=profile["min_hairline_pt"], target_width=max(0.30, profile["min_hairline_pt"]))
@@ -4146,6 +4278,7 @@ def batch_fix_endpoint(
 
             # 3. Trazado de tipografías a curvas
             if fonts:
+                _advance_batch_progress("Comprobando e incrustando/trazando tipografías...")
                 font_error_pages = [
                     f.get("page") for f in job_data.get("findings", [])
                     if (f.get("rule_id") == "USED_FONTS_EMBEDDED"
@@ -4187,6 +4320,7 @@ def batch_fix_endpoint(
 
             # 4. Normalización de Cajas de Página y Sangrado 3 mm
             if geometry:
+                _advance_batch_progress("Normalizando cajas ISO (TrimBox / BleedBox)...")
                 step4_out = JOBS_DIR / f"{safe_id}_bstep4_geometry.pdf"
                 temp_files.append(step4_out)
                 geom_res = fix_pdf_boxes_and_bleed(str(current_in), str(step4_out), target_bleed_mm=profile["min_bleed_mm"])
@@ -4207,6 +4341,7 @@ def batch_fix_endpoint(
 
             # 4b. Sangrado Sintético por Reflejo perimetral de píxeles (Mirror Bleed)
             if mirror_bleed and profile["min_bleed_mm"] > 0:
+                _advance_batch_progress("Generando sangrado sintético por reflejo (Mirror Bleed)...")
                 step_mb_out = JOBS_DIR / f"{safe_id}_bstep_mirrorbleed.pdf"
                 temp_files.append(step_mb_out)
                 mb_res = generate_mirror_bleed(str(current_in), str(step_mb_out), bleed_mm=profile["min_bleed_mm"])
@@ -4233,6 +4368,7 @@ def batch_fix_endpoint(
 
             # 4c. Conversión de imágenes RGB a CMYK (ISO Coated v2 / FOGRA39)
             if cmyk_images and profile["color_family"] == "CMYK":
+                _advance_batch_progress("Convirtiendo imágenes RGB a CMYK...")
                 step_cmyk_out = JOBS_DIR / f"{safe_id}_bstep_cmyk.pdf"
                 temp_files.append(step_cmyk_out)
                 dst_icc = ICC_DIR / "ISOcoated_v2_eci.icc"
@@ -4263,8 +4399,8 @@ def batch_fix_endpoint(
                     ]
 
             # 4c-bis. Conversión de textos y vectores RGB a CMYK / 100% K puro
-            run_cmyk_vectors = cmyk_images if cmyk_vectors is None else cmyk_vectors
             if run_cmyk_vectors and profile["color_family"] == "CMYK":
+                _advance_batch_progress("Convirtiendo textos y vectores RGB a CMYK / 100% K...")
                 step_vec_out = JOBS_DIR / f"{safe_id}_bstep_cmyk_vectors.pdf"
                 temp_files.append(step_vec_out)
                 dst_icc = ICC_DIR / "ISOcoated_v2_eci.icc"
@@ -4293,6 +4429,7 @@ def batch_fix_endpoint(
 
             # 4d. Descomposición de Tintas Planas / Pantone a CMYK
             if spot_colors:
+                _advance_batch_progress("Descomponiendo tintas planas Pantone a CMYK...")
                 step_spots_out = JOBS_DIR / f"{safe_id}_bstep_spots.pdf"
                 temp_files.append(step_spots_out)
                 spots_res = convert_spot_colors_to_cmyk(
@@ -4320,6 +4457,7 @@ def batch_fix_endpoint(
 
             # 5. OutputIntent ICC
             if icc:
+                _advance_batch_progress("Incrustando perfil OutputIntent ICC...")
                 step5_out = JOBS_DIR / f"{safe_id}_bstep5_icc.pdf"
                 temp_files.append(step5_out)
                 shutil.copyfile(str(current_in), str(step5_out))
@@ -4347,6 +4485,7 @@ def batch_fix_endpoint(
 
             # 6. Limitador de Cobertura Total de Tinta (TAC <= 300%)
             if tac and profile["color_family"] == "CMYK":
+                _advance_batch_progress(f"Limitando cobertura total de tinta (TAC <= {int(round(profile['max_tac']))}%)...")
                 step6_out = JOBS_DIR / f"{safe_id}_bstep6_tac.pdf"
                 temp_files.append(step6_out)
                 tac_res = limit_pdf_tac(
@@ -4371,6 +4510,7 @@ def batch_fix_endpoint(
 
             # 7. Marcas de Imprenta (Opcional)
             if printer_marks and profile["color_family"] == "CMYK":
+                _advance_batch_progress("Añadiendo marcas de corte, registro y tira de control...")
                 step7_out = JOBS_DIR / f"{safe_id}_bstep7_marks.pdf"
                 temp_files.append(step7_out)
                 orig_filename = job_meta.get("filename", "documento.pdf")
@@ -4387,6 +4527,9 @@ def batch_fix_endpoint(
             if str(current_in) != str(final_batch_path):
                 shutil.copyfile(str(current_in), str(final_batch_path))
 
+        except Exception:
+            _set_job_progress(safe_id, "batch_fix", max(1, batch_step_idx), batch_total_steps, "Error en el proceso automático de preimpresión.", status="error", percent=100)
+            raise
         finally:
             for tmp in temp_files:
                 if tmp.exists() and tmp != final_batch_path:
@@ -4404,6 +4547,7 @@ def batch_fix_endpoint(
         register_cumulative_fix(job_data, final_batch_path, "batch_fixed")
 
         # Verify every rule against the final cumulative PDF.
+        _advance_batch_progress("Verificando preflight final y generando ficha técnica...")
         refresh_job_analysis(job_data, final_batch_path)
         all_findings = job_data["findings"]
         tech = job_data["triple_result"]["technical"]
@@ -4414,6 +4558,7 @@ def batch_fix_endpoint(
         generate_preflight_certificate_pdf(job_data, cert_path)
 
         _write_job_json(job_json_path, job_data, pdf_path_for_cloud=final_batch_path, save_cloud=True)
+        _set_job_progress(safe_id, "batch_fix", batch_total_steps, batch_total_steps, "Taller en 1 Clic completado.", status="done", percent=100)
 
 
         pending_errors = [
@@ -4749,8 +4894,10 @@ def generate_imposition_endpoint(job_id: str, request: Request, body: dict = Bod
     add_slug = bool(body.get("add_slug", True))
 
     output_pdf = job_output_path(f"{safe_id}_pliego_imposicion_{sheet_size.lower()}.pdf")
+    _set_job_progress(safe_id, "imposition", 1, 3, f"Calculando cuadrícula {sheet_size} y poses de montaje...", percent=20)
 
     try:
+        _set_job_progress(safe_id, "imposition", 2, 3, f"Generando pliego PDF ({mode}, {sheet_size}) con marcas y sangre...", percent=55)
         result = generate_imposed_pdf(
             pdf_path=target_pdf,
             output_path=output_pdf,
@@ -4770,6 +4917,7 @@ def generate_imposition_endpoint(job_id: str, request: Request, body: dict = Bod
             gap_y_mm=gap_y_mm,
         )
 
+        _set_job_progress(safe_id, "imposition", 3, 3, "Guardando pliego y actualizando previsualización...", percent=90)
         job_meta["imposed_pdf_path"] = str(output_pdf)
         job_meta["imposition_source_sha256"] = job_meta.get("current_sha256") or job_meta.get("sha256")
         job_meta["last_imposition_plan"] = result
@@ -4779,10 +4927,13 @@ def generate_imposition_endpoint(job_id: str, request: Request, body: dict = Bod
 
         result["download_url"] = f"/api/imposition/download/{job_id}"
         result["preview_url"] = f"/api/imposition/preview/{job_id}?sheet_size={sheet_size}&orientation={orientation}&mode={mode}&gap_mm={gap_mm}&gap_x_mm={gap_x_mm}&gap_y_mm={gap_y_mm}&t={int(time.time())}"
+        _set_job_progress(safe_id, "imposition", 3, 3, f"Pliego {sheet_size} generado correctamente.", status="done", percent=100)
         return result
     except ValueError as e:
+        _set_job_progress(safe_id, "imposition", 1, 3, "Parámetros de imposición no válidos.", status="error", percent=100)
         raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception as e:
+        _set_job_progress(safe_id, "imposition", 1, 3, "Error generando pliego de imposición.", status="error", percent=100)
         raise HTTPException(status_code=500, detail=f"Error generando pliego de imposición: {e}")
 
 

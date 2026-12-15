@@ -873,18 +873,134 @@ def _check_hairlines(doc: pymupdf.Document, std: Dict[str, Any], checks: List[Di
 # GENERADOR DEL CERTIFICADO OFICIAL DE CONFORMIDAD GWG / PDF/X
 # ---------------------------------------------------------------------------
 
+_GWG_CERT_STRINGS: Dict[str, Dict[str, Any]] = {
+    "es": {
+        "header_title": "INTELLIPRINT · CERTIFICADO OFICIAL DE CONFORMIDAD GWG / PDF/X",
+        "header_sub": "Salesianos Urnieta · CIFP Mendizabala LHII · Departamento de Artes Gráficas",
+        "audited_std": "Norma Auditada",
+        "verdict_title": "DICTAMEN TÉCNICO DE PRODUCCIÓN:",
+        "quality_score": "Puntuación de Calidad",
+        "passed_lbl": "Conformes",
+        "warnings_lbl": "Advertencias",
+        "errors_lbl": "Errores",
+        "file_lbl": "Fichero Auditado:",
+        "id_lbl": "Identificador:",
+        "sha_lbl": "Huella SHA-256:",
+        "date_lbl": "Fecha Certificación:",
+        "matrix_title": "MATRIZ DE COMPROBACIONES PERICIALES CON EVIDENCIA",
+        "tag_pass": "[PASS]",
+        "tag_warn": "[AVISO]",
+        "tag_fail": "[ERROR]",
+        "cat_lbl": "Categoría",
+        "crit_lbl": "Criterio",
+        "ev_lbl": "Evidencia",
+        "imp_lbl": "Impacto",
+        "no_obs": "Sin observaciones.",
+        "sign_title": "VISTO BUENO DE PRODUCCIÓN Y FIRMA DIGITAL",
+        "op_title": "Responsable de Preimpresión / CTP:",
+        "op_desc": "Certificado de conformidad generado y verificado.",
+        "op_sign": "Firma Operador: ______________________",
+        "press_title": "Jefe de Producción / Maquinista Offset:",
+        "press_desc": "Aprobado para tirada en prensa según norma {std}.",
+        "press_sign": "Visto Bueno Prensa: ___________________",
+        "footer": "IntelliPrint v2.0 · Certificación conforme a directrices Ghent Workgroup (GWG) e ISO 15930 · Huella criptográfica no alterable",
+        "verdict_map": {},
+    },
+    "eu": {
+        "header_title": "INTELLIPRINT · GWG / PDF/X ADOSTASUN-ZIURTAGIRI OFIZIALA",
+        "header_sub": "Salesianos Urnieta · CIFP Mendizabala LHII · Arte Grafikoetako Saila",
+        "audited_std": "Auditaturiko Araua",
+        "verdict_title": "EKOIZPENAREN IRIZPEN TEKNIKOA:",
+        "quality_score": "Kalitate Puntuazioa",
+        "passed_lbl": "Egokiak",
+        "warnings_lbl": "Abisuak",
+        "errors_lbl": "Erroreak",
+        "file_lbl": "Fitxategia:",
+        "id_lbl": "Identifikatzailea:",
+        "sha_lbl": "SHA-256 Aztarna:",
+        "date_lbl": "Ziurtapen Data:",
+        "matrix_title": "EBIDENTZIADUN IKUSKAPEN TEKNIKOAREN MATRIZEA",
+        "tag_pass": "[EGOKIA]",
+        "tag_warn": "[ABISUA]",
+        "tag_fail": "[ERROREA]",
+        "cat_lbl": "Kategoria",
+        "crit_lbl": "Irizpidea",
+        "ev_lbl": "Ebidentzia",
+        "imp_lbl": "Eragina",
+        "no_obs": "Oharrik gabe.",
+        "sign_title": "EKOIZPEN ONIRITZIA ETA SINADURA DIGITALA",
+        "op_title": "Aurreinprimaketa / CTP Arduraduna:",
+        "op_desc": "Adostasun-ziurtagiria sortu eta egiaztatua.",
+        "op_sign": "Operadore Sinadura: __________________",
+        "press_title": "Ekoizpen Burua / Offset Makinista:",
+        "press_desc": "Tiraldirako prestatua ({std}).",
+        "press_sign": "Prentsa Oniritzia: ___________________",
+        "footer": "IntelliPrint v2.0 · Ghent Workgroup (GWG) eta ISO 15930 irizpideen araberako ziurtagiria · Aztarna kriptografiko aldaezina",
+        "verdict_map": {
+            "APROBADO PARA PRODUCCIÓN": "EKOIZPENERAKO ONARTUA",
+            "APROBADO CON RESERVAS": "OHARREKIN ONARTUA",
+            "RECHAZADO PARA PRENSA": "PRENTSARAKO BAZTERTUA",
+            "APTO PARA PRODUCCIÓN": "EKOIZPENERAKO EGOKIA",
+            "CON OBSERVACIONES": "OHARREKIN",
+            "RECHAZADO": "BAZTERTUA",
+        },
+    },
+    "en": {
+        "header_title": "INTELLIPRINT · OFFICIAL GWG / PDF/X CONFORMANCE CERTIFICATE",
+        "header_sub": "Salesianos Urnieta · CIFP Mendizabala LHII · Graphic Arts Department",
+        "audited_std": "Audited Standard",
+        "verdict_title": "TECHNICAL PRODUCTION VERDICT:",
+        "quality_score": "Quality Score",
+        "passed_lbl": "Passed",
+        "warnings_lbl": "Warnings",
+        "errors_lbl": "Errors",
+        "file_lbl": "Audited File:",
+        "id_lbl": "Job ID:",
+        "sha_lbl": "SHA-256 Digest:",
+        "date_lbl": "Issued At:",
+        "matrix_title": "EXPERT PREFLIGHT & EVIDENCE MATRIX",
+        "tag_pass": "[PASS]",
+        "tag_warn": "[WARN]",
+        "tag_fail": "[FAIL]",
+        "cat_lbl": "Category",
+        "crit_lbl": "Criterion",
+        "ev_lbl": "Evidence",
+        "imp_lbl": "Impact",
+        "no_obs": "No issues found.",
+        "sign_title": "PRODUCTION SIGN-OFF & DIGITAL SIGNATURE",
+        "op_title": "Prepress / CTP Operator:",
+        "op_desc": "Conformance certificate generated and verified.",
+        "op_sign": "Operator Signature: __________________",
+        "press_title": "Production Manager / Press Operator:",
+        "press_desc": "Cleared for press under {std}.",
+        "press_sign": "Press Sign-off: ______________________",
+        "footer": "IntelliPrint v2.0 · Certified under Ghent Workgroup (GWG) & ISO 15930 guidelines · Tamper-evident cryptographic hash",
+        "verdict_map": {
+            "APROBADO PARA PRODUCCIÓN": "APPROVED FOR PRODUCTION",
+            "APROBADO CON RESERVAS": "APPROVED WITH WARNINGS",
+            "RECHAZADO PARA PRENSA": "REJECTED FOR PRESS",
+            "APTO PARA PRODUCCIÓN": "APPROVED FOR PRODUCTION",
+            "CON OBSERVACIONES": "WITH WARNINGS",
+            "RECHAZADO": "REJECTED",
+        },
+    },
+}
+
+
 def generate_gwg_certificate_pdf(
     job_data: Dict[str, Any],
     validation_report: Dict[str, Any],
     output_pdf_path: str | Path,
+    lang: str = "es",
 ) -> Path:
     """
     Genera el Certificado Oficial de Producción pericial en PDF firmado digitalmente.
-    Incluye resumen de auditoría, sello de conformidad, tabla de evidencias y firmas de taller.
+    Incluye resumen de auditoría, sello de conformidad, tabla de evidencias y firmas de taller (ES/EU/EN).
     """
     out_file = Path(output_pdf_path)
     out_file.parent.mkdir(parents=True, exist_ok=True)
 
+    loc = _GWG_CERT_STRINGS.get((lang or "es").strip().lower(), _GWG_CERT_STRINGS["es"])
     meta = job_data.get("job_meta") or {}
     job_id = meta.get("job_id", "DESCONOCIDO")
     filename = meta.get("filename", "documento.pdf")
@@ -892,7 +1008,8 @@ def generate_gwg_certificate_pdf(
     evaluated_at = validation_report.get("evaluated_at", datetime.now(timezone.utc).isoformat())
 
     std = validation_report["standard"]
-    verdict = validation_report["overall_verdict"]
+    raw_verdict = str(validation_report["overall_verdict"])
+    verdict = loc["verdict_map"].get(raw_verdict.upper(), raw_verdict)
     color_type = validation_report["verdict_color"]
     stats = validation_report["stats"]
 
@@ -924,42 +1041,48 @@ def generate_gwg_certificate_pdf(
 
     # 1. ENCABEZADO OFICIAL
     page.draw_rect(pymupdf.Rect(35, y, 560, y + 65), color=None, fill=c_navy)
-    page.insert_text(pymupdf.Point(48, y + 25), "INTELLIPRINT · CERTIFICADO OFICIAL DE CONFORMIDAD GWG / PDF/X", fontsize=11, color=c_white, fontname="hebo")
-    page.insert_text(pymupdf.Point(48, y + 42), "Salesianos Urnieta · CIFP Mendizabala LHII · Departamento de Artes Gráficas", fontsize=8.5, color=(0.75, 0.82, 0.92), fontname="helv")
-    page.insert_text(pymupdf.Point(48, y + 55), f"Norma Auditada: {std['name']} ({std['iso_reference']})", fontsize=7.5, color=(0.60, 0.70, 0.85), fontname="helv")
+    page.insert_text(pymupdf.Point(48, y + 25), loc["header_title"], fontsize=11, color=c_white, fontname="hebo")
+    page.insert_text(pymupdf.Point(48, y + 42), loc["header_sub"], fontsize=8.5, color=(0.75, 0.82, 0.92), fontname="helv")
+    page.insert_text(pymupdf.Point(48, y + 55), f"{loc['audited_std']}: {std['name']} ({std['iso_reference']})", fontsize=7.5, color=(0.60, 0.70, 0.85), fontname="helv")
 
     y += 75
 
     # 2. SELLO DE DICTAMEN DE CONFORMIDAD
     page.draw_rect(pymupdf.Rect(35, y, 560, y + 55), color=c_verdict_border, fill=c_verdict_bg, width=1.2)
-    page.insert_text(pymupdf.Point(48, y + 23), "DICTAMEN TÉCNICO DE PRODUCCIÓN:", fontsize=8.5, color=c_verdict_fg, fontname="hebo")
+    page.insert_text(pymupdf.Point(48, y + 23), loc["verdict_title"], fontsize=8.5, color=c_verdict_fg, fontname="hebo")
     page.insert_text(pymupdf.Point(48, y + 43), verdict, fontsize=14, color=c_verdict_fg, fontname="hebo")
 
     # Estadísticas a la derecha del sello
-    page.insert_text(pymupdf.Point(360, y + 22), f"Puntuación de Calidad: {validation_report['score_percent']}%", fontsize=9.5, color=c_verdict_fg, fontname="hebo")
-    page.insert_text(pymupdf.Point(360, y + 40), f"✓ {stats['passed']} Conformes   ⚠ {stats['warnings']} Advertencias   ✕ {stats['errors']} Errores", fontsize=8.5, color=c_slate, fontname="helv")
+    page.insert_text(pymupdf.Point(345, y + 22), f"{loc['quality_score']}: {validation_report['score_percent']}%", fontsize=9.5, color=c_verdict_fg, fontname="hebo")
+    page.insert_text(
+        pymupdf.Point(345, y + 40),
+        f"{stats['passed']} {loc['passed_lbl']} · {stats['warnings']} {loc['warnings_lbl']} · {stats['errors']} {loc['errors_lbl']}",
+        fontsize=8.2,
+        color=c_slate,
+        fontname="helv",
+    )
 
     y += 65
 
     # 3. METADATOS DEL DOCUMENTO
     page.draw_rect(pymupdf.Rect(35, y, 560, y + 55), color=c_border, fill=c_bg_light, width=0.8)
-    page.insert_text(pymupdf.Point(45, y + 18), "Fichero Auditado:", fontsize=8, color=c_slate, fontname="hebo")
+    page.insert_text(pymupdf.Point(45, y + 18), loc["file_lbl"], fontsize=8, color=c_slate, fontname="hebo")
     page.insert_text(pymupdf.Point(125, y + 18), str(filename)[:45], fontsize=8, color=c_navy, fontname="hebo")
 
-    page.insert_text(pymupdf.Point(360, y + 18), "Identificador:", fontsize=8, color=c_slate, fontname="hebo")
-    page.insert_text(pymupdf.Point(425, y + 18), str(job_id), fontsize=8, color=c_navy, fontname="helv")
+    page.insert_text(pymupdf.Point(360, y + 18), loc["id_lbl"], fontsize=8, color=c_slate, fontname="hebo")
+    page.insert_text(pymupdf.Point(430, y + 18), str(job_id), fontsize=8, color=c_navy, fontname="helv")
 
-    page.insert_text(pymupdf.Point(45, y + 34), "Huella SHA-256:", fontsize=8, color=c_slate, fontname="hebo")
+    page.insert_text(pymupdf.Point(45, y + 34), loc["sha_lbl"], fontsize=8, color=c_slate, fontname="hebo")
     page.insert_text(pymupdf.Point(125, y + 34), f"{sha256[:32]}...{sha256[-12:]}" if len(sha256) > 40 else sha256, fontsize=7.5, color=c_navy, fontname="cour")
 
-    page.insert_text(pymupdf.Point(360, y + 34), "Fecha Certificación:", fontsize=8, color=c_slate, fontname="hebo")
+    page.insert_text(pymupdf.Point(360, y + 34), loc["date_lbl"], fontsize=8, color=c_slate, fontname="hebo")
     page.insert_text(pymupdf.Point(450, y + 34), evaluated_at[:19].replace("T", " ") + " UTC", fontsize=7.5, color=c_navy, fontname="helv")
 
     y += 65
 
     # 4. TABLA PERICIAL DE EVIDENCIAS Y CONSECUENCIAS EN TALLER
     page.draw_rect(pymupdf.Rect(35, y, 560, y + 20), color=None, fill=c_navy)
-    page.insert_text(pymupdf.Point(45, y + 14), "MATRIZ DE COMPROBACIONES PERICIALES CON EVIDENCIA", fontsize=8.5, color=c_white, fontname="hebo")
+    page.insert_text(pymupdf.Point(45, y + 14), loc["matrix_title"], fontsize=8.5, color=c_white, fontname="hebo")
 
     y += 24
 
@@ -967,29 +1090,29 @@ def generate_gwg_certificate_pdf(
         chk_st = chk["status"]
         if chk_st == "PASS":
             c_icon = (0.1, 0.6, 0.2)
-            icon_txt = "[PASS]"
+            icon_txt = loc["tag_pass"]
         elif chk_st == "WARNING":
             c_icon = (0.8, 0.5, 0.1)
-            icon_txt = "[AVISO]"
+            icon_txt = loc["tag_warn"]
         else:
             c_icon = (0.8, 0.1, 0.1)
-            icon_txt = "[ERROR]"
+            icon_txt = loc["tag_fail"]
 
         page.draw_rect(pymupdf.Rect(35, y, 560, y + 42), color=c_border, fill=c_white, width=0.5)
 
         # Fila superior: Estado, Título y Categoría
         page.insert_text(pymupdf.Point(42, y + 13), icon_txt, fontsize=8, color=c_icon, fontname="hebo")
-        page.insert_text(pymupdf.Point(85, y + 13), chk["title"][:48], fontsize=8.5, color=c_navy, fontname="hebo")
-        page.insert_text(pymupdf.Point(380, y + 13), f"Categoría: {chk['category']}", fontsize=7.5, color=c_slate, fontname="helv")
+        page.insert_text(pymupdf.Point(92, y + 13), chk["title"][:46], fontsize=8.5, color=c_navy, fontname="hebo")
+        page.insert_text(pymupdf.Point(380, y + 13), f"{loc['cat_lbl']}: {chk['category']}", fontsize=7.5, color=c_slate, fontname="helv")
 
         # Fila intermedia: Criterio vs Evidencia encontrada
-        ev_sum = chk.get("evidence", {}).get("summary", "Sin observaciones.")
-        page.insert_text(pymupdf.Point(42, y + 25), f"• Criterio: {chk['standard_criterion'][:60]}", fontsize=7.5, color=c_slate, fontname="helv")
-        page.insert_text(pymupdf.Point(42, y + 36), f"• Evidencia: {ev_sum[:65]}", fontsize=7.5, color=c_navy, fontname="helv")
+        ev_sum = chk.get("evidence", {}).get("summary", loc["no_obs"])
+        page.insert_text(pymupdf.Point(42, y + 25), f"• {loc['crit_lbl']}: {chk['standard_criterion'][:58]}", fontsize=7.5, color=c_slate, fontname="helv")
+        page.insert_text(pymupdf.Point(42, y + 36), f"• {loc['ev_lbl']}: {ev_sum[:63]}", fontsize=7.5, color=c_navy, fontname="helv")
 
         # Consecuencia en taller a la derecha
-        impact = chk.get("workshop_impact", "")[:50]
-        page.insert_text(pymupdf.Point(340, y + 30), f"Impacto: {impact}", fontsize=7, color=(0.4, 0.3, 0.1), fontname="helv")
+        impact = chk.get("workshop_impact", "")[:48]
+        page.insert_text(pymupdf.Point(340, y + 30), f"{loc['imp_lbl']}: {impact}", fontsize=7, color=(0.4, 0.3, 0.1), fontname="helv")
 
         y += 45
 
@@ -999,7 +1122,7 @@ def generate_gwg_certificate_pdf(
     box_h = 80
     page.draw_rect(pymupdf.Rect(35, y, 560, y + box_h), color=c_border, fill=c_bg_light, width=0.8)
     page.draw_rect(pymupdf.Rect(35, y, 560, y + 18), color=None, fill=(0.90, 0.92, 0.96))
-    page.insert_text(pymupdf.Point(45, y + 13), "VISTO BUENO DE PRODUCCIÓN Y FIRMA DIGITAL", fontsize=8.5, color=c_navy, fontname="hebo")
+    page.insert_text(pymupdf.Point(45, y + 13), loc["sign_title"], fontsize=8.5, color=c_navy, fontname="hebo")
 
     # Dos columnas de firma
     col_w = (560 - 35) / 2.0
@@ -1007,17 +1130,17 @@ def generate_gwg_certificate_pdf(
     page.draw_line(pymupdf.Point(mid_x, y + 18), pymupdf.Point(mid_x, y + box_h), color=c_border, width=0.5)
 
     # Columna 1: Operador de Preimpresión
-    page.insert_text(pymupdf.Point(45, y + 32), "Responsable de Preimpresión / CTP:", fontsize=8, color=c_navy, fontname="hebo")
-    page.insert_text(pymupdf.Point(45, y + 45), "Certificado de conformidad generado y verificado.", fontsize=7.5, color=c_slate, fontname="helv")
-    page.insert_text(pymupdf.Point(45, y + 68), "Firma Operador: ______________________", fontsize=7.5, color=c_slate, fontname="helv")
+    page.insert_text(pymupdf.Point(45, y + 32), loc["op_title"], fontsize=8, color=c_navy, fontname="hebo")
+    page.insert_text(pymupdf.Point(45, y + 45), loc["op_desc"], fontsize=7.5, color=c_slate, fontname="helv")
+    page.insert_text(pymupdf.Point(45, y + 68), loc["op_sign"], fontsize=7.5, color=c_slate, fontname="helv")
 
     # Columna 2: Jefe de Taller / Prensa
-    page.insert_text(pymupdf.Point(mid_x + 15, y + 32), "Jefe de Producción / Maquinista Offset:", fontsize=8, color=c_navy, fontname="hebo")
-    page.insert_text(pymupdf.Point(mid_x + 15, y + 45), f"Aprobado para tirada en prensa según norma {std['name'][:25]}.", fontsize=7.5, color=c_slate, fontname="helv")
-    page.insert_text(pymupdf.Point(mid_x + 15, y + 68), "Visto Bueno Prensa: ___________________", fontsize=7.5, color=c_slate, fontname="helv")
+    page.insert_text(pymupdf.Point(mid_x + 15, y + 32), loc["press_title"], fontsize=8, color=c_navy, fontname="hebo")
+    page.insert_text(pymupdf.Point(mid_x + 15, y + 45), loc["press_desc"].format(std=std["name"][:25]), fontsize=7.5, color=c_slate, fontname="helv")
+    page.insert_text(pymupdf.Point(mid_x + 15, y + 68), loc["press_sign"], fontsize=7.5, color=c_slate, fontname="helv")
 
     # Pie de página pericial
-    page.insert_text(pymupdf.Point(35, 825), "IntelliPrint v2.0 · Certificación conforme a directrices Ghent Workgroup (GWG) e ISO 15930 · Huella criptográfica no alterable", fontsize=7, color=(0.55, 0.60, 0.68), fontname="helv")
+    page.insert_text(pymupdf.Point(35, 825), loc["footer"], fontsize=7, color=(0.55, 0.60, 0.68), fontname="helv")
 
     with atomic_output(out_file) as temp_out:
         doc.save(str(temp_out), garbage=4, deflate=True)

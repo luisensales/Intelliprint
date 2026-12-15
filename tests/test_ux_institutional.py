@@ -72,6 +72,23 @@ class UXAndInstitutionalTests(unittest.TestCase):
             self.assertIn("FINAL ARTWORK GUIDE", txt_en)
             self.assertIn("Missing Perimeter Bleed", txt_en)
 
+    def test_job_progress_endpoint_tracks_steps_and_bypasses_heavy_slot(self):
+        client = TestClient(app.app)
+        job_id = "progress-test-01"
+        idle = client.get(f"/api/jobs/{job_id}/progress")
+        self.assertEqual(idle.status_code, 200)
+        self.assertEqual(idle.json()["status"], "idle")
+
+        app._set_job_progress(job_id, "batch_fix", 3, 6, "Normalizando cajas ISO...", percent=50)
+        running = client.get(f"/api/jobs/{job_id}/progress")
+        self.assertEqual(running.status_code, 200)
+        data = running.json()
+        self.assertEqual(data["operation"], "batch_fix")
+        self.assertEqual(data["step"], 3)
+        self.assertEqual(data["total_steps"], 6)
+        self.assertEqual(data["percent"], 50)
+        self.assertEqual(data["status"], "running")
+
 
 if __name__ == "__main__":
     unittest.main()

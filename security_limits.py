@@ -190,6 +190,11 @@ class RequestLimitsMiddleware:
                 path.startswith("/api/history/")
                 and path.count("/") == 3
             )
+            or (
+                path.startswith("/api/jobs/")
+                and path.endswith("/progress")
+                and path.count("/") == 4
+            )
             or path in (
                 "/api/icc-catalog",
                 "/api/storage-status",

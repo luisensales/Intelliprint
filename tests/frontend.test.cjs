@@ -1276,3 +1276,57 @@ test('Block 3 FP upgrades: strict_exam_mode controls and custom challenge expect
   assert.ok(html.includes('name="fpCustomRuleChk"'), 'custom challenge rule checkboxes must exist');
   assert.ok(html.includes('comp.expected_rules_eval'), 'submission inspector must display expected_rules_eval');
 });
+
+test('Block 4 UX, progress polling & trilingual GWG certificates', async () => {
+  assert.ok(!html.includes("getElementById('btnTacLimiter')"), 'dead btnTacLimiter DOM lookup must be removed');
+  assert.ok(html.includes('id="batchProgressBox"'), 'batchProgressBox element must exist');
+  assert.ok(html.includes('id="impProgressBox"'), 'impProgressBox element must exist');
+
+  const document = fakeDocument();
+  document.documentElement = { lang: 'es' };
+  document.querySelectorAll = () => [];
+  document.getElementById('gwgBtnDownloadCertificate').href = '/api/validation/certificate/job-b4';
+  const polls = [];
+  const context = {
+    document,
+    currentAppLang: 'eu',
+    currentJobId: 'job-b4',
+    localStorage: { setItem() {}, getItem: () => null },
+    notifyUser() {},
+    updateKioskThemeButton() {},
+    setInterval: () => 42,
+    clearInterval: () => {},
+    setTimeout: (fn) => { fn(); return 1; },
+    fetch: async (url) => {
+      polls.push(url);
+      return {
+        ok: true,
+        json: async () => ({
+          job_id: 'job-b4',
+          operation: 'batch_fix',
+          status: 'running',
+          step: 2,
+          total_steps: 5,
+          percent: 40,
+          label: 'Engrosando filetes...',
+        }),
+      };
+    },
+  };
+  loadFunctions(context, ['getClientReportUrl', 'getGwgCertificateUrl', 'applyAppLanguage', 'startJobProgressPolling']);
+
+  assert.equal(context.getGwgCertificateUrl('job-b4'), '/api/validation/certificate/job-b4?lang=eu');
+  context.applyAppLanguage();
+  assert.equal(document.getElementById('gwgBtnDownloadCertificate').href, '/api/validation/certificate/job-b4?lang=eu');
+  context.currentAppLang = 'es';
+  assert.equal(context.getGwgCertificateUrl('job-b4'), '/api/validation/certificate/job-b4');
+
+  const updates = [];
+  const stop = context.startJobProgressPolling('job-b4', 'batch_fix', (p) => updates.push(p));
+  await new Promise((r) => setTimeout(r, 10));
+  stop();
+  assert.deepEqual(polls, ['/api/jobs/job-b4/progress']);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].percent, 40);
+  assert.equal(updates[0].step, 2);
+});

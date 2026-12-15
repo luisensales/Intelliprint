@@ -143,11 +143,23 @@ class GwgValidatorTests(unittest.TestCase):
             self.assertIn("overall_verdict", data)
             self.assertIn("certificate_url", data)
 
-            # 4. GET /api/validation/certificate/{job_id}
+            # 4. GET /api/validation/certificate/{job_id} (ES / EU / EN)
             resp_cert = client.get(f"/api/validation/certificate/{job_id}")
             self.assertEqual(resp_cert.status_code, 200)
             self.assertEqual(resp_cert.headers["content-type"], "application/pdf")
             self.assertGreater(len(resp_cert.content), 1000)
+
+            resp_cert_eu = client.get(f"/api/validation/certificate/{job_id}?lang=eu")
+            self.assertEqual(resp_cert_eu.status_code, 200)
+            with pymupdf.open(stream=resp_cert_eu.content, filetype="pdf") as doc_eu:
+                txt_eu = "\n".join(p.get_text() for p in doc_eu)
+            self.assertIn("ADOSTASUN-ZIURTAGIRI", txt_eu)
+
+            resp_cert_en = client.get(f"/api/validation/certificate/{job_id}?lang=en")
+            self.assertEqual(resp_cert_en.status_code, 200)
+            with pymupdf.open(stream=resp_cert_en.content, filetype="pdf") as doc_en:
+                txt_en = "\n".join(p.get_text() for p in doc_en)
+            self.assertIn("CONFORMANCE CERTIFICATE", txt_en)
         finally:
             app.JOBS_DIR = orig_jobs
 

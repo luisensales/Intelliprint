@@ -1650,6 +1650,17 @@
         </div>
       </div>
 
+      <!-- Progreso en vivo del lote -->
+      <div id="batchProgressBox" class="hidden px-6 py-2.5 bg-emerald-50/90 border-t border-emerald-200 shrink-0 space-y-1.5" role="status" aria-live="polite">
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <span id="batchProgressLabel" class="font-semibold text-emerald-900 truncate">Preparando correcciones...</span>
+          <span id="batchProgressPct" class="font-bold text-emerald-700 shrink-0">0 %</span>
+        </div>
+        <div class="w-full h-2 bg-emerald-100 rounded-full overflow-hidden">
+          <div id="batchProgressBar" class="h-full bg-emerald-600 transition-all duration-300" style="width: 4%"></div>
+        </div>
+      </div>
+
       <!-- Footer buttons fijos abajo -->
       <div class="flex items-center justify-between gap-3 px-6 py-3.5 bg-slate-50 border-t border-slate-200 shrink-0">
         <button onclick="closeBatchFixModal()" id="batchCancelBtn" class="px-4 py-2 text-xs font-semibold text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-100 transition cursor-pointer">
@@ -1842,6 +1853,17 @@
             <i class="fa-solid fa-table-cells text-3xl mb-2 text-slate-600 block"></i>
             Cargando previsualización del pliego...
           </div>
+        </div>
+      </div>
+
+      <!-- Progreso en vivo de imposición -->
+      <div id="impProgressBox" class="hidden px-6 py-2 bg-indigo-50/90 border-t border-indigo-200 shrink-0 space-y-1" role="status" aria-live="polite">
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <span id="impProgressLabel" class="font-semibold text-indigo-900 truncate">Preparando pliego de imposición...</span>
+          <span id="impProgressPct" class="font-bold text-indigo-700 shrink-0">0 %</span>
+        </div>
+        <div class="w-full h-1.5 bg-indigo-100 rounded-full overflow-hidden">
+          <div id="impProgressBar" class="h-full bg-indigo-600 transition-all duration-300" style="width: 5%"></div>
         </div>
       </div>
 
@@ -4343,6 +4365,39 @@
         : `/api/download-client-report/${jobId}`;
     }
 
+    function getGwgCertificateUrl(jobId) {
+      if (!jobId) return '#';
+      return currentAppLang && currentAppLang !== 'es'
+        ? `/api/validation/certificate/${jobId}?lang=${encodeURIComponent(currentAppLang)}`
+        : `/api/validation/certificate/${jobId}`;
+    }
+
+    function startJobProgressPolling(jobId, expectedOperation, onUpdate) {
+      if (!jobId || typeof fetch !== 'function' || typeof setInterval !== 'function') {
+        return () => {};
+      }
+      let active = true;
+      let timerId = null;
+      const poll = async () => {
+        if (!active) return;
+        try {
+          const resp = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/progress`, { cache: 'no-store' });
+          if (!resp.ok || !active) return;
+          const progress = await resp.json().catch(() => null);
+          if (!active || !progress || progress.operation !== expectedOperation) return;
+          if (typeof onUpdate === 'function') onUpdate(progress);
+        } catch (_err) {
+          // Telemetry polling failure is non-blocking
+        }
+      };
+      timerId = setInterval(poll, 450);
+      if (typeof setTimeout === 'function') setTimeout(poll, 120);
+      return () => {
+        active = false;
+        if (timerId !== null && typeof clearInterval === 'function') clearInterval(timerId);
+      };
+    }
+
     function applyAppLanguage() {
       if (typeof document === 'undefined') return;
       if (document.documentElement) document.documentElement.lang = currentAppLang;
@@ -4367,6 +4422,11 @@
         if (downloadClientBtn) downloadClientBtn.href = getClientReportUrl(currentJobId);
         const signedClientBtn = document.getElementById('signedDownloadClientReportBtn');
         if (signedClientBtn) signedClientBtn.href = getClientReportUrl(currentJobId);
+        const gwgCertBtn = document.getElementById('gwgBtnDownloadCertificate');
+        const gwgHref = gwgCertBtn ? (typeof gwgCertBtn.getAttribute === 'function' ? gwgCertBtn.getAttribute('href') : gwgCertBtn.href) : '';
+        if (gwgCertBtn && gwgHref && gwgHref !== '#') {
+          gwgCertBtn.href = getGwgCertificateUrl(currentJobId);
+        }
       }
       const reader = document.getElementById('manualReader');
       if (reader && reader.getAttribute && reader.getAttribute('src')) {
@@ -4891,13 +4951,6 @@
 
       const tacStatus = document.getElementById('tacCorrectionStatus');
       if (tacStatus) { tacStatus.classList.add('hidden'); tacStatus.textContent = ''; }
-      const tacButton = document.getElementById('btnTacLimiter');
-      if (tacButton) {
-        const limit = getTacLimit(data);
-        tacButton.disabled = false;
-        tacButton.innerHTML = `<i class="fa-solid fa-droplet text-cyan-600"></i> <span>Limitar TAC a ${limit} %</span>`;
-        tacButton.title = `Limitar las imágenes CMYK a ${limit} % y volver a analizar`;
-      }
       document.getElementById('resFileName').textContent = data.job_meta.filename;
       document.getElementById('resProfileBadge').textContent = data.job_meta.profile_id;
       const hashField = document.getElementById('resFileHash');
@@ -6395,6 +6448,26 @@
       const origHtml = btn.innerHTML;
       btn.disabled = true;
       btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Limitando TAC a ${maxTac} %...`;
+      const tacStatusEl = document.getElementById('tacCorrectionStatus');
+      if (tacStatusEl && tacStatusEl.classList) {
+        tacStatusEl.className = 'p-3 rounded-xl border text-xs bg-sky-50 border-sky-200 text-sky-900 space-y-1.5';
+        tacStatusEl.innerHTML = `<div class="flex items-center justify-between gap-2"><span class="font-semibold">Limitando cobertura TAC a ${maxTac} %...</span><span class="font-bold">15 %</span></div><div class="w-full h-1.5 bg-sky-100 rounded-full overflow-hidden"><div class="h-full bg-sky-600 transition-all duration-300" style="width: 15%"></div></div>`;
+        tacStatusEl.classList.remove('hidden');
+      }
+      const stopTacPoll = typeof startJobProgressPolling === 'function'
+        ? startJobProgressPolling(operationJobId, 'tac', (p) => {
+            if (currentJobId !== operationJobId) return;
+            const pct = Math.max(5, Math.min(100, Number(p.percent) || 0));
+            const txt = p.total_steps ? `Paso ${p.step}/${p.total_steps}: ${p.label}` : (p.label || 'Procesando...');
+            const safeTxt = typeof escapeHtml === 'function' ? escapeHtml(txt) : txt;
+            btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> ${pct}% · TAC ${maxTac}%`;
+            if (tacStatusEl && tacStatusEl.classList) {
+              tacStatusEl.className = 'p-3 rounded-xl border text-xs bg-sky-50 border-sky-200 text-sky-900 space-y-1.5';
+              tacStatusEl.innerHTML = `<div class="flex items-center justify-between gap-2"><span class="font-semibold truncate">${safeTxt}</span><span class="font-bold shrink-0">${pct} %</span></div><div class="w-full h-1.5 bg-sky-100 rounded-full overflow-hidden"><div class="h-full bg-sky-600 transition-all duration-300" style="width: ${pct}%"></div></div>`;
+              tacStatusEl.classList.remove('hidden');
+            }
+          })
+        : () => {};
 
       try {
         const vecQuery = includeVectors ? '&include_vectors=true' : '';
@@ -6439,16 +6512,19 @@
           updateHeaderDownload();
           window.open(data.download_url, '_blank');
         } else {
+          if (tacStatusEl && tacStatusEl.classList) tacStatusEl.classList.add('hidden');
           alert('Error al limitar TAC: ' + (data.detail || `Error HTTP ${res.status}`));
           btn.disabled = false;
           btn.innerHTML = origHtml;
         }
       } catch (err) {
         console.error('Error:', err);
+        if (tacStatusEl && tacStatusEl.classList) tacStatusEl.classList.add('hidden');
         alert('Error de conexión al limitar TAC.');
         btn.disabled = false;
         btn.innerHTML = origHtml;
       } finally {
+        stopTacPoll();
         if (btn) { btn.disabled = false; btn.innerHTML = origHtml; }
       }
     }
@@ -7636,6 +7712,28 @@
       const cancelBtn = document.getElementById('batchCancelBtn');
       if (cancelBtn) cancelBtn.disabled = true;
 
+      const batchProgressBox = document.getElementById('batchProgressBox');
+      const batchProgressLabel = document.getElementById('batchProgressLabel');
+      const batchProgressPct = document.getElementById('batchProgressPct');
+      const batchProgressBar = document.getElementById('batchProgressBar');
+      if (batchProgressBox && batchProgressBox.classList) {
+        batchProgressBox.classList.remove('hidden');
+        if (batchProgressLabel) batchProgressLabel.textContent = 'Iniciando cadena de correcciones...';
+        if (batchProgressPct) batchProgressPct.textContent = '4 %';
+        if (batchProgressBar && batchProgressBar.style) batchProgressBar.style.width = '4%';
+      }
+      const stopBatchPoll = typeof startJobProgressPolling === 'function'
+        ? startJobProgressPolling(jobId, 'batch_fix', (p) => {
+            if (currentJobId !== jobId) return;
+            const pct = Math.max(4, Math.min(100, Number(p.percent) || 0));
+            const txt = p.total_steps ? `Paso ${p.step}/${p.total_steps}: ${p.label}` : (p.label || 'Procesando...');
+            if (batchProgressLabel) batchProgressLabel.textContent = txt;
+            if (batchProgressPct) batchProgressPct.textContent = `${pct} %`;
+            if (batchProgressBar && batchProgressBar.style) batchProgressBar.style.width = `${pct}%`;
+            btn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> ${pct}% (${p.step}/${p.total_steps || 1})...`;
+          })
+        : () => {};
+
       try {
         const params = new URLSearchParams({
           trapping,
@@ -7819,6 +7917,8 @@
         btn.disabled = false; btn.innerHTML = origHtml;
         if (cancelBtn) cancelBtn.disabled = false;
       } finally {
+        stopBatchPoll();
+        if (batchProgressBox && batchProgressBox.classList) batchProgressBox.classList.add('hidden');
         if (currentJobId !== jobId) {
           btn.disabled = false;
           btn.innerHTML = origHtml;
@@ -8083,12 +8183,35 @@
       const colorBar = document.getElementById('impColorBarChk')?.checked ?? true;
       const slug = document.getElementById('impSlugChk')?.checked ?? true;
 
+      const impJobId = currentJobId;
       const origHtml = btn.innerHTML;
       btn.disabled = true;
       btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Generando pliego...';
 
+      const impProgressBox = document.getElementById('impProgressBox');
+      const impProgressLabel = document.getElementById('impProgressLabel');
+      const impProgressPct = document.getElementById('impProgressPct');
+      const impProgressBar = document.getElementById('impProgressBar');
+      if (impProgressBox && impProgressBox.classList) {
+        impProgressBox.classList.remove('hidden');
+        if (impProgressLabel) impProgressLabel.textContent = `Calculando pliego ${sheetSize}...`;
+        if (impProgressPct) impProgressPct.textContent = '15 %';
+        if (impProgressBar && impProgressBar.style) impProgressBar.style.width = '15%';
+      }
+      const stopImpPoll = typeof startJobProgressPolling === 'function'
+        ? startJobProgressPolling(impJobId, 'imposition', (p) => {
+            if (currentJobId !== impJobId) return;
+            const pct = Math.max(5, Math.min(100, Number(p.percent) || 0));
+            const txt = p.total_steps ? `Paso ${p.step}/${p.total_steps}: ${p.label}` : (p.label || 'Generando pliego...');
+            if (impProgressLabel) impProgressLabel.textContent = txt;
+            if (impProgressPct) impProgressPct.textContent = `${pct} %`;
+            if (impProgressBar && impProgressBar.style) impProgressBar.style.width = `${pct}%`;
+            btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${pct}% Generando pliego...`;
+          })
+        : () => {};
+
       try {
-        const resp = await fetch(`/api/imposition/generate/${currentJobId}`, {
+        const resp = await fetch(`/api/imposition/generate/${impJobId}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -8127,6 +8250,9 @@
         alert('Error de conexión al generar el pliego.');
         btn.disabled = false;
         btn.innerHTML = origHtml;
+      } finally {
+        stopImpPoll();
+        if (impProgressBox && impProgressBox.classList) impProgressBox.classList.add('hidden');
       }
     }
 
@@ -10930,7 +11056,7 @@
         const resp = await fetch(`/api/validation/verify/${currentJobId}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ standard_id: standardId })
+          body: JSON.stringify({ standard_id: standardId, lang: currentAppLang || 'es' })
         });
 
         if (!resp.ok) {
@@ -10955,7 +11081,7 @@
 
       const btnCert = document.getElementById('gwgBtnDownloadCertificate');
       if (btnCert && report.certificate_url) {
-        btnCert.href = report.certificate_url;
+        btnCert.href = getGwgCertificateUrl(currentJobId);
       }
 
       const std = report.standard || {};
