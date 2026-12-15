@@ -1335,3 +1335,40 @@ test('Block 4 UX, progress polling & trilingual GWG certificates', async () => {
   assert.ok(html.includes("['versionCompareModal', closeVersionComparisonModal]"), 'Escape handler must target versionCompareModal');
   assert.ok(html.includes('<option value="B1">B1'), '#impSheetSize must include B1 option');
 });
+
+test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-exam sync, and GWG report i18n', () => {
+  for (const id of ['didacticModal', 'profileManagerModal', 'shortcutsModal']) {
+    const re = new RegExp(`id="${id}"[^>]*role="dialog"[^>]*aria-modal="true"`);
+    assert.ok(re.test(html), `${id} must expose role="dialog" and aria-modal="true"`);
+  }
+
+  // "Tintas en CMYK (OK)" may only appear inside convertSpotsToCmyk
+  const matches = [...html.matchAll(/Tintas en CMYK \(OK\)/g)];
+  assert.equal(matches.length, 2, 'Only convertSpotsToCmyk may display Tintas en CMYK (OK)');
+  assert.ok(html.includes('Sobreimpresión 100% K (OK)'));
+  assert.ok(html.includes('Filetes corregidos (OK)'));
+  assert.ok(html.includes('Perfil ICC aplicado (OK)'));
+  assert.ok(html.includes('Sangrado ajustado (OK)'));
+  assert.ok(html.includes('Sangre espejo aplicada (OK)'));
+  assert.ok(html.includes('Marcas añadidas (OK)'));
+  assert.ok(html.includes('Textos trazados (OK)'));
+  assert.ok(html.includes('Barnices en sobreimpresión (OK)'));
+
+  const document = fakeDocument();
+  const context = {
+    document,
+    currentJobId: 'job-gwg',
+    getGwgCertificateUrl: (id) => `/api/validation/certificate/${id}?lang=en`,
+  };
+  loadFunctions(context, ['escapeHtml', 'renderGwgReport']);
+  context.renderGwgReport({
+    score_percent: 100,
+    overall_verdict: 'APPROVED',
+    verdict_color: 'green',
+    standard: { name: 'GWG 2015' },
+    stats: { passed: 1, warnings: 0, errors: 0 },
+    checks: [{ status: 'PASS', category: 'Geometry', title: 'TrimBox', standard_criterion: 'ISO', evidence: { summary: 'OK' } }],
+    pdf_filename: 'doc.pdf',
+  });
+  assert.ok(document.getElementById('gwgReportContent').innerHTML.includes('Calidad ISO'));
+});

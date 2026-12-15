@@ -2560,7 +2560,7 @@
   </div>
 
   <!-- Modal: Modo Didáctico y Simulador de Taller FP -->
-  <div id="didacticModal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4">
+  <div id="didacticModal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="didacticModalTitle">
     <!-- Backdrop -->
     <div class="absolute inset-0 bg-slate-950/75 backdrop-blur-sm" onclick="closeDidacticModal()"></div>
 
@@ -2882,7 +2882,7 @@
 
 
   <!-- Modal: Editor y Gestor de Perfiles de Preflight -->
-  <div id="profileManagerModal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4">
+  <div id="profileManagerModal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="profileManagerModalTitle">
     <!-- Backdrop -->
     <div class="absolute inset-0 bg-slate-950/75 backdrop-blur-sm" onclick="closeProfileManagerModal()"></div>
 
@@ -3375,10 +3375,10 @@
           </div>
           <div>
             <h3 id="gwgModalTitle" class="text-sm font-bold flex items-center gap-2">
-              Validación de Producción con Evidencia (Ghent PDF Output Suite / PDF/X)
-              <span class="text-[10px] bg-emerald-500 text-slate-950 px-2 py-0.5 rounded-full font-bold">Auditoría Pericial ISO</span>
+              <span data-i18n="gwg.title">Validación de Producción con Evidencia (Ghent PDF Output Suite / PDF/X)</span>
+              <span class="text-[10px] bg-emerald-500 text-slate-950 px-2 py-0.5 rounded-full font-bold" data-i18n="gwg.badge">Auditoría Pericial ISO</span>
             </h3>
-            <p class="text-xs text-emerald-100 font-normal">Auditoría técnica de conformidad con evidencias exactas por objeto, consecuencias físicas en prensa y dictamen pericial de taller.</p>
+            <p class="text-xs text-emerald-100 font-normal" data-i18n="gwg.subtitle">Auditoría técnica de conformidad con evidencias exactas por objeto, consecuencias físicas en prensa y dictamen pericial de taller.</p>
           </div>
         </div>
         <button onclick="closeGwgValidationModal()" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center transition text-white/80 hover:text-white cursor-pointer">
@@ -3389,7 +3389,7 @@
       <!-- Selector de Norma -->
       <div class="px-6 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div class="flex items-center gap-3 flex-1 min-w-[280px]">
-          <label class="text-xs font-bold text-slate-700 whitespace-nowrap">Estándar de Producción:</label>
+          <label class="text-xs font-bold text-slate-700 whitespace-nowrap" data-i18n="gwg.std_label">Estándar de Producción:</label>
           <select data-id="gwgStandardSelect" onchange="runGwgValidation()" class="w-full max-w-md rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none">
             <option value="gwg_2015_sheetfed" selected>GWG 2015 - Sheetfed Offset (Comercial Pliego / PDF/X-4)</option>
             <option value="pdfx_4_2010">ISO 15930-7:2010 (PDF/X-4 Estándar Moderno)</option>
@@ -3399,7 +3399,7 @@
           </select>
         </div>
         <button onclick="runGwgValidation()" class="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-semibold shadow-xs transition flex items-center gap-1.5 cursor-pointer">
-          <i class="fa-solid fa-arrows-rotate text-emerald-400"></i> Re-auditar PDF
+          <i class="fa-solid fa-arrows-rotate text-emerald-400"></i> <span data-i18n="gwg.reaudit">Re-auditar PDF</span>
         </button>
       </div>
 
@@ -3407,7 +3407,7 @@
       <div id="gwgReportContent" class="p-6 overflow-y-auto space-y-4 flex-1">
         <div class="text-center py-12 text-slate-400">
           <i class="fa-solid fa-spinner fa-spin text-3xl mb-2 text-emerald-500"></i>
-          <p class="text-sm font-medium">Ejecutando auditoría pericial con evidencias...</p>
+          <p class="text-sm font-medium" data-i18n="gwg.running">Ejecutando auditoría pericial con evidencias...</p>
         </div>
       </div>
 
@@ -3415,10 +3415,10 @@
       <div class="flex items-center justify-between px-6 py-3 bg-slate-50 border-t border-slate-200 shrink-0">
         <div class="flex items-center gap-2">
           <a id="gwgBtnDownloadCertificate" href="#" target="_blank" class="px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white rounded-lg text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer">
-            <i class="fa-solid fa-file-pdf text-emerald-200"></i> Descargar Certificado Oficial PDF
+            <i class="fa-solid fa-file-pdf text-emerald-200"></i> <span data-i18n="gwg.download_cert">Descargar Certificado Oficial PDF</span>
           </a>
         </div>
-        <button onclick="closeGwgValidationModal()" class="px-4 py-2 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-lg text-xs font-semibold transition cursor-pointer">
+        <button onclick="closeGwgValidationModal()" class="px-4 py-2 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-lg text-xs font-semibold transition cursor-pointer" data-i18n="gwg.close">
           Cerrar
         </button>
       </div>
@@ -3801,7 +3801,7 @@
                   <span><strong>Modo Examen (sin "Taller en 1 Clic"):</strong> bloquea el botón de auto-corrección masiva para exigir diagnóstico y corrección paso a paso.</span>
                 </label>
                 <label class="flex items-start gap-2 p-2.5 rounded-lg border border-rose-200 bg-rose-50/70 text-[11px] text-rose-950 cursor-pointer">
-                  <input type="checkbox" data-id="fpNewAssignStrictExamMode" class="mt-0.5 accent-rose-600 rounded">
+                  <input type="checkbox" data-id="fpNewAssignStrictExamMode" onchange="if (this.checked) { const ex = document.querySelector('[data-id=&quot;fpNewAssignExamMode&quot;]'); if (ex) ex.checked = true; }" class="mt-0.5 accent-rose-600 rounded">
                   <span><strong>Bloqueo estricto (rechazar entregas con 1-Clic):</strong> impide entregar en el servidor cualquier trabajo que haya pasado por "Taller en 1 Clic" (HTTP 403).</span>
                 </label>
               </div>
@@ -3952,7 +3952,7 @@
   </div>
 
   <!-- MODAL: GUÍA RÁPIDA, ATAJOS Y SELLO INSTITUCIONAL -->
-  <div id="shortcutsModal" class="hidden fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4" onclick="if(event.target === this) closeShortcutsModal()">
+  <div id="shortcutsModal" class="hidden fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="shortcutsModalTitle" onclick="if(event.target === this) closeShortcutsModal()">
     <div class="relative bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
       <div class="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 px-6 py-4 text-white flex items-center justify-between">
         <div class="flex items-center gap-3">
@@ -4163,7 +4163,33 @@
         'shortcuts.k_new': 'Nuevo análisis PDF',
         'shortcuts.k_manual': 'Abrir Manual Oficial (PDF)',
         'shortcuts.k_fp': 'Abrir Panel Docente / Aula FP',
-        'shortcuts.k_help': 'Mostrar / ocultar esta ayuda'
+        'shortcuts.k_help': 'Mostrar / ocultar esta ayuda',
+        'gwg.title': 'Validación de Producción con Evidencia (Ghent PDF Output Suite / PDF/X)',
+        'gwg.badge': 'Auditoría Pericial ISO',
+        'gwg.subtitle': 'Auditoría técnica de conformidad con evidencias exactas por objeto, consecuencias físicas en prensa y dictamen pericial de taller.',
+        'gwg.std_label': 'Estándar de Producción:',
+        'gwg.reaudit': 'Re-auditar PDF',
+        'gwg.running': 'Ejecutando auditoría pericial con evidencias...',
+        'gwg.download_cert': 'Descargar Certificado Oficial PDF',
+        'gwg.close': 'Cerrar',
+        'gwg.status_pass': '✓ CONFORME',
+        'gwg.status_warn': '⚠ ADVERTENCIA',
+        'gwg.status_fail': '✕ ERROR CRÍTICO',
+        'gwg.criterion': 'Criterio de la Norma:',
+        'gwg.evidence': 'Evidencia Medida:',
+        'gwg.no_issues': 'Sin incidencias',
+        'gwg.impact': 'Impacto en Taller:',
+        'gwg.press_ok': 'Apto para plancha.',
+        'gwg.none': 'Ninguna',
+        'gwg.iso_quality': 'Calidad ISO',
+        'gwg.passed_lbl': 'conformes',
+        'gwg.warn_lbl': 'avisos',
+        'gwg.err_lbl': 'errores',
+        'gwg.matrix_heading': 'Matriz de Evidencias Técnicas',
+        'gwg.checks_suffix': 'comprobaciones',
+        'gwg.fixed_pdf': 'PDF Corregido',
+        'gwg.orig_pdf': 'PDF Original',
+        'gwg.file_lbl': 'Fichero:'
       },
       eu: {
         'header.engine_active': 'Motorra Aktibo',
@@ -4251,7 +4277,33 @@
         'shortcuts.k_new': 'PDF analisi berria',
         'shortcuts.k_manual': 'Ireki Eskuliburu Ofiziala (PDF)',
         'shortcuts.k_fp': 'Ireki Irakasle Panela / LH Ikasgela',
-        'shortcuts.k_help': 'Erakutsi / ezkutatu laguntza hau'
+        'shortcuts.k_help': 'Erakutsi / ezkutatu laguntza hau',
+        'gwg.title': 'Ebidentziazko Produkzio Balioztatzea (Ghent PDF Output Suite / PDF/X)',
+        'gwg.badge': 'ISO Ikuskaritza Teknikoa',
+        'gwg.subtitle': 'Adostasun-ikuskaritza teknikoa objektu bakoitzeko ebidentzia zehatzekin, prentsako ondorio fisikoekin eta tailerreko txostenarekin.',
+        'gwg.std_label': 'Produkzio Estandarra:',
+        'gwg.reaudit': 'Berriz Ikuskatu PDFa',
+        'gwg.running': 'Ebidentziazko ikuskaritza teknikoa exekutatzen...',
+        'gwg.download_cert': 'Deskargatu Ziurtagiri Ofiziala (PDF)',
+        'gwg.close': 'Itxi',
+        'gwg.status_pass': '✓ ADOSTASUNA',
+        'gwg.status_warn': '⚠ OHARRA',
+        'gwg.status_fail': '✕ ERRORE LARRIA',
+        'gwg.criterion': 'Arauaren Irizpidea:',
+        'gwg.evidence': 'Neurtutako Ebidentzia:',
+        'gwg.no_issues': 'Gorabeherarik gabe',
+        'gwg.impact': 'Eragina Tailerrean:',
+        'gwg.press_ok': 'Plantxarako egokia.',
+        'gwg.none': 'Bat ere ez',
+        'gwg.iso_quality': 'ISO Kalitatea',
+        'gwg.passed_lbl': 'zuzen',
+        'gwg.warn_lbl': 'abisu',
+        'gwg.err_lbl': 'errore',
+        'gwg.matrix_heading': 'Ebidentzia Teknikoen Matrizea',
+        'gwg.checks_suffix': 'egiaztapen',
+        'gwg.fixed_pdf': 'PDF Zuzendua',
+        'gwg.orig_pdf': 'Jatorrizko PDFa',
+        'gwg.file_lbl': 'Fitxategia:'
       },
       en: {
         'header.engine_active': 'Engine Active',
@@ -4339,7 +4391,33 @@
         'shortcuts.k_new': 'New PDF analysis',
         'shortcuts.k_manual': 'Open Official Manual (PDF)',
         'shortcuts.k_fp': 'Open Teacher Panel / VET Classroom',
-        'shortcuts.k_help': 'Show / hide this reference'
+        'shortcuts.k_help': 'Show / hide this reference',
+        'gwg.title': 'Evidence-Based Production Validation (Ghent PDF Output Suite / PDF/X)',
+        'gwg.badge': 'ISO Forensic Audit',
+        'gwg.subtitle': 'Technical compliance audit with per-object measured evidence, physical pressroom impact, and workshop sign-off.',
+        'gwg.std_label': 'Production Standard:',
+        'gwg.reaudit': 'Re-audit PDF',
+        'gwg.running': 'Running evidence-based production audit...',
+        'gwg.download_cert': 'Download Official Certificate PDF',
+        'gwg.close': 'Close',
+        'gwg.status_pass': '✓ COMPLIANT',
+        'gwg.status_warn': '⚠ WARNING',
+        'gwg.status_fail': '✕ CRITICAL ERROR',
+        'gwg.criterion': 'Standard Criterion:',
+        'gwg.evidence': 'Measured Evidence:',
+        'gwg.no_issues': 'No issues detected',
+        'gwg.impact': 'Workshop Impact:',
+        'gwg.press_ok': 'Cleared for plate.',
+        'gwg.none': 'None',
+        'gwg.iso_quality': 'ISO Quality',
+        'gwg.passed_lbl': 'passed',
+        'gwg.warn_lbl': 'warnings',
+        'gwg.err_lbl': 'errors',
+        'gwg.matrix_heading': 'Technical Evidence Matrix',
+        'gwg.checks_suffix': 'checks',
+        'gwg.fixed_pdf': 'Corrected PDF',
+        'gwg.orig_pdf': 'Original PDF',
+        'gwg.file_lbl': 'File:'
       }
     };
 
@@ -5744,7 +5822,7 @@
           if (data.report) {
             if (btn) {
               btn.disabled = false;
-              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Sobreimpresión 100% K (OK)';
             }
             currentReport = data.report;
             renderResults(currentReport);
@@ -5952,7 +6030,7 @@
           if (data.report) {
             if (btn) {
               btn.disabled = false;
-              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Filetes corregidos (OK)';
             }
             currentReport = data.report;
             renderResults(currentReport);
@@ -6048,7 +6126,7 @@
           if (data.report) {
             if (btn) {
               btn.disabled = false;
-              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Perfil ICC aplicado (OK)';
             }
             currentReport = data.report;
             renderResults(currentReport);
@@ -6155,7 +6233,7 @@
           if (data.report) {
             if (btn) {
               btn.disabled = false;
-              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Sangrado ajustado (OK)';
             }
             currentReport = data.report;
             renderResults(currentReport);
@@ -6257,7 +6335,7 @@
           if (data.report) {
             if (btn) {
               btn.disabled = false;
-              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Sangre espejo aplicada (OK)';
             }
             currentReport = data.report;
             renderResults(currentReport);
@@ -6358,7 +6436,7 @@
           if (data.report) {
             if (btn) {
               btn.disabled = false;
-              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Marcas añadidas (OK)';
             }
             currentReport = data.report;
             renderResults(currentReport);
@@ -6580,7 +6658,7 @@
           if (data.report) {
             if (btn) {
               btn.disabled = false;
-              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Textos trazados (OK)';
             }
             currentReport = data.report;
             renderResults(currentReport);
@@ -6710,7 +6788,7 @@
           if (data.report) {
             if (btn) {
               btn.disabled = false;
-              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Tintas en CMYK (OK)';
+              btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> Barnices en sobreimpresión (OK)';
             }
             currentReport = data.report;
             renderResults(currentReport);
@@ -11112,10 +11190,11 @@
       const btnCert = document.getElementById('gwgBtnDownloadCertificate');
       if (btnCert) btnCert.href = '#';
 
+      const _gt = (typeof t === 'function') ? t : (_k, fb) => fb;
       container.innerHTML = `
         <div class="text-center py-12 text-slate-400">
           <i class="fa-solid fa-spinner fa-spin text-3xl mb-2 text-emerald-500"></i>
-          <p class="text-sm font-medium">Ejecutando auditoría pericial con evidencias...</p>
+          <p class="text-sm font-medium">${escapeHtml(_gt('gwg.running', 'Ejecutando auditoría pericial con evidencias...'))}</p>
         </div>
       `;
 
@@ -11151,6 +11230,7 @@
     function renderGwgReport(report) {
       const container = document.getElementById('gwgReportContent');
       if (!container) return;
+      const _gt = (typeof t === 'function') ? t : (_k, fb) => fb;
 
       const btnCert = document.getElementById('gwgBtnDownloadCertificate');
       if (btnCert && report.certificate_url) {
@@ -11173,11 +11253,11 @@
       }
 
       const checksHtml = (report.checks || []).map((chk) => {
-        let statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">✓ CONFORME</span>';
+        let statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">${escapeHtml(_gt('gwg.status_pass', '✓ CONFORME'))}</span>`;
         if (chk.status === 'WARNING') {
-          statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">⚠ ADVERTENCIA</span>';
+          statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">${escapeHtml(_gt('gwg.status_warn', '⚠ ADVERTENCIA'))}</span>`;
         } else if (chk.status === 'FAIL') {
-          statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-300">✕ ERROR CRÍTICO</span>';
+          statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-300">${escapeHtml(_gt('gwg.status_fail', '✕ ERROR CRÍTICO'))}</span>`;
         }
 
         const ev = chk.evidence || {};
@@ -11193,23 +11273,23 @@
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] bg-slate-50 p-2.5 rounded-lg border border-slate-100">
               <div>
-                <span class="font-bold text-slate-700 block">Criterio de la Norma:</span>
+                <span class="font-bold text-slate-700 block">${escapeHtml(_gt('gwg.criterion', 'Criterio de la Norma:'))}</span>
                 <p class="text-slate-600">${escapeHtml(chk.standard_criterion)}</p>
               </div>
               <div>
-                <span class="font-bold text-slate-700 block">Evidencia Medida:</span>
-                <p class="text-slate-900 font-medium">${escapeHtml(ev.summary || 'Sin incidencias')}</p>
+                <span class="font-bold text-slate-700 block">${escapeHtml(_gt('gwg.evidence', 'Evidencia Medida:'))}</span>
+                <p class="text-slate-900 font-medium">${escapeHtml(ev.summary || _gt('gwg.no_issues', 'Sin incidencias'))}</p>
                 ${ev.details ? `<p class="text-[10px] text-slate-500 font-mono mt-0.5">${escapeHtml(ev.details)}</p>` : ''}
               </div>
             </div>
 
             <div class="flex items-center justify-between text-[11px] pt-1 border-t border-slate-100 text-slate-600">
               <div>
-                <span class="font-bold text-amber-800"><i class="fa-solid fa-triangle-exclamation text-amber-600"></i> Impacto en Taller:</span>
-                <span>${escapeHtml(chk.workshop_impact || 'Apto para plancha.')}</span>
+                <span class="font-bold text-amber-800"><i class="fa-solid fa-triangle-exclamation text-amber-600"></i> ${escapeHtml(_gt('gwg.impact', 'Impacto en Taller:'))}</span>
+                <span>${escapeHtml(chk.workshop_impact || _gt('gwg.press_ok', 'Apto para plancha.'))}</span>
               </div>
               <div class="text-right">
-                <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">${escapeHtml(chk.action_required || 'Ninguna')}</span>
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">${escapeHtml(chk.action_required || _gt('gwg.none', 'Ninguna'))}</span>
               </div>
             </div>
           </div>
@@ -11229,13 +11309,13 @@
           <div class="flex items-center gap-4 bg-white/70 px-4 py-2 rounded-lg border border-slate-200/50 shadow-2xs">
             <div class="text-center">
               <div class="text-xl font-black text-slate-800">${report.score_percent}%</div>
-              <div class="text-[10px] font-bold text-slate-500 uppercase">Calidad ISO</div>
+              <div class="text-[10px] font-bold text-slate-500 uppercase">${escapeHtml(_gt('gwg.iso_quality', 'Calidad ISO'))}</div>
             </div>
             <div class="h-8 w-px bg-slate-200"></div>
             <div class="text-[11px] font-semibold space-y-0.5 text-slate-700">
-              <div class="text-emerald-700"><i class="fa-solid fa-circle-check"></i> ${stats.passed || 0} conformes</div>
-              <div class="text-amber-700"><i class="fa-solid fa-triangle-exclamation"></i> ${stats.warnings || 0} avisos</div>
-              <div class="text-red-700"><i class="fa-solid fa-circle-xmark"></i> ${stats.errors || 0} errores</div>
+              <div class="text-emerald-700"><i class="fa-solid fa-circle-check"></i> ${stats.passed || 0} ${escapeHtml(_gt('gwg.passed_lbl', 'conformes'))}</div>
+              <div class="text-amber-700"><i class="fa-solid fa-triangle-exclamation"></i> ${stats.warnings || 0} ${escapeHtml(_gt('gwg.warn_lbl', 'avisos'))}</div>
+              <div class="text-red-700"><i class="fa-solid fa-circle-xmark"></i> ${stats.errors || 0} ${escapeHtml(_gt('gwg.err_lbl', 'errores'))}</div>
             </div>
           </div>
         </div>
@@ -11244,11 +11324,11 @@
         <div class="space-y-3">
           <div class="flex items-center justify-between">
             <h4 class="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-              <i class="fa-solid fa-list-check text-emerald-600"></i> Matriz de Evidencias Técnicas (${report.checks?.length || 0} comprobaciones)
+              <i class="fa-solid fa-list-check text-emerald-600"></i> ${escapeHtml(_gt('gwg.matrix_heading', 'Matriz de Evidencias Técnicas'))} (${report.checks?.length || 0} ${escapeHtml(_gt('gwg.checks_suffix', 'comprobaciones'))})
             </h4>
             <span class="text-[10px] text-slate-500 font-mono flex items-center gap-1.5">
-              ${report.has_fixes ? '<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">PDF Corregido</span>' : '<span class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">PDF Original</span>'}
-              Fichero: ${escapeHtml(report.pdf_filename || report.pdf_display_name || report.original_filename || '')}
+              ${report.has_fixes ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">${escapeHtml(_gt('gwg.fixed_pdf', 'PDF Corregido'))}</span>` : `<span class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">${escapeHtml(_gt('gwg.orig_pdf', 'PDF Original'))}</span>`}
+              ${escapeHtml(_gt('gwg.file_lbl', 'Fichero:'))} ${escapeHtml(report.pdf_filename || report.pdf_display_name || report.original_filename || '')}
             </span>
           </div>
           ${checksHtml}

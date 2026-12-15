@@ -695,6 +695,56 @@ def _check_image_resolutions(doc: pymupdf.Document, std: Dict[str, Any], checks:
             })
 
 
+def _detect_live_transparency_pikepdf(pdf_path: Path) -> bool:
+    """Detecta transparencia viva con pikepdf recorriendo páginas, Form XObjects y ExtGState inline/indirectos."""
+    import pikepdf
+    from pdf_utils import iter_resources
+
+    def _is_non_normal_bm(bm_val: Any) -> bool:
+        if bm_val is None:
+            return False
+        if isinstance(bm_val, pikepdf.Array):
+            return any(str(item) not in ("/Normal", "/Compatible") for item in bm_val)
+        return str(bm_val) not in ("/Normal", "/Compatible")
+
+    def _is_live_smask(smask_val: Any) -> bool:
+        return smask_val is not None and str(smask_val) != "/None"
+
+    with pikepdf.open(str(pdf_path)) as pdf:
+        for page in pdf.pages:
+            grp = page.obj.get("/Group")
+            if grp and str(grp.get("/S")) == "/Transparency":
+                return True
+        for _page_idx, resources in iter_resources(pdf):
+            if not resources:
+                continue
+            ext = resources.get("/ExtGState")
+            if ext:
+                for gs in ext.values():
+                    if not isinstance(gs, pikepdf.Dictionary):
+                        continue
+                    for alpha_key in ("/ca", "/CA"):
+                        if alpha_key in gs:
+                            try:
+                                if float(gs[alpha_key]) < 0.999:
+                                    return True
+                            except Exception:
+                                pass
+                    if _is_non_normal_bm(gs.get("/BM")) or _is_live_smask(gs.get("/SMask")):
+                        return True
+            xobjs = resources.get("/XObject")
+            if xobjs:
+                for xobj in xobjs.values():
+                    subtype = str(xobj.get("/Subtype"))
+                    if subtype == "/Form":
+                        grp = xobj.get("/Group")
+                        if grp and str(grp.get("/S")) == "/Transparency":
+                            return True
+                    elif subtype == "/Image" and _is_live_smask(xobj.get("/SMask")):
+                        return True
+    return False
+
+
 def _check_overprint_and_transparency(
     doc: pymupdf.Document,
     std: Dict[str, Any],
@@ -709,44 +759,45 @@ def _check_overprint_and_transparency(
     def _has_transparency_obj(obj_str: str) -> bool:
         return "/S /Transparency" in obj_str or "/S/Transparency" in obj_str
 
-    for pno in range(len(doc)):
-        page = doc[pno]
+    doc_name = getattr(doc, "name", None)
+    if doc_name and Path(doc_name).exists():
         try:
-            page_obj = doc.xref_object(page.xref)
-            if "/Group" in page_obj:
-                if _has_transparency_obj(page_obj):
-                    live_transparency_found = True
-                else:
-                    grp_match = re.search(r"/Group\s+(\d+)\s+0\s+R", page_obj)
-                    if grp_match and _has_transparency_obj(doc.xref_object(int(grp_match.group(1)))):
-                        live_transparency_found = True
-
-            # Revisar ExtGState en recursos directos o indirectos buscando /ca < 1, /CA < 1 o /BM != /Normal
-            res_match = re.search(r"/Resources\s+(\d+)\s+0\s+R", page_obj)
-            res_obj = doc.xref_object(int(res_match.group(1))) if res_match else page_obj
-            gs_refs = [int(m) for m in re.findall(r"(\d+)\s+0\s+R", res_obj)]
-            for ref in gs_refs[:40]:
-                gs_str = doc.xref_object(ref)
-                if "/ExtGState" in gs_str or "/ca" in gs_str or "/CA" in gs_str or "/BM" in gs_str:
-                    for val in re.findall(r"/[cC][aA]\s+([0-9.]+)", gs_str):
-                        if float(val) < 0.999:
-                            live_transparency_found = True
-                            break
-                    bm = re.search(r"/BM\s+/([A-Za-z0-9_]+)", gs_str)
-                    if bm and bm.group(1) not in ("Normal", "Compatible"):
-                        live_transparency_found = True
-                    # ExtGState dict indirecto con sub-referencias
-                    for sub_ref in re.findall(r"(\d+)\s+0\s+R", gs_str)[:20]:
-                        sub_str = doc.xref_object(int(sub_ref))
-                        for val in re.findall(r"/[cC][aA]\s+([0-9.]+)", sub_str):
-                            if float(val) < 0.999:
-                                live_transparency_found = True
-                                break
-                        sub_bm = re.search(r"/BM\s+/([A-Za-z0-9_]+)", sub_str)
-                        if sub_bm and sub_bm.group(1) not in ("Normal", "Compatible"):
-                            live_transparency_found = True
+            live_transparency_found = _detect_live_transparency_pikepdf(Path(doc_name))
         except Exception:
-            pass
+            live_transparency_found = False
+
+    if not live_transparency_found and not (doc_name and Path(doc_name).exists()):
+        visited_xrefs = set()
+
+        def _scan_xref_for_transparency(xref: int, depth: int = 0) -> bool:
+            if depth > 4 or xref in visited_xrefs:
+                return False
+            visited_xrefs.add(xref)
+            obj_str = doc.xref_object(xref)
+            if _has_transparency_obj(obj_str):
+                return True
+            for val in re.findall(r"/[cC][aA]\s+([0-9.]+)", obj_str):
+                try:
+                    if float(val) < 0.999:
+                        return True
+                except Exception:
+                    pass
+            bm = re.search(r"/BM\s+/([A-Za-z0-9_]+)", obj_str)
+            if bm and bm.group(1) not in ("Normal", "Compatible"):
+                return True
+            for sub_ref in re.findall(r"(\d+)\s+0\s+R", obj_str):
+                if _scan_xref_for_transparency(int(sub_ref), depth + 1):
+                    return True
+            return False
+
+        for pno in range(len(doc)):
+            page = doc[pno]
+            try:
+                if _scan_xref_for_transparency(page.xref):
+                    live_transparency_found = True
+                    break
+            except Exception:
+                pass
 
     # Item 1: Blanco en Sobreimpresión (White Overprint)
     if white_overprint_count > 0:

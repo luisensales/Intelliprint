@@ -656,13 +656,12 @@ def inspect_pdf(request: Request, file: UploadFile = File(...)):
         icc_info = detect_pdf_output_intent(temp_path)
 
         # 2. Page count, dimensions & basic images count
-        doc = pymupdf.open(temp_path)
-        page_count = len(doc)
-        p0 = doc[0] if page_count > 0 else None
-        w_mm = round(p0.rect.width * 25.4 / 72.0, 1) if p0 else 0
-        h_mm = round(p0.rect.height * 25.4 / 72.0, 1) if p0 else 0
-        total_images = sum(len(p.get_images()) for p in doc)
-        doc.close()
+        with pymupdf.open(temp_path) as doc:
+            page_count = len(doc)
+            p0 = doc[0] if page_count > 0 else None
+            w_mm = round(p0.rect.width * 25.4 / 72.0, 1) if p0 else 0
+            h_mm = round(p0.rect.height * 25.4 / 72.0, 1) if p0 else 0
+            total_images = sum(len(p.get_images()) for p in doc)
 
         file_size_mb = round(file_size / (1024 * 1024), 2)
 
@@ -905,7 +904,7 @@ def download_certificate_pdf(job_id: str):
     return FileResponse(
         path=str(cert_path),
         media_type="application/pdf",
-        filename=f"Ficha_Tecnica_IntelliPrint_{clean_name}_{job_id}.pdf"
+        filename=sanitize_download_filename(f"Ficha_Tecnica_IntelliPrint_{clean_name}_{job_id}.pdf", f"Ficha_Tecnica_IntelliPrint_{job_id}.pdf")
     )
 
 
@@ -942,7 +941,10 @@ def download_client_report_pdf(job_id: str, lang: str = "es"):
 
     filename = job_data.get("job_meta", {}).get("filename", "documento.pdf")
     stem = Path(filename).stem
-    download_filename = f"Guia_Cliente_IntelliPrint_{stem}_{safe_id[:8]}.pdf"
+    download_filename = sanitize_download_filename(
+        f"Guia_Cliente_IntelliPrint_{stem}_{safe_id[:8]}.pdf",
+        f"Guia_Cliente_IntelliPrint_{safe_id[:8]}.pdf",
+    )
 
     return FileResponse(
         path=str(report_path),
@@ -2640,8 +2642,7 @@ def _convert_images_to_cmyk_sync(job_id, use_embedded_icc, custom_icc):
     except Exception as e:
         print(f"[convert-to-cmyk] Aviso: no se pudo regenerar el certificado: {e}")
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
 
     return {
         "status": "success",
@@ -2758,7 +2759,7 @@ def download_cmyk_vectors_pdf(job_id: str):
     return FileResponse(
         path=str(converted_path),
         media_type="application/pdf",
-        filename=f"IntelliPrint_CMYK_Vectores_{clean_name}.pdf",
+        filename=sanitize_download_filename(f"IntelliPrint_CMYK_Vectores_{clean_name}.pdf", "IntelliPrint_CMYK_Vectores.pdf"),
     )
 
 
@@ -2782,7 +2783,7 @@ def download_cmyk_pdf(job_id: str):
     return FileResponse(
         path=str(converted_path),
         media_type="application/pdf",
-        filename=f"IntelliPrint_CMYK_{clean_name}.pdf",
+        filename=sanitize_download_filename(f"IntelliPrint_CMYK_{clean_name}.pdf", "IntelliPrint_CMYK.pdf"),
     )
 
 
@@ -2865,8 +2866,7 @@ def convert_spots_to_cmyk_endpoint(request: Request, job_id: str, target_spots: 
     except Exception as e:
         print(f"[convert-spots] Aviso: no se pudo regenerar certificado PDF: {e}")
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
 
     return {
         "report": job_data,
@@ -3017,8 +3017,7 @@ def apply_overprint_fix(request: Request, job_id: str, mode: str = "k100"):
     except Exception as e:
         print(f"[apply-overprint] Aviso: no se pudo regenerar certificado PDF: {e}")
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
 
     return {
         "report": job_data,
@@ -3106,8 +3105,7 @@ def fix_hairlines_endpoint(request: Request, job_id: str, target_width: float = 
     except Exception as e:
         print(f"[fix-hairlines] Error regenerando certificado: {e}")
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
 
     return {
         "report": job_data,
@@ -3144,7 +3142,7 @@ def download_hairline_pdf(job_id: str):
     return FileResponse(
         path=fixed_path,
         media_type="application/pdf",
-        filename=f"IntelliPrint_{clean_name}_Hairline_OK.pdf"
+        filename=sanitize_download_filename(f"IntelliPrint_{clean_name}_Hairline_OK.pdf", "IntelliPrint_Hairline_OK.pdf")
     )
 
 
@@ -3230,8 +3228,7 @@ def fix_output_intent_endpoint(request: Request, job_id: str, icc_profile: Optio
     except Exception as e:
         print(f"[fix-output-intent] Error regenerando certificado: {e}")
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
 
     return {
         "report": job_data,
@@ -3268,7 +3265,7 @@ def download_icc_pdf(job_id: str):
     return FileResponse(
         path=fixed_path,
         media_type="application/pdf",
-        filename=f"IntelliPrint_{clean_name}_ICC_OK.pdf"
+        filename=sanitize_download_filename(f"IntelliPrint_{clean_name}_ICC_OK.pdf", "IntelliPrint_ICC_OK.pdf")
     )
 
 
@@ -3334,8 +3331,7 @@ def fix_bleed_geometry_endpoint(request: Request, job_id: str, bleed_mm: float =
     except Exception as e:
         print(f"[fix-bleed-geometry] Error regenerando certificado: {e}")
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
 
     return {
         "report": job_data,
@@ -3373,7 +3369,7 @@ def download_bleed_pdf(job_id: str):
     return FileResponse(
         path=fixed_path,
         media_type="application/pdf",
-        filename=f"IntelliPrint_{clean_name}_Bleed_OK.pdf"
+        filename=sanitize_download_filename(f"IntelliPrint_{clean_name}_Bleed_OK.pdf", "IntelliPrint_Bleed_OK.pdf")
     )
 
 
@@ -3450,8 +3446,7 @@ def outline_fonts_endpoint(request: Request, job_id: str, pages: Optional[str] =
     except Exception as e:
         print(f"[outline-fonts] Error regenerando certificado: {e}")
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
 
     return {
         "report": job_data,
@@ -3488,7 +3483,7 @@ def download_outlined_fonts_pdf(job_id: str):
     return FileResponse(
         path=fixed_path,
         media_type="application/pdf",
-        filename=f"IntelliPrint_{clean_name}_Curvas_OK.pdf"
+        filename=sanitize_download_filename(f"IntelliPrint_{clean_name}_Curvas_OK.pdf", "IntelliPrint_Curvas_OK.pdf")
     )
 
 
@@ -3555,8 +3550,7 @@ def generate_mirror_bleed_endpoint(request: Request, job_id: str, bleed_mm: floa
     except Exception as e:
         print(f"[generate-mirror-bleed] Error regenerando certificado: {e}")
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
 
     return {
         "report": job_data,
@@ -3597,8 +3591,7 @@ def download_mirror_bleed_pdf(job_id: str):
         generate_mirror_bleed(source_pdf, str(output_path), bleed_mm=3.0)
         job_meta["mirror_bleed_pdf_path"] = str(output_path)
         register_cumulative_fix(job_data, output_path, "mirror_bleed")
-        with open(job_json_path, "w", encoding="utf-8") as f:
-            json.dump(job_data, f, ensure_ascii=False, indent=2)
+        _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
 
         fixed_path = str(output_path)
 
@@ -3607,7 +3600,7 @@ def download_mirror_bleed_pdf(job_id: str):
     return FileResponse(
         path=fixed_path,
         media_type="application/pdf",
-        filename=f"IntelliPrint_{clean_name}_Sangre_Reflejo.pdf"
+        filename=sanitize_download_filename(f"IntelliPrint_{clean_name}_Sangre_Reflejo.pdf", "IntelliPrint_Sangre_Reflejo.pdf")
     )
 
 
@@ -3659,8 +3652,7 @@ def add_printer_marks_endpoint(
     except Exception as e:
         print(f"[add-printer-marks] Error regenerando certificado: {e}")
 
-    with open(job_json_path, "w", encoding="utf-8") as f:
-        json.dump(job_data, f, ensure_ascii=False, indent=2)
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
 
     return {
         "report": job_data,
@@ -3698,7 +3690,7 @@ def download_printer_marks_pdf(job_id: str):
     return FileResponse(
         path=fixed_path,
         media_type="application/pdf",
-        filename=f"IntelliPrint_{clean_name}_Marcas.pdf"
+        filename=sanitize_download_filename(f"IntelliPrint_{clean_name}_Marcas.pdf", "IntelliPrint_Marcas.pdf")
     )
 
 
@@ -3814,7 +3806,7 @@ def download_tac_pdf(job_id: str):
     return FileResponse(
         path=fixed_path,
         media_type="application/pdf",
-        filename=f"IntelliPrint_{clean_name}_{suffix}.pdf"
+        filename=sanitize_download_filename(f"IntelliPrint_{clean_name}_{suffix}.pdf", f"IntelliPrint_{suffix}.pdf")
     )
 
 
@@ -3845,7 +3837,7 @@ def download_overprint_pdf(job_id: str):
     return FileResponse(
         path=str(fixed_path),
         media_type="application/pdf",
-        filename=f"IntelliPrint_Overprint_{clean_name}.pdf",
+        filename=sanitize_download_filename(f"IntelliPrint_Overprint_{clean_name}.pdf", "IntelliPrint_Overprint.pdf"),
     )
 
 
@@ -3940,12 +3932,10 @@ def get_job_spot_colors(job_id: str):
     try:
         import pikepdf
         from preflight_engine import extract_pdf_spot_colors
-        pdf = pikepdf.open(str(target_pdf))
-        spots = extract_pdf_spot_colors(pdf)
-        pdf.close()
+        with pikepdf.open(str(target_pdf)) as pdf:
+            spots = extract_pdf_spot_colors(pdf)
         job_data.setdefault("job_summary", {})["spot_colors"] = spots
-        with open(job_json_path, "w", encoding="utf-8") as f:
-            json.dump(job_data, f, ensure_ascii=False, indent=2)
+        _write_job_json(job_json_path, job_data, save_cloud=False)
 
     except Exception:
         spots = []
@@ -4742,7 +4732,7 @@ def download_batch_endpoint(job_id: str):
 
     orig_filename = job_data.get("job_meta", {}).get("filename", "documento.pdf")
     stem = Path(orig_filename).stem
-    download_filename = f"{stem}_lote_corregido.pdf"
+    download_filename = sanitize_download_filename(f"{stem}_lote_corregido.pdf", "lote_corregido.pdf")
 
     return FileResponse(
         path=batch_path,
@@ -4895,7 +4885,11 @@ def download_version_pdf_endpoint(job_id: str, version_id: str):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     orig_name = job_data.get("job_meta", {}).get("filename", "documento.pdf")
     stem = Path(orig_name).stem
-    return FileResponse(path=str(path), media_type="application/pdf", filename=f"{stem}_{version_id}.pdf")
+    return FileResponse(
+        path=str(path),
+        media_type="application/pdf",
+        filename=sanitize_download_filename(f"{stem}_{version_id}.pdf", f"{version_id}.pdf"),
+    )
 
 
 @app.get("/api/download-approved/{job_id}")
@@ -4924,7 +4918,11 @@ def download_approved_pdf_endpoint(job_id: str):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     orig_name = job_data.get("job_meta", {}).get("filename", "documento.pdf")
     stem = Path(orig_name).stem
-    return FileResponse(path=str(path), media_type="application/pdf", filename=f"IntelliPrint_{stem}_APROBADO.pdf")
+    return FileResponse(
+        path=str(path),
+        media_type="application/pdf",
+        filename=sanitize_download_filename(f"IntelliPrint_{stem}_APROBADO.pdf", "IntelliPrint_APROBADO.pdf"),
+    )
 
 
 # =============================================================================
@@ -5069,7 +5067,10 @@ def download_imposition_endpoint(job_id: str):
     orig_filename = job_data.get("job_meta", {}).get("filename", "documento.pdf")
     stem = Path(orig_filename).stem
     sheet_size = job_data.get("job_meta", {}).get("last_imposition_plan", {}).get("sheet_size", "SRA3")
-    download_filename = f"Pliego_Imposicion_{sheet_size}_{stem}.pdf"
+    download_filename = sanitize_download_filename(
+        f"Pliego_Imposicion_{sheet_size}_{stem}.pdf",
+        f"Pliego_Imposicion_{sheet_size}.pdf",
+    )
 
     return FileResponse(
         path=imposed_path,
@@ -5816,7 +5817,7 @@ def download_didactic_scenario_pdf_endpoint(scenario_id: str):
         return FileResponse(
             pdf_path,
             media_type="application/pdf",
-            filename=custom.get("filename") or f"{safe_id}.pdf",
+            filename=sanitize_download_filename(custom.get("filename") or f"{safe_id}.pdf", f"{safe_id}.pdf"),
         )
     pdf_path = DIDACTIC_SCENARIOS_DIR / f"{safe_id}.pdf"
     if not pdf_path.exists():
@@ -5950,7 +5951,7 @@ def download_worksheet_endpoint(filename: str):
     return FileResponse(
         target_path,
         media_type="application/pdf",
-        filename=f"IntelliPrint_Ficha_Evaluacion_{safe_name}"
+        filename=sanitize_download_filename(f"IntelliPrint_Ficha_Evaluacion_{safe_name}", "IntelliPrint_Ficha_Evaluacion.pdf")
     )
 
 

@@ -492,6 +492,17 @@ class FPPedagogyEvolutionTests(unittest.TestCase):
         self.assertEqual(ev["pass_pct"], 50.0)
         self.assertEqual(ev["pending_rules"], ["BLEED_GEOMETRY_3MM"])
 
+        # Externally fixed clean reto submission yields non-blocking notice instead of failing
+        ext_job = {
+            "job_meta": {"job_id": "job_ext_clean", "filename": "ext_clean.pdf", "used_batch_fix": False},
+            "job_summary": {"critical_count": 0, "warning_count": 0, "rules_evaluated": {}},
+            "findings": [],
+            "version_history": {"versions": [{"id": "v1", "action_type": "initial", "label": "PDF recibido"}]},
+        }
+        ext_cmp = fp_classroom.build_submission_comparison(ext_job, assignment_type="reto")
+        self.assertTrue(ext_cmp["externally_fixed_notice"])
+        self.assertTrue(any("externa" in o.lower() for o in ext_cmp["observations"]))
+
 
 if __name__ == "__main__":
     unittest.main()

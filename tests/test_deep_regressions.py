@@ -715,6 +715,32 @@ class DeepRegressionTests(unittest.TestCase):
         finally:
             profile_manager.CUSTOM_PROFILES_FILE = orig_file
 
+    def test_pdf_checker_devicen_indexed_and_filename_sanitization(self):
+        import pdf_checker
+        import app as intelliprint_app
+
+        # DeviceN array & Indexed base resolution
+        devicen_cs = pikepdf.Array([
+            pikepdf.Name.DeviceN,
+            pikepdf.Array([pikepdf.Name.Cyan, pikepdf.Name('/PANTONE_485_C'), pikepdf.Name.Black]),
+            pikepdf.Name.DeviceCMYK,
+            pikepdf.Dictionary(),
+        ])
+        indexed_rgb = pikepdf.Array([
+            pikepdf.Name.Indexed,
+            pikepdf.Name.DeviceRGB,
+            1,
+            b'\xff\xff\xff\x00\x00\x00',
+        ])
+        self.assertEqual(pdf_checker.resolve_cs(devicen_cs, None), ('DeviceN', 'PANTONE_485_C'))
+        self.assertEqual(pdf_checker.resolve_cs(indexed_rgb, None), ('DeviceRGB', None))
+
+        sanitized = intelliprint_app.sanitize_download_filename('../../evil\r\n"quote".pdf', 'fallback.pdf')
+        self.assertNotIn('\r', sanitized)
+        self.assertNotIn('\n', sanitized)
+        self.assertNotIn('/', sanitized)
+        self.assertNotIn('"', sanitized)
+
 
 if __name__ == '__main__':
     unittest.main()

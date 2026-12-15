@@ -311,35 +311,36 @@ def _render_cmyk_pixmap_array(
     dpi: int,
     show_boxes: bool = False,
 ) -> tuple[np.ndarray, list[dict]]:
-    if isinstance(source_path_or_bytes, (bytes, bytearray)):
-        doc = pymupdf.open(stream=source_path_or_bytes, filetype="pdf")
-    else:
-        doc = pymupdf.open(str(source_path_or_bytes))
+    doc = (
+        pymupdf.open(stream=source_path_or_bytes, filetype="pdf")
+        if isinstance(source_path_or_bytes, (bytes, bytearray))
+        else pymupdf.open(str(source_path_or_bytes))
+    )
+    try:
+        if page_index < 0 or page_index >= len(doc):
+            total = len(doc)
+            raise IndexError(f"Página {page_index + 1} fuera de rango (total {total}).")
 
-    if page_index < 0 or page_index >= len(doc):
-        total = len(doc)
+        # Anular la re-separación interna de MuPDF para rasterizar canales CMYK puros nativos.
+        try:
+            cat = doc.pdf_catalog()
+            doc.xref_set_key(cat, "OutputIntents", "null")
+        except Exception:
+            pass
+
+        page = doc[page_index]
+        zoom = bounded_render_dpi(page.rect, dpi) / 72.0
+        mat = pymupdf.Matrix(zoom, zoom)
+        try:
+            pix = page._makePixmap(doc, mat, pymupdf.csCMYK, 0, 1, None)
+        except Exception:
+            pix = page.get_pixmap(matrix=mat, colorspace=pymupdf.csCMYK, alpha=False)
+
+        w, h = pix.width, pix.height
+        num_channels = pix.n
+        box_overlays = _extract_box_overlays(page, zoom, w, h) if show_boxes else []
+    finally:
         doc.close()
-        raise IndexError(f"Página {page_index + 1} fuera de rango (total {total}).")
-
-    # Anular la re-separación interna de MuPDF para rasterizar canales CMYK puros nativos.
-    try:
-        cat = doc.pdf_catalog()
-        doc.xref_set_key(cat, "OutputIntents", "null")
-    except Exception:
-        pass
-
-    page = doc[page_index]
-    zoom = bounded_render_dpi(page.rect, dpi) / 72.0
-    mat = pymupdf.Matrix(zoom, zoom)
-    try:
-        pix = page._makePixmap(doc, mat, pymupdf.csCMYK, 0, 1, None)
-    except Exception:
-        pix = page.get_pixmap(matrix=mat, colorspace=pymupdf.csCMYK, alpha=False)
-
-    w, h = pix.width, pix.height
-    num_channels = pix.n
-    box_overlays = _extract_box_overlays(page, zoom, w, h) if show_boxes else []
-    doc.close()
 
     raw = np.frombuffer(pix.samples, dtype=np.uint8).reshape((h, w, num_channels))
     arr = raw[:, :, :4].copy()

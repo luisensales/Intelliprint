@@ -516,6 +516,7 @@ def build_submission_comparison(
     rubric_criteria: Optional[List[Dict[str, Any]]] = None,
     exam_mode: bool = False,
     expected_rules: Optional[List[str]] = None,
+    assignment_type: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Genera el informe comparativo Inicial -> Decisiones -> Final y propone pre-calificación."""
     orig = job_data.get("original_analysis")
@@ -553,7 +554,18 @@ def build_submission_comparison(
     if introduced_critical > 0:
         observations.append(f"Atención: aparecieron {introduced_critical} errores críticos nuevos respecto al original.")
 
-    if decisions["fixes_count"] == 0 and decisions["batch_steps_count"] == 0 and initial_summary["critical_count"] > 0:
+    is_external_fix = (
+        decisions["fixes_count"] == 0
+        and decisions["batch_steps_count"] == 0
+        and final_summary["critical_count"] == 0
+        and (initial_summary["critical_count"] > 0 or assignment_type == "reto")
+    )
+    if is_external_fix:
+        observations.append(
+            "Aviso no bloqueante: 0 correcciones locales registradas en IntelliPrint sobre el PDF final "
+            "(posible corrección externa previa en InDesign/Acrobat/PitStop)."
+        )
+    elif decisions["fixes_count"] == 0 and decisions["batch_steps_count"] == 0 and initial_summary["critical_count"] > 0:
         observations.append("Entregó el PDF sin aplicar correcciones técnicas en la aplicación.")
     elif decisions["batch_steps_count"] > 0 and decisions["fixes_count"] <= 1:
         observations.append("Aplicó corrección automática en lote; conviene revisar si ajustó parámetros.")
@@ -632,6 +644,7 @@ def build_submission_comparison(
             "critical_resolution_pct": critical_resolution_pct,
         },
         "observations": observations,
+        "externally_fixed_notice": bool(is_external_fix),
         "expected_rules_eval": expected_rules_eval,
         "suggested_scores": suggested_scores,
         "suggested_final_grade": _compute_weighted_grade(suggested_scores, rubric_criteria or DEFAULT_RUBRICS[0]["criteria"]),
@@ -932,6 +945,7 @@ def submit_job_for_assignment(
             rubric_criteria=criteria,
             exam_mode=bool(asg.get("exam_mode") or asg.get("strict_exam_mode")),
             expected_rules=expected_rules,
+            assignment_type=asg.get("assignment_type"),
         )
         filename = meta.get("filename") or f"{job_id}.pdf"
         now_iso = datetime.now(timezone.utc).isoformat()

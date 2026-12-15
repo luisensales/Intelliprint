@@ -216,6 +216,31 @@ class GwgValidatorTests(unittest.TestCase):
         self.assertEqual(bleed_chk["status"], "PASS")
         self.assertIn("no requerido", bleed_chk["evidence"]["summary"].lower())
 
+    def test_nested_form_inline_extgstate_transparency_fails_pdfx1a(self):
+        """Transparencia viva via ExtGState inline dentro de un Form XObject anidado debe fallar en PDF/X-1a."""
+        import pikepdf
+
+        nested_pdf = self.jobs_dir / "nested_form_transp.pdf"
+        with pikepdf.new() as pdf:
+            pg = pdf.add_blank_page(page_size=(300, 300))
+            form = pdf.make_stream(b"/GS0 gs 0 0 100 100 re f")
+            form[pikepdf.Name.Type] = pikepdf.Name.XObject
+            form[pikepdf.Name.Subtype] = pikepdf.Name.Form
+            form[pikepdf.Name.BBox] = pikepdf.Array([0, 0, 100, 100])
+            form[pikepdf.Name.Resources] = pikepdf.Dictionary(
+                ExtGState=pikepdf.Dictionary(
+                    GS0=pikepdf.Dictionary(Type=pikepdf.Name.ExtGState, ca=0.45)
+                )
+            )
+            pg.Resources = pikepdf.Dictionary(XObject=pikepdf.Dictionary(Fm1=form))
+            pg.Contents = pdf.make_stream(b"/Fm1 Do")
+            pdf.save(nested_pdf)
+
+        report = gwg_validator.validate_pdf_gwg(pdf_path=nested_pdf, standard_id="pdfx_1a_2001")
+        tr_chk = next((c for c in report["checks"] if c["id"] == "CHK_TRANSPARENCY"), None)
+        self.assertIsNotNone(tr_chk)
+        self.assertEqual(tr_chk["status"], "FAIL")
+
 
 if __name__ == "__main__":
     unittest.main()

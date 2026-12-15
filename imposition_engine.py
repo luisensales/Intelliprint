@@ -706,254 +706,251 @@ def generate_imposed_pdf(
 
     if not plan.get("fits", True):
         raise ValueError("El original no cabe en el pliego seleccionado a escala 100%.")
-    src_doc = pymupdf.open(str(pdf_path))
-    out_doc = pymupdf.open()
-    page_boxes = [_get_page_boxes_mm(page) for page in src_doc]
-    # Import from the entire MediaBox, so a restrictive CropBox cannot truncate bleed.
-    # These changes affect only the in-memory source document.
-    for page in src_doc:
-        media = page.mediabox
-        page.set_rotation(0)
-        page.set_cropbox(pymupdf.Rect(media.x0, 0, media.x1, media.height))
-    sheet_w_mm, sheet_h_mm = plan["sheet_dimensions_mm"]
-    sheet_w_pt, sheet_h_pt = sheet_w_mm * PT_PER_MM, sheet_h_mm * PT_PER_MM
-    pdf_state = plan.get("pdf_state", "no_bleed")
-    source_bleed_mm = plan.get("source_bleed_mm", 0.0)
-    trim_insets = page_boxes[0]["trim_insets_pt"]
-    if plan.get("rotated_90", False):
-        trim_insets = (trim_insets[1], trim_insets[2], trim_insets[3], trim_insets[0])
+    with pymupdf.open(str(pdf_path)) as src_doc, pymupdf.open() as out_doc:
+        page_boxes = [_get_page_boxes_mm(page) for page in src_doc]
+        # Import from the entire MediaBox, so a restrictive CropBox cannot truncate bleed.
+        # These changes affect only the in-memory source document.
+        for page in src_doc:
+            media = page.mediabox
+            page.set_rotation(0)
+            page.set_cropbox(pymupdf.Rect(media.x0, 0, media.x1, media.height))
+        sheet_w_mm, sheet_h_mm = plan["sheet_dimensions_mm"]
+        sheet_w_pt, sheet_h_pt = sheet_w_mm * PT_PER_MM, sheet_h_mm * PT_PER_MM
+        pdf_state = plan.get("pdf_state", "no_bleed")
+        source_bleed_mm = plan.get("source_bleed_mm", 0.0)
+        trim_insets = page_boxes[0]["trim_insets_pt"]
+        if plan.get("rotated_90", False):
+            trim_insets = (trim_insets[1], trim_insets[2], trim_insets[3], trim_insets[0])
 
-    # =========================================================================
-    # 1. GENERACIÓN: MODO CUADERNILLO GRAPADO (SADDLE-STITCH BOOKLET)
-    # =========================================================================
-    if mode == "booklet":
-        total_p = plan["original_pages"]
-        padded_p = plan["padded_pages"]
-        sheets_needed = plan["sheets_needed"]
-        copies = plan.get("copies_per_sheet", 1)
-        rot = plan.get("rotated_90", False)
-        rot_val = 90 if rot else 0
+        # =========================================================================
+        # 1. GENERACIÓN: MODO CUADERNILLO GRAPADO (SADDLE-STITCH BOOKLET)
+        # =========================================================================
+        if mode == "booklet":
+            total_p = plan["original_pages"]
+            padded_p = plan["padded_pages"]
+            sheets_needed = plan["sheets_needed"]
+            copies = plan.get("copies_per_sheet", 1)
+            rot = plan.get("rotated_90", False)
+            rot_val = 90 if rot else 0
 
-        # En cuadernillo siempre usamos TrimBox (tamaño neto de la página)
-        trim_w_pt = plan["pose_size_mm"][0] * PT_PER_MM
-        trim_h_pt = plan["pose_size_mm"][1] * PT_PER_MM
-        gx_pt = plan.get("gap_x_mm", 0.0) * PT_PER_MM
-        gy_pt = plan.get("gap_y_mm", 0.0) * PT_PER_MM
+            # En cuadernillo siempre usamos TrimBox (tamaño neto de la página)
+            trim_w_pt = plan["pose_size_mm"][0] * PT_PER_MM
+            trim_h_pt = plan["pose_size_mm"][1] * PT_PER_MM
+            gx_pt = plan.get("gap_x_mm", 0.0) * PT_PER_MM
+            gy_pt = plan.get("gap_y_mm", 0.0) * PT_PER_MM
 
-        if rot:
-            pw_pt = trim_h_pt
-            ph_pt = trim_w_pt
-            cols = 2 if copies == 2 else 1
-            rows = 2
-            gap_x_pt = gx_pt if copies == 2 else 0.0
-            gap_y_pt = 0.0
-        else:
-            pw_pt = trim_w_pt
-            ph_pt = trim_h_pt
-            cols = 2
-            rows = 2 if copies == 2 else 1
-            gap_x_pt = 0.0
-            gap_y_pt = gy_pt if copies == 2 else 0.0
-
-        total_w_pt = cols * pw_pt + (cols - 1) * gap_x_pt
-        total_h_pt = rows * ph_pt + (rows - 1) * gap_y_pt
-        x_start = (sheet_w_pt - total_w_pt) / 2.0
-        y_start = (sheet_h_pt - total_h_pt) / 2.0
-        copies_label = " · Doble producción (2 ej./pliego)" if copies == 2 else ""
-
-        for k in range(sheets_needed):
-            p_front_left_idx  = (padded_p - 1) - (2 * k)
-            p_front_right_idx = 2 * k
-
-            sheet_front = out_doc.new_page(width=sheet_w_pt, height=sheet_h_pt)
-
-            for copy_idx in range(copies):
-                if rot:
-                    cx = x_start + copy_idx * (pw_pt + gap_x_pt)
-                    rect_fl = pymupdf.Rect(cx, y_start, cx + pw_pt, y_start + ph_pt)
-                    rect_fr = pymupdf.Rect(cx, y_start + ph_pt, cx + pw_pt, y_start + 2 * ph_pt)
-                else:
-                    ry = y_start + copy_idx * (ph_pt + gap_y_pt)
-                    rect_fl = pymupdf.Rect(x_start, ry, x_start + pw_pt, ry + ph_pt)
-                    rect_fr = pymupdf.Rect(x_start + pw_pt, ry, x_start + 2 * pw_pt, ry + ph_pt)
-
-                if p_front_left_idx < total_p:
-                    _place_pose(sheet_front, src_doc, p_front_left_idx, rect_fl, rot_val, page_boxes[p_front_left_idx], trim_only=True)
-                if p_front_right_idx < total_p:
-                    _place_pose(sheet_front, src_doc, p_front_right_idx, rect_fr, rot_val, page_boxes[p_front_right_idx], trim_only=True)
-
-            _decorate_sheet(
-                sheet=sheet_front,
-                sheet_w_pt=sheet_w_pt,
-                sheet_h_pt=sheet_h_pt,
-                x_start=x_start,
-                y_start=y_start,
-                cols=cols,
-                rows=rows,
-                pw_pt=pw_pt,
-                ph_pt=ph_pt,
-                gap_pt=0.0,
-                gap_x_pt=gap_x_pt,
-                gap_y_pt=gap_y_pt,
-                source_bleed_mm=0.0,  # cuadernillo: marks en borde del TrimBox
-                add_marks=add_marks,
-                add_reg_crosses=add_reg_crosses,
-                add_color_bar=add_color_bar,
-                add_slug=add_slug,
-                slug_text=f"IntelliPrint-SalesianosUrnieta-CIFPMendizabalaLHII · Cuadernillo{copies_label} · Pliego {k+1}/{sheets_needed} [Cara A] · Páginas [{p_front_left_idx+1} + {p_front_right_idx+1}]",
-                is_booklet=True,
-                booklet_rot=rot,
-                job_id=job_id,
-                base_url=base_url,
-                _preview_mode=_preview_mode,
-            )
-
-            # Lado Reverso
-            p_back_left_idx  = 2 * k + 1
-            p_back_right_idx = (padded_p - 1) - (2 * k + 1)
-
-            sheet_back = out_doc.new_page(width=sheet_w_pt, height=sheet_h_pt)
-
-            for copy_idx in range(copies):
-                if rot:
-                    cx = x_start + copy_idx * (pw_pt + gap_x_pt)
-                    rect_bl = pymupdf.Rect(cx, y_start, cx + pw_pt, y_start + ph_pt)
-                    rect_br = pymupdf.Rect(cx, y_start + ph_pt, cx + pw_pt, y_start + 2 * ph_pt)
-                else:
-                    ry = y_start + copy_idx * (ph_pt + gap_y_pt)
-                    rect_bl = pymupdf.Rect(x_start, ry, x_start + pw_pt, ry + ph_pt)
-                    rect_br = pymupdf.Rect(x_start + pw_pt, ry, x_start + 2 * pw_pt, ry + ph_pt)
-
-                if p_back_left_idx < total_p:
-                    _place_pose(sheet_back, src_doc, p_back_left_idx, rect_bl, rot_val, page_boxes[p_back_left_idx], trim_only=True)
-                if p_back_right_idx < total_p:
-                    _place_pose(sheet_back, src_doc, p_back_right_idx, rect_br, rot_val, page_boxes[p_back_right_idx], trim_only=True)
-
-            _decorate_sheet(
-                sheet=sheet_back,
-                sheet_w_pt=sheet_w_pt,
-                sheet_h_pt=sheet_h_pt,
-                x_start=x_start,
-                y_start=y_start,
-                cols=cols,
-                rows=rows,
-                pw_pt=pw_pt,
-                ph_pt=ph_pt,
-                gap_pt=0.0,
-                gap_x_pt=gap_x_pt,
-                gap_y_pt=gap_y_pt,
-                source_bleed_mm=0.0,
-                add_marks=add_marks,
-                add_reg_crosses=add_reg_crosses,
-                add_color_bar=add_color_bar,
-                add_slug=add_slug,
-                slug_text=f"IntelliPrint-SalesianosUrnieta-CIFPMendizabalaLHII · Cuadernillo{copies_label} · Pliego {k+1}/{sheets_needed} [Cara B] · Páginas [{p_back_left_idx+1} + {p_back_right_idx+1}]",
-                is_booklet=True,
-                booklet_rot=rot,
-                job_id=job_id,
-                base_url=base_url,
-                _preview_mode=_preview_mode,
-            )
-
-    # =========================================================================
-    # 2. GENERACIÓN: PASO Y REPETICIÓN (STEP & REPEAT / N-UP)
-    # =========================================================================
-    else:
-        cols = plan["grid"]["cols"]
-        rows = plan["grid"]["rows"]
-        total_poses_per_sheet = cols * rows
-        # effective_pose_size_mm ya incluye la sangre cuando hay 'has_bleed'
-        pw_pt = plan["effective_pose_size_mm"][0] * PT_PER_MM
-        ph_pt = plan["effective_pose_size_mm"][1] * PT_PER_MM
-        gap_x_pt = plan.get("gap_x_mm", plan.get("gap_mm", 4.0)) * PT_PER_MM
-        gap_y_pt = plan.get("gap_y_mm", plan.get("gap_mm", 4.0)) * PT_PER_MM
-        rot = plan.get("rotated_90", False)
-
-        total_grid_w_pt = cols * pw_pt + (cols - 1) * gap_x_pt
-        total_grid_h_pt = rows * ph_pt + (rows - 1) * gap_y_pt
-
-        x_start = (sheet_w_pt - total_grid_w_pt) / 2.0
-        y_start = (sheet_h_pt - total_grid_h_pt) / 2.0
-
-        num_src_pages = len(src_doc)
-        rotate_val = 90 if rot else 0
-
-        def _fill_sheet_step_repeat(sheet: pymupdf.Page, src_page_idx: int):
-            """Rellena todas las poses de un pliego repitiendo la página indicada (blanco / retiración)."""
-            for r in range(rows):
-                for c in range(cols):
-                    px = x_start + c * (pw_pt + gap_x_pt)
-                    py = y_start + r * (ph_pt + gap_y_pt)
-                    rect_pose = pymupdf.Rect(px, py, px + pw_pt, py + ph_pt)
-                    _place_pose(sheet, src_doc, src_page_idx, rect_pose, rotate_val, page_boxes[src_page_idx])
-
-        pdf_state_label = {
-            "no_bleed":       "SIN SANGRE",
-            "has_bleed":      f"SANGRE {source_bleed_mm:.1f}mm",
-            "embedded_marks": "MARCAS INCRUSTADAS",
-        }.get(pdf_state, "")
-
-        for sh_idx in range(num_src_pages):
-            sheet = out_doc.new_page(width=sheet_w_pt, height=sheet_h_pt)
-            _fill_sheet_step_repeat(sheet, sh_idx)
-
-            sheet_trim_insets = page_boxes[sh_idx]["trim_insets_pt"]
             if rot:
-                sheet_trim_insets = (sheet_trim_insets[1], sheet_trim_insets[2], sheet_trim_insets[3], sheet_trim_insets[0])
-
-            if num_src_pages == 1:
-                slug_text = (
-                    f"IntelliPrint-SalesianosUrnieta-CIFPMendizabalaLHII · {pdf_path.name} · "
-                    f"{sheet_size.upper()} ({sheet_w_mm:.0f}×{sheet_h_mm:.0f} mm) · "
-                    f"{total_poses_per_sheet} poses ({cols}×{rows}) · 100% · {pdf_state_label}"
-                )
+                pw_pt = trim_h_pt
+                ph_pt = trim_w_pt
+                cols = 2 if copies == 2 else 1
+                rows = 2
+                gap_x_pt = gx_pt if copies == 2 else 0.0
+                gap_y_pt = 0.0
             else:
-                if num_src_pages % 2 == 0:
-                    duplex_pliego = (sh_idx // 2) + 1
-                    duplex_total = num_src_pages // 2
-                    face_tag = "Blanco · Cara A" if sh_idx % 2 == 0 else "Retiración · Cara B"
-                    face_prefix = f"Pliego {duplex_pliego}/{duplex_total} [{face_tag}]" if duplex_total > 1 else f"[{face_tag}]"
-                else:
-                    face_prefix = f"Pliego {sh_idx + 1}/{num_src_pages}"
-                slug_text = (
-                    f"IntelliPrint-SalesianosUrnieta-CIFPMendizabalaLHII · {pdf_path.name} · "
-                    f"{face_prefix} · Pág {sh_idx + 1}/{num_src_pages} · "
-                    f"{total_poses_per_sheet} poses ({cols}×{rows}) · {pdf_state_label}"
+                pw_pt = trim_w_pt
+                ph_pt = trim_h_pt
+                cols = 2
+                rows = 2 if copies == 2 else 1
+                gap_x_pt = 0.0
+                gap_y_pt = gy_pt if copies == 2 else 0.0
+
+            total_w_pt = cols * pw_pt + (cols - 1) * gap_x_pt
+            total_h_pt = rows * ph_pt + (rows - 1) * gap_y_pt
+            x_start = (sheet_w_pt - total_w_pt) / 2.0
+            y_start = (sheet_h_pt - total_h_pt) / 2.0
+            copies_label = " · Doble producción (2 ej./pliego)" if copies == 2 else ""
+
+            for k in range(sheets_needed):
+                p_front_left_idx  = (padded_p - 1) - (2 * k)
+                p_front_right_idx = 2 * k
+
+                sheet_front = out_doc.new_page(width=sheet_w_pt, height=sheet_h_pt)
+
+                for copy_idx in range(copies):
+                    if rot:
+                        cx = x_start + copy_idx * (pw_pt + gap_x_pt)
+                        rect_fl = pymupdf.Rect(cx, y_start, cx + pw_pt, y_start + ph_pt)
+                        rect_fr = pymupdf.Rect(cx, y_start + ph_pt, cx + pw_pt, y_start + 2 * ph_pt)
+                    else:
+                        ry = y_start + copy_idx * (ph_pt + gap_y_pt)
+                        rect_fl = pymupdf.Rect(x_start, ry, x_start + pw_pt, ry + ph_pt)
+                        rect_fr = pymupdf.Rect(x_start + pw_pt, ry, x_start + 2 * pw_pt, ry + ph_pt)
+
+                    if p_front_left_idx < total_p:
+                        _place_pose(sheet_front, src_doc, p_front_left_idx, rect_fl, rot_val, page_boxes[p_front_left_idx], trim_only=True)
+                    if p_front_right_idx < total_p:
+                        _place_pose(sheet_front, src_doc, p_front_right_idx, rect_fr, rot_val, page_boxes[p_front_right_idx], trim_only=True)
+
+                _decorate_sheet(
+                    sheet=sheet_front,
+                    sheet_w_pt=sheet_w_pt,
+                    sheet_h_pt=sheet_h_pt,
+                    x_start=x_start,
+                    y_start=y_start,
+                    cols=cols,
+                    rows=rows,
+                    pw_pt=pw_pt,
+                    ph_pt=ph_pt,
+                    gap_pt=0.0,
+                    gap_x_pt=gap_x_pt,
+                    gap_y_pt=gap_y_pt,
+                    source_bleed_mm=0.0,  # cuadernillo: marks en borde del TrimBox
+                    add_marks=add_marks,
+                    add_reg_crosses=add_reg_crosses,
+                    add_color_bar=add_color_bar,
+                    add_slug=add_slug,
+                    slug_text=f"IntelliPrint-SalesianosUrnieta-CIFPMendizabalaLHII · Cuadernillo{copies_label} · Pliego {k+1}/{sheets_needed} [Cara A] · Páginas [{p_front_left_idx+1} + {p_front_right_idx+1}]",
+                    is_booklet=True,
+                    booklet_rot=rot,
+                    job_id=job_id,
+                    base_url=base_url,
+                    _preview_mode=_preview_mode,
                 )
 
-            _decorate_sheet(
-                sheet=sheet,
-                sheet_w_pt=sheet_w_pt,
-                sheet_h_pt=sheet_h_pt,
-                x_start=x_start,
-                y_start=y_start,
-                cols=cols,
-                rows=rows,
-                pw_pt=pw_pt,
-                ph_pt=ph_pt,
-                gap_pt=gap_x_pt,
-                gap_x_pt=gap_x_pt,
-                gap_y_pt=gap_y_pt,
-                source_bleed_mm=source_bleed_mm,
-                trim_insets_pt=sheet_trim_insets,
-                add_marks=add_marks,
-                add_reg_crosses=add_reg_crosses,
-                add_color_bar=add_color_bar,
-                add_slug=add_slug,
-                slug_text=slug_text,
-                is_booklet=False,
-                job_id=job_id,
-                base_url=base_url,
-                _preview_mode=_preview_mode,
-            )
+                # Lado Reverso
+                p_back_left_idx  = 2 * k + 1
+                p_back_right_idx = (padded_p - 1) - (2 * k + 1)
 
-    out_pages = len(out_doc)
-    with atomic_output(output_path) as temporary:
-        out_doc.save(str(temporary), deflate=(not _preview_mode))
-        out_doc.close()
-        src_doc.close()
-        if not _preview_mode:
-            preserve_output_intents(pdf_path, temporary)
+                sheet_back = out_doc.new_page(width=sheet_w_pt, height=sheet_h_pt)
+
+                for copy_idx in range(copies):
+                    if rot:
+                        cx = x_start + copy_idx * (pw_pt + gap_x_pt)
+                        rect_bl = pymupdf.Rect(cx, y_start, cx + pw_pt, y_start + ph_pt)
+                        rect_br = pymupdf.Rect(cx, y_start + ph_pt, cx + pw_pt, y_start + 2 * ph_pt)
+                    else:
+                        ry = y_start + copy_idx * (ph_pt + gap_y_pt)
+                        rect_bl = pymupdf.Rect(x_start, ry, x_start + pw_pt, ry + ph_pt)
+                        rect_br = pymupdf.Rect(x_start + pw_pt, ry, x_start + 2 * pw_pt, ry + ph_pt)
+
+                    if p_back_left_idx < total_p:
+                        _place_pose(sheet_back, src_doc, p_back_left_idx, rect_bl, rot_val, page_boxes[p_back_left_idx], trim_only=True)
+                    if p_back_right_idx < total_p:
+                        _place_pose(sheet_back, src_doc, p_back_right_idx, rect_br, rot_val, page_boxes[p_back_right_idx], trim_only=True)
+
+                _decorate_sheet(
+                    sheet=sheet_back,
+                    sheet_w_pt=sheet_w_pt,
+                    sheet_h_pt=sheet_h_pt,
+                    x_start=x_start,
+                    y_start=y_start,
+                    cols=cols,
+                    rows=rows,
+                    pw_pt=pw_pt,
+                    ph_pt=ph_pt,
+                    gap_pt=0.0,
+                    gap_x_pt=gap_x_pt,
+                    gap_y_pt=gap_y_pt,
+                    source_bleed_mm=0.0,
+                    add_marks=add_marks,
+                    add_reg_crosses=add_reg_crosses,
+                    add_color_bar=add_color_bar,
+                    add_slug=add_slug,
+                    slug_text=f"IntelliPrint-SalesianosUrnieta-CIFPMendizabalaLHII · Cuadernillo{copies_label} · Pliego {k+1}/{sheets_needed} [Cara B] · Páginas [{p_back_left_idx+1} + {p_back_right_idx+1}]",
+                    is_booklet=True,
+                    booklet_rot=rot,
+                    job_id=job_id,
+                    base_url=base_url,
+                    _preview_mode=_preview_mode,
+                )
+
+        # =========================================================================
+        # 2. GENERACIÓN: PASO Y REPETICIÓN (STEP & REPEAT / N-UP)
+        # =========================================================================
+        else:
+            cols = plan["grid"]["cols"]
+            rows = plan["grid"]["rows"]
+            total_poses_per_sheet = cols * rows
+            # effective_pose_size_mm ya incluye la sangre cuando hay 'has_bleed'
+            pw_pt = plan["effective_pose_size_mm"][0] * PT_PER_MM
+            ph_pt = plan["effective_pose_size_mm"][1] * PT_PER_MM
+            gap_x_pt = plan.get("gap_x_mm", plan.get("gap_mm", 4.0)) * PT_PER_MM
+            gap_y_pt = plan.get("gap_y_mm", plan.get("gap_mm", 4.0)) * PT_PER_MM
+            rot = plan.get("rotated_90", False)
+
+            total_grid_w_pt = cols * pw_pt + (cols - 1) * gap_x_pt
+            total_grid_h_pt = rows * ph_pt + (rows - 1) * gap_y_pt
+
+            x_start = (sheet_w_pt - total_grid_w_pt) / 2.0
+            y_start = (sheet_h_pt - total_grid_h_pt) / 2.0
+
+            num_src_pages = len(src_doc)
+            rotate_val = 90 if rot else 0
+
+            def _fill_sheet_step_repeat(sheet: pymupdf.Page, src_page_idx: int):
+                """Rellena todas las poses de un pliego repitiendo la página indicada (blanco / retiración)."""
+                for r in range(rows):
+                    for c in range(cols):
+                        px = x_start + c * (pw_pt + gap_x_pt)
+                        py = y_start + r * (ph_pt + gap_y_pt)
+                        rect_pose = pymupdf.Rect(px, py, px + pw_pt, py + ph_pt)
+                        _place_pose(sheet, src_doc, src_page_idx, rect_pose, rotate_val, page_boxes[src_page_idx])
+
+            pdf_state_label = {
+                "no_bleed":       "SIN SANGRE",
+                "has_bleed":      f"SANGRE {source_bleed_mm:.1f}mm",
+                "embedded_marks": "MARCAS INCRUSTADAS",
+            }.get(pdf_state, "")
+
+            for sh_idx in range(num_src_pages):
+                sheet = out_doc.new_page(width=sheet_w_pt, height=sheet_h_pt)
+                _fill_sheet_step_repeat(sheet, sh_idx)
+
+                sheet_trim_insets = page_boxes[sh_idx]["trim_insets_pt"]
+                if rot:
+                    sheet_trim_insets = (sheet_trim_insets[1], sheet_trim_insets[2], sheet_trim_insets[3], sheet_trim_insets[0])
+
+                if num_src_pages == 1:
+                    slug_text = (
+                        f"IntelliPrint-SalesianosUrnieta-CIFPMendizabalaLHII · {pdf_path.name} · "
+                        f"{sheet_size.upper()} ({sheet_w_mm:.0f}×{sheet_h_mm:.0f} mm) · "
+                        f"{total_poses_per_sheet} poses ({cols}×{rows}) · 100% · {pdf_state_label}"
+                    )
+                else:
+                    if num_src_pages % 2 == 0:
+                        duplex_pliego = (sh_idx // 2) + 1
+                        duplex_total = num_src_pages // 2
+                        face_tag = "Blanco · Cara A" if sh_idx % 2 == 0 else "Retiración · Cara B"
+                        face_prefix = f"Pliego {duplex_pliego}/{duplex_total} [{face_tag}]" if duplex_total > 1 else f"[{face_tag}]"
+                    else:
+                        face_prefix = f"Pliego {sh_idx + 1}/{num_src_pages}"
+                    slug_text = (
+                        f"IntelliPrint-SalesianosUrnieta-CIFPMendizabalaLHII · {pdf_path.name} · "
+                        f"{face_prefix} · Pág {sh_idx + 1}/{num_src_pages} · "
+                        f"{total_poses_per_sheet} poses ({cols}×{rows}) · {pdf_state_label}"
+                    )
+
+                _decorate_sheet(
+                    sheet=sheet,
+                    sheet_w_pt=sheet_w_pt,
+                    sheet_h_pt=sheet_h_pt,
+                    x_start=x_start,
+                    y_start=y_start,
+                    cols=cols,
+                    rows=rows,
+                    pw_pt=pw_pt,
+                    ph_pt=ph_pt,
+                    gap_pt=gap_x_pt,
+                    gap_x_pt=gap_x_pt,
+                    gap_y_pt=gap_y_pt,
+                    source_bleed_mm=source_bleed_mm,
+                    trim_insets_pt=sheet_trim_insets,
+                    add_marks=add_marks,
+                    add_reg_crosses=add_reg_crosses,
+                    add_color_bar=add_color_bar,
+                    add_slug=add_slug,
+                    slug_text=slug_text,
+                    is_booklet=False,
+                    job_id=job_id,
+                    base_url=base_url,
+                    _preview_mode=_preview_mode,
+                )
+
+        out_pages = len(out_doc)
+        with atomic_output(output_path) as temporary:
+            out_doc.save(str(temporary), deflate=(not _preview_mode))
+            if not _preview_mode:
+                preserve_output_intents(pdf_path, temporary)
     release_pdf_memory()
 
 

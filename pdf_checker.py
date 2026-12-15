@@ -3,6 +3,7 @@ import pikepdf
 import sys
 import os
 import re
+import math
 from decimal import Decimal
 
 VARNISH_KEYWORDS = ['barniz', 'varnish', 'laca', 'lacquer', 'uv', 'gloss', 'brillo', 'mate', 'matt', 'acabado', 'dieline', 'troquel', 'stamping']
@@ -23,9 +24,24 @@ def resolve_cs(cs_ref, resources):
         return (cs_str, None)
     elif isinstance(cs_ref, pikepdf.Array) and len(cs_ref) > 0:
         cs_type = str(cs_ref[0]).lstrip('/')
-        if cs_type in ['Separation', 'DeviceN'] and len(cs_ref) > 1:
+        if cs_type == 'Indexed' and len(cs_ref) > 1:
+            return resolve_cs(cs_ref[1], resources)
+        if cs_type == 'Separation' and len(cs_ref) > 1:
             spot_name = str(cs_ref[1]).lstrip('/')
             if spot_name in ('All', 'None'):
+                return (cs_type, None)
+            return (cs_type, spot_name)
+        if cs_type == 'DeviceN' and len(cs_ref) > 1:
+            names_obj = cs_ref[1]
+            if isinstance(names_obj, pikepdf.Array):
+                spot_names = [
+                    str(n).lstrip('/')
+                    for n in names_obj
+                    if str(n).lstrip('/') not in ('Cyan', 'Magenta', 'Yellow', 'Black', 'All', 'None')
+                ]
+                return (cs_type, ', '.join(spot_names) if spot_names else None)
+            spot_name = str(names_obj).lstrip('/')
+            if spot_name in ('Cyan', 'Magenta', 'Yellow', 'Black', 'All', 'None'):
                 return (cs_type, None)
             return (cs_type, spot_name)
         return (cs_type, None)
@@ -193,50 +209,117 @@ def is_color_white(color):
             return all(abs(c) < 0.02 for c in color)
     return False
 
+def _page_user_unit(page) -> float:
+    try:
+        if page.parent is not None:
+            k_type, k_val = page.parent.xref_get_key(page.xref, "UserUnit")
+            if k_type in ("real", "int"):
+                val = float(k_val)
+                if math.isfinite(val) and val > 0:
+                    return val
+    except Exception:
+        pass
+    try:
+        cb = page.cropbox if (page.cropbox.width > 0 and page.cropbox.height > 0) else page.mediabox
+        cb_rot = cb * page.rotation_matrix
+        if cb_rot.width > 0:
+            ratio = float(page.rect.width / cb_rot.width)
+            if math.isfinite(ratio) and ratio > 0:
+                return ratio
+    except Exception:
+        pass
+    return 1.0
+
+
+def _unrot_to_rendered(rect, page, unit: float = None):
+    if unit is None:
+        unit = _page_user_unit(page)
+    r = fitz.Rect(rect)
+    if unit == 1.0:
+        return r * page.rotation_matrix
+    rot = fitz.Rect(r.x0 / unit, r.y0 / unit, r.x1 / unit, r.y1 / unit) * page.rotation_matrix
+    return fitz.Rect(rot.x0 * unit, rot.y0 * unit, rot.x1 * unit, rot.y1 * unit)
+
+
+def _page_trim_rects(page, raw_trim=None):
+    cb = page.cropbox if (page.cropbox.width > 0 and page.cropbox.height > 0) else page.mediabox
+    if raw_trim is not None and raw_trim.width > 0 and raw_trim.height > 0:
+        tb = raw_trim
+    else:
+        tb = page.trimbox if (page.trimbox.width > 0 and page.trimbox.height > 0) else page.mediabox
+    unit = _page_user_unit(page)
+    unscaled_unrot = fitz.Rect(tb.x0 - cb.x0, tb.y0 - cb.y0, tb.x1 - cb.x0, tb.y1 - cb.y0)
+    trim_unrot = fitz.Rect(
+        unscaled_unrot.x0 * unit,
+        unscaled_unrot.y0 * unit,
+        unscaled_unrot.x1 * unit,
+        unscaled_unrot.y1 * unit,
+    )
+    unscaled_rot = unscaled_unrot * page.rotation_matrix
+    trim_rendered = fitz.Rect(
+        unscaled_rot.x0 * unit,
+        unscaled_rot.y0 * unit,
+        unscaled_rot.x1 * unit,
+        unscaled_rot.y1 * unit,
+    )
+    return trim_unrot, trim_rendered
+
+
 def check_trim_edges_ink(page, trim=None, dpi=72, threshold=246, margin_mm=1.5):
     try:
-        if trim is None:
-            trim = page.trimbox if (page.trimbox.width > 0 and page.trimbox.height > 0) else page.mediabox
-        pix = page.get_pixmap(dpi=dpi, clip=trim, alpha=False)
+        unit = _page_user_unit(page)
+        if trim is None or trim == page.trimbox or trim == page.mediabox:
+            trim_unrot, trim_rendered = _page_trim_rects(page, raw_trim=trim)
+        else:
+            trim_unrot = fitz.Rect(trim)
+            trim_rendered = _unrot_to_rendered(trim_unrot, page, unit)
+
+        clip_rect = trim_rendered & page.rect
+        if clip_rect.is_empty or clip_rect.width <= 0 or clip_rect.height <= 0:
+            return {'left': True, 'top': True, 'right': True, 'bottom': True}
+
+        pix = page.get_pixmap(dpi=dpi, clip=clip_rect, alpha=False)
         pw, ph, n = pix.width, pix.height, pix.n
         if pw <= 0 or ph <= 0:
             return {'left': True, 'top': True, 'right': True, 'bottom': True}
 
         samples = pix.samples
         stride = pw * n
-        band_px = max(1, int(round(margin_mm * dpi / 25.4)))
+        band_pt = max(1.0, margin_mm * 72.0 / 25.4)
+        sx = pw / clip_rect.width
+        sy = ph / clip_rect.height
 
-        top_bytes = samples[:band_px * stride]
-        has_ink_top = min(top_bytes) < threshold if top_bytes else False
-
-        bot_bytes = samples[-(band_px * stride):]
-        has_ink_bot = min(bot_bytes) < threshold if bot_bytes else False
-
-        left_bytes = bytearray()
-        right_bytes = bytearray()
-        edge_width_bytes = band_px * n
-        for y in range(ph):
-            row_start = y * stride
-            left_bytes.extend(samples[row_start : row_start + edge_width_bytes])
-            right_bytes.extend(samples[row_start + stride - edge_width_bytes : row_start + stride])
-
-        has_ink_left = min(left_bytes) < threshold if left_bytes else False
-        has_ink_right = min(right_bytes) < threshold if right_bytes else False
-
-        return {
-            'top': bool(has_ink_top),
-            'bottom': bool(has_ink_bot),
-            'left': bool(has_ink_left),
-            'right': bool(has_ink_right)
+        strips = {
+            'top': fitz.Rect(trim_unrot.x0, trim_unrot.y0, trim_unrot.x1, min(trim_unrot.y1, trim_unrot.y0 + band_pt)),
+            'bottom': fitz.Rect(trim_unrot.x0, max(trim_unrot.y0, trim_unrot.y1 - band_pt), trim_unrot.x1, trim_unrot.y1),
+            'left': fitz.Rect(trim_unrot.x0, trim_unrot.y0, min(trim_unrot.x1, trim_unrot.x0 + band_pt), trim_unrot.y1),
+            'right': fitz.Rect(max(trim_unrot.x0, trim_unrot.x1 - band_pt), trim_unrot.y0, trim_unrot.x1, trim_unrot.y1),
         }
+        result = {}
+        for edge, unrot_strip in strips.items():
+            vis_strip = _unrot_to_rendered(unrot_strip, page, unit) & clip_rect
+            if vis_strip.is_empty:
+                result[edge] = False
+                continue
+            ix0 = max(0, min(pw - 1, int(math.floor((vis_strip.x0 - clip_rect.x0) * sx))))
+            iy0 = max(0, min(ph - 1, int(math.floor((vis_strip.y0 - clip_rect.y0) * sy))))
+            ix1 = max(ix0 + 1, min(pw, int(math.ceil((vis_strip.x1 - clip_rect.x0) * sx))))
+            iy1 = max(iy0 + 1, min(ph, int(math.ceil((vis_strip.y1 - clip_rect.y0) * sy))))
+            has_ink = False
+            x0_b, x1_b = ix0 * n, ix1 * n
+            for y in range(iy0, iy1):
+                row_start = y * stride
+                if min(samples[row_start + x0_b : row_start + x1_b]) < threshold:
+                    has_ink = True
+                    break
+            result[edge] = has_ink
+        return result
     except Exception:
         return {'left': True, 'top': True, 'right': True, 'bottom': True}
 
 
 def detect_page_edge_elements(page, tol_pt=2.83):
-    trim = page.trimbox
-    if trim.width <= 0 or trim.height <= 0:
-        trim = page.mediabox
+    trim, _ = _page_trim_rects(page)
 
     edge_elements = []
     # 1. Imágenes ráster
@@ -326,11 +409,13 @@ def check_pdf(file_path, target_dpi=300):
         p = doc[p_idx]
         t = p.trimbox if (p.trimbox.width > 0 and p.trimbox.height > 0) else p.mediabox
         m = p.mediabox
+        unit = _page_user_unit(p)
+        mm_per_pt = unit * 25.4 / 72.0
 
-        b_top = round((t.y0 - m.y0) * 25.4 / 72.0, 1)
-        b_bottom = round((m.y1 - t.y1) * 25.4 / 72.0, 1)
-        b_left = round((t.x0 - m.x0) * 25.4 / 72.0, 1)
-        b_right = round((m.x1 - t.x1) * 25.4 / 72.0, 1)
+        b_top = round((t.y0 - m.y0) * mm_per_pt, 1)
+        b_bottom = round((m.y1 - t.y1) * mm_per_pt, 1)
+        b_left = round((t.x0 - m.x0) * mm_per_pt, 1)
+        b_right = round((m.x1 - t.x1) * mm_per_pt, 1)
         p_bleed = max(0, min(b_top, b_bottom, b_left, b_right))
 
         edge_elems = detect_page_edge_elements(p)
