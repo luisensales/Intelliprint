@@ -391,6 +391,96 @@ class FPPedagogyEvolutionTests(unittest.TestCase):
         blocked_batch = stu_client.post(f"/api/batch-fix/somejob?assignment_id={asg['id']}")
         self.assertEqual(blocked_batch.status_code, 403)
 
+    def test_strict_exam_mode_rejects_batch_fix_and_custom_challenge_expected_rules(self):
+        import pymupdf
+
+        challenges_dir = Path(self.tmp.name) / "custom_challenges"
+        challenges_dir.mkdir(parents=True, exist_ok=True)
+        orig_ch_dir = app.CUSTOM_CHALLENGES_DIR
+        app.CUSTOM_CHALLENGES_DIR = challenges_dir
+        self.addCleanup(setattr, app, "CUSTOM_CHALLENGES_DIR", orig_ch_dir)
+
+        teacher_client = TestClient(app.app)
+        with patch.dict(os.environ, {"INTELLIPRINT_DOCENTE_CODE": "SALESIANOS-FP"}, clear=False):
+            r_doc = teacher_client.post("/api/auth/register", json={
+                "full_name": "Docente Bloque3", "email": "doc_b3@fp.edu", "password": "Password123!",
+                "role": "docente", "invite_code": "SALESIANOS-FP",
+            })
+            self.assertEqual(r_doc.status_code, 200)
+
+        grp = teacher_client.post("/api/fp/teacher/groups", json={
+            "name": "2GS Examen Estricto", "center": "Urnieta", "module_name": "Preimpresion",
+        }).json()["group"]
+
+        # Upload teacher custom challenge with configurable expected rules
+        pdf_path = Path(self.tmp.name) / "reto_b3.pdf"
+        with pymupdf.open() as d:
+            p = d.new_page(width=200, height=200)
+            p.insert_text((40, 60), "Prueba reto docente", fontsize=12)
+            d.save(pdf_path)
+
+        up_resp = teacher_client.post(
+            "/api/fp/teacher/challenges",
+            data={
+                "title": "Reto Autochequeo Sangrado y 100K",
+                "target_profile": "OFFSET_300",
+                "expected_rules": '["BLEED_GEOMETRY_3MM", "BLACK_TEXT_KNOCKOUT_100", "UNKNOWN_RULE"]',
+            },
+            files={"file": ("reto_b3.pdf", pdf_path.read_bytes(), "application/pdf")},
+        )
+        self.assertEqual(up_resp.status_code, 200, up_resp.text)
+        chall = up_resp.json()["challenge"]
+        self.assertEqual(chall["expected_rules"], ["BLEED_GEOMETRY_3MM", "BLACK_TEXT_KNOCKOUT_100"])
+
+        assign_resp = teacher_client.post("/api/fp/teacher/assignments", json={
+            "group_id": grp["id"],
+            "title": "Examen Estricto CMYK",
+            "assignment_type": "reto",
+            "scenario_id": chall["id"],
+            "target_profile": "OFFSET_300",
+            "strict_exam_mode": True,
+        })
+        self.assertEqual(assign_resp.status_code, 200)
+        asg = assign_resp.json()["assignment"]
+        self.assertTrue(asg["exam_mode"])
+        self.assertTrue(asg["strict_exam_mode"])
+
+        stu_client = TestClient(app.app)
+        stu_client.post("/api/auth/register", json={
+            "full_name": "Ikasle B3", "email": "stu_b3@fp.edu", "password": "Password123!",
+            "role": "alumno", "class_code": grp["join_code"],
+        })
+
+        # Submitting a job that passed through batch-fix MUST be rejected (HTTP 403)
+        self._make_job_json("job_b3_batch", used_batch=True)
+        rej = stu_client.post("/api/fp/student/submit", json={
+            "assignment_id": asg["id"], "job_id": "job_b3_batch",
+        })
+        self.assertEqual(rej.status_code, 403)
+
+        # Manual step-by-step job passes 1 of 2 teacher-configured rules -> HTTP 200 + 50% rule eval
+        job_manual_path = self.jobs_dir / "job_b3_manual.json"
+        self._make_job_json("job_b3_manual", used_batch=False)
+        manual_data = json.loads(job_manual_path.read_text(encoding="utf-8"))
+        manual_data["findings"] = [
+            {"rule_id": "BLEED_GEOMETRY_3MM", "severity": "ERROR", "title": "Sin sangrado"}
+        ]
+        manual_data["job_summary"]["rules_evaluated"] = {
+            "BLEED_GEOMETRY_3MM": "FAIL",
+            "BLACK_TEXT_KNOCKOUT_100": "PASS",
+        }
+        job_manual_path.write_text(json.dumps(manual_data), encoding="utf-8")
+
+        ok_sub = stu_client.post("/api/fp/student/submit", json={
+            "assignment_id": asg["id"], "job_id": "job_b3_manual",
+        })
+        self.assertEqual(ok_sub.status_code, 200, ok_sub.text)
+        ev = ok_sub.json()["submission"]["comparison"]["expected_rules_eval"]
+        self.assertEqual(ev["total"], 2)
+        self.assertEqual(ev["passed"], 1)
+        self.assertEqual(ev["pass_pct"], 50.0)
+        self.assertEqual(ev["pending_rules"], ["BLEED_GEOMETRY_3MM"])
+
 
 if __name__ == "__main__":
     unittest.main()

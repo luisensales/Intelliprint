@@ -1270,3 +1270,9 @@ test('Audit follow-up: PERIODICO_TAC240 option, hidden-attribute issueViewerModa
   const reqTxt = fs.readFileSync(path.join(__dirname, '..', 'requirements.txt'), 'utf8');
   assert.ok(!/^pypdf\b/m.test(reqTxt), 'unused pypdf requirement should be removed');
 });
+
+test('Block 3 FP upgrades: strict_exam_mode controls and custom challenge expected_rules checkboxes', () => {
+  assert.ok(html.includes('data-id="fpNewAssignStrictExamMode"'), 'strict exam checkbox must exist');
+  assert.ok(html.includes('name="fpCustomRuleChk"'), 'custom challenge rule checkboxes must exist');
+  assert.ok(html.includes('comp.expected_rules_eval'), 'submission inspector must display expected_rules_eval');
+});

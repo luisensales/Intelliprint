@@ -176,6 +176,8 @@ from fp_classroom import (
     list_custom_challenges as fp_list_custom_challenges,
     get_custom_challenge as fp_get_custom_challenge,
     delete_custom_challenge as fp_delete_custom_challenge,
+    FP_EXPECTED_RULES_CATALOG,
+    normalize_expected_rules,
 )
 
 from security_limits import (
@@ -1474,6 +1476,7 @@ def fp_teacher_overview_endpoint(request: Request, group_id: Optional[int] = Non
         "submissions": fp_list_submissions(group_id=group_id),
         "evolution": fp_student_evolution(group_id=group_id),
         "custom_challenges": custom_challenges,
+        "expected_rules_catalog": FP_EXPECTED_RULES_CATALOG,
         "scenarios": [
             {
                 "id": s["id"],
@@ -1540,6 +1543,7 @@ def fp_teacher_create_assignment_endpoint(request: Request, body: dict = Body(de
             rubric_id=int(body["rubric_id"]) if body.get("rubric_id") else None,
             due_date=body.get("due_date"),
             exam_mode=bool(body.get("exam_mode", False)),
+            strict_exam_mode=bool(body.get("strict_exam_mode", False)),
         )
         return {"status": "ok", "assignment": assignment}
     except (ValueError, KeyError) as exc:
@@ -1567,6 +1571,7 @@ def fp_teacher_upload_challenge_endpoint(
     doc_type: str = Form(default="PDF Personalizado"),
     iso_norm: str = Form(default="ISO 12647-2 / PDF/X"),
     target_errors: str = Form(default=""),
+    expected_rules: str = Form(default=""),
 ):
     """Permite al docente subir un PDF propio con errores preparados como reto reutilizable."""
     user = _require_permission(request, "grade_submissions")
@@ -1610,6 +1615,19 @@ def fp_teacher_upload_challenge_endpoint(
                     break
         parsed_errors = seen_msgs or ["Inspección libre de preflight requerida según el perfil de destino."]
 
+    parsed_expected_rules: List[str] = []
+    raw_rules = (expected_rules or "").strip()
+    if raw_rules:
+        if raw_rules.startswith("["):
+            try:
+                loaded_rules = json.loads(raw_rules)
+                if isinstance(loaded_rules, list):
+                    parsed_expected_rules = normalize_expected_rules(loaded_rules)
+            except Exception:
+                parsed_expected_rules = []
+        else:
+            parsed_expected_rules = normalize_expected_rules([r for r in re.split(r"[\s,;]+", raw_rules) if r])
+
     try:
         challenge = fp_create_custom_challenge(
             title=title,
@@ -1624,6 +1642,7 @@ def fp_teacher_upload_challenge_endpoint(
             target_profile=target_profile or "OFFSET_300",
             iso_norm=iso_norm,
             target_errors=parsed_errors,
+            expected_rules=parsed_expected_rules,
             challenge_id=challenge_id,
         )
         return {"status": "ok", "challenge": challenge}
@@ -1675,6 +1694,8 @@ def fp_teacher_grade_submission_endpoint(submission_id: int, request: Request, b
             status=body.get("status", "GRADED"),
         )
         return {"status": "ok", "submission": graded}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:
@@ -1758,6 +1779,8 @@ def fp_student_submit_endpoint(request: Request, body: dict = Body(default={})):
             job_data=job_data,
         )
         return {"status": "ok", "submission": sub}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:
@@ -4022,7 +4045,7 @@ def batch_fix_endpoint(
     try:
         if assignment_id is not None:
             asg = next((a for a in fp_list_assignments() if int(a["id"]) == int(assignment_id)), None)
-            if asg and asg.get("exam_mode"):
+            if asg and (asg.get("exam_mode") or asg.get("strict_exam_mode")):
                 raise HTTPException(
                     status_code=403,
                     detail="Modo Examen activo: Taller en 1 Clic está deshabilitado para esta práctica.",
@@ -4375,6 +4398,7 @@ def batch_fix_endpoint(
 
         # Registrar en job_meta de manera acumulativa
         job_meta = job_data.setdefault("job_meta", {}) or {}
+        job_meta["used_batch_fix"] = True
         job_meta["batch_fixed_pdf_path"] = str(final_batch_path)
         job_meta["batch_steps_applied"] = steps_applied
         register_cumulative_fix(job_data, final_batch_path, "batch_fixed")

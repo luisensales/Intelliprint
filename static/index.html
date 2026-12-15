@@ -3772,10 +3772,16 @@
                 <select data-id="fpNewAssignRubric" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none"></select>
               </div>
               <textarea data-id="fpNewAssignDesc" rows="2" placeholder="Instrucciones y criterios de entrega para el alumnado..." class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-800 outline-none"></textarea>
-              <label class="flex items-start gap-2 p-2.5 rounded-lg border border-amber-200 bg-amber-50/70 text-[11px] text-amber-950 cursor-pointer">
-                <input type="checkbox" data-id="fpNewAssignExamMode" class="mt-0.5 accent-amber-600 rounded">
-                <span><strong>Modo Examen (sin "Taller en 1 Clic"):</strong> bloquea el botón de auto-corrección masiva para exigir diagnóstico y corrección paso a paso.</span>
-              </label>
+              <div class="space-y-1.5">
+                <label class="flex items-start gap-2 p-2.5 rounded-lg border border-amber-200 bg-amber-50/70 text-[11px] text-amber-950 cursor-pointer">
+                  <input type="checkbox" data-id="fpNewAssignExamMode" class="mt-0.5 accent-amber-600 rounded">
+                  <span><strong>Modo Examen (sin "Taller en 1 Clic"):</strong> bloquea el botón de auto-corrección masiva para exigir diagnóstico y corrección paso a paso.</span>
+                </label>
+                <label class="flex items-start gap-2 p-2.5 rounded-lg border border-rose-200 bg-rose-50/70 text-[11px] text-rose-950 cursor-pointer">
+                  <input type="checkbox" data-id="fpNewAssignStrictExamMode" class="mt-0.5 accent-rose-600 rounded">
+                  <span><strong>Bloqueo estricto (rechazar entregas con 1-Clic):</strong> impide entregar en el servidor cualquier trabajo que haya pasado por "Taller en 1 Clic" (HTTP 403).</span>
+                </label>
+              </div>
               <button onclick="createFpAssignment()" class="w-full py-2 bg-fuchsia-600 hover:bg-fuchsia-700 text-white rounded-lg text-xs font-bold cursor-pointer">
                 Publicar Práctica en el Grupo
               </button>
@@ -3808,6 +3814,23 @@
             <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
               <input type="text" data-id="fpCustomChallDesc" placeholder="Descripción para el alumnado (qué pieza es y qué objetivo tiene)" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none">
               <input type="text" data-id="fpCustomChallErrors" placeholder="Errores clave (opcional; si lo dejas vacío IntelliPrint los detecta automáticamente)" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none">
+            </div>
+            <div class="p-2.5 rounded-lg border border-amber-200/80 bg-amber-50/40 space-y-1.5">
+              <div class="text-[11px] font-bold text-amber-900">Reglas exigidas para el autochequeo docente (opcional):</div>
+              <div id="fpCustomChallRulesGrid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5 text-[11px] text-slate-700">
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="fpCustomRuleChk" value="BLEED_GEOMETRY_3MM" class="accent-amber-600 rounded"> Sangrado 3 mm</label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="fpCustomRuleChk" value="PRINTER_MARKS_MISSING" class="accent-amber-600 rounded"> Pautas de corte</label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="fpCustomRuleChk" value="SAFETY_MARGIN_TRIMBOX" class="accent-amber-600 rounded"> Margen seguridad</label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="fpCustomRuleChk" value="SOURCE_COLOR_DIAGNOSTIC" class="accent-amber-600 rounded"> RGB → CMYK</label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="fpCustomRuleChk" value="MAX_INK_COVERAGE" class="accent-amber-600 rounded"> Límite TAC</label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="fpCustomRuleChk" value="BLACK_TEXT_KNOCKOUT_100" class="accent-amber-600 rounded"> Overprint 100% K</label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="fpCustomRuleChk" value="WHITE_OVERPRINT" class="accent-amber-600 rounded"> Sin blanco op.</label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="fpCustomRuleChk" value="DOCUMENT_OUTPUT_ICC" class="accent-amber-600 rounded"> Perfil ICC</label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="fpCustomRuleChk" value="USED_FONTS_EMBEDDED" class="accent-amber-600 rounded"> Fuentes / Curvas</label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="fpCustomRuleChk" value="HAIRLINE_DETECTED" class="accent-amber-600 rounded"> Filetes finos</label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="fpCustomRuleChk" value="PRINT_IMAGE_EFFECTIVE_PPI" class="accent-amber-600 rounded"> Resolución PPP</label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="fpCustomRuleChk" value="SPOT_COLOR_NOT_ALLOWED" class="accent-amber-600 rounded"> Tintas planas</label>
+              </div>
             </div>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="text-[11px] text-slate-500"><i class="fa-solid fa-wand-magic-sparkles text-amber-500 mr-1"></i>Al subir el PDF se ejecuta un preflight inicial para generar las pistas pedagógicas del reto.</span>
@@ -11411,9 +11434,11 @@
           <div>
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-extrabold">${escapeHtml(activeFpAssignment.title)}</span>
-              ${isExam
-                ? '<span class="px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 text-[10px] font-black uppercase">Modo Examen · Sin 1-Clic</span>'
-                : '<span class="px-2 py-0.5 rounded-full bg-violet-200 text-violet-900 text-[10px] font-bold uppercase">Práctica Guiada</span>'}
+              ${activeFpAssignment.strict_exam_mode
+                ? '<span class="px-2 py-0.5 rounded-full bg-rose-200 text-rose-950 text-[10px] font-black uppercase">Examen Estricto · Sin 1-Clic</span>'
+                : (isExam
+                  ? '<span class="px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 text-[10px] font-black uppercase">Modo Examen · Sin 1-Clic</span>'
+                  : '<span class="px-2 py-0.5 rounded-full bg-violet-200 text-violet-900 text-[10px] font-bold uppercase">Práctica Guiada</span>')}
             </div>
             <div class="text-[11px] opacity-85 mt-0.5">
               Grupo: <strong>${escapeHtml(activeFpAssignment.group_name || '')}</strong> · Perfil objetivo: <strong>${escapeHtml(activeFpAssignment.target_profile || 'OFFSET_300')}</strong>
@@ -11564,7 +11589,7 @@
         fpStudentAssignmentsCache = assigns;
         if (assignSel) {
           assignSel.innerHTML = assigns.length
-            ? assigns.map((a) => `<option value="${a.id}">${escapeHtml(a.group_name)} — ${escapeHtml(a.title)} (${escapeHtml(a.target_profile)})${a.exam_mode ? ' [MODO EXAMEN]' : ''}</option>`).join('')
+            ? assigns.map((a) => `<option value="${a.id}">${escapeHtml(a.group_name)} — ${escapeHtml(a.title)} (${escapeHtml(a.target_profile)})${a.strict_exam_mode ? ' [EXAMEN ESTRICTO]' : (a.exam_mode ? ' [MODO EXAMEN]' : '')}</option>`).join('')
             : '<option value="">No hay prácticas abiertas en tus grupos</option>';
           if (activeFpAssignment && assigns.some((a) => Number(a.id) === Number(activeFpAssignment.id))) {
             assignSel.value = String(activeFpAssignment.id);
@@ -11582,7 +11607,7 @@
                       <div class="flex flex-wrap items-center justify-between gap-1.5">
                         <span class="font-bold text-slate-900">${escapeHtml(a.title)}</span>
                         <div class="flex items-center gap-1">
-                          ${a.exam_mode ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-black uppercase">Modo Examen</span>' : ''}
+                          ${a.strict_exam_mode ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-900 text-[10px] font-black uppercase">Examen Estricto</span>' : (a.exam_mode ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-black uppercase">Modo Examen</span>' : '')}
                           <span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 text-[10px] font-semibold">${escapeHtml(a.target_profile)}</span>
                         </div>
                       </div>
@@ -11800,12 +11825,13 @@
           customList.innerHTML = customChallenges.length
             ? customChallenges.map((c) => {
                 const errs = (c.target_errors || []).slice(0, 3).map(e => escapeHtml(e)).join(' · ');
+                const rulesCount = (c.expected_rules || []).length;
                 const safeCid = escapeHtml(c.id);
                 return `
                   <div class="p-2.5 rounded-lg border border-amber-200 bg-amber-50/40 space-y-1.5">
                     <div class="flex items-start justify-between gap-2">
                       <div>
-                        <div class="font-bold text-slate-800">${escapeHtml(c.title)}</div>
+                        <div class="font-bold text-slate-800 flex flex-wrap items-center gap-1.5">${escapeHtml(c.title)}${rulesCount ? ` <span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-bold">${rulesCount} regla(s) autochequeo</span>` : ''}</div>
                         <div class="text-[10px] text-slate-500">${escapeHtml(c.filename || '')} · ${escapeHtml(c.target_profile || 'OFFSET_300')} · ${escapeHtml(c.teacher_name || 'Docente FP')}</div>
                       </div>
                       <button type="button" onclick="deleteFpCustomChallenge('${safeCid}')" class="text-[10px] px-1.5 py-0.5 rounded bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 cursor-pointer" title="Eliminar reto propio">
@@ -11862,7 +11888,7 @@
                   <div>
                     <div class="flex flex-wrap items-center gap-1.5">
                       <span class="font-bold text-slate-800">${escapeHtml(a.title)}</span>
-                      ${a.exam_mode ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-black uppercase">Modo Examen</span>' : ''}
+                      ${a.strict_exam_mode ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-900 text-[10px] font-black uppercase">Examen Estricto</span>' : (a.exam_mode ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-black uppercase">Modo Examen</span>' : '')}
                     </div>
                     <div class="text-[11px] text-slate-500">${escapeHtml(a.group_name)} · ${escapeHtml(a.assignment_type)} · ${escapeHtml(a.target_profile)}</div>
                   </div>
@@ -12031,7 +12057,8 @@
       const target_profile = document.querySelector('[data-id="fpNewAssignProfile"]')?.value || 'OFFSET_300';
       const rubric_id = parseInt(document.querySelector('[data-id="fpNewAssignRubric"]')?.value || '0', 10) || null;
       const description = document.querySelector('[data-id="fpNewAssignDesc"]')?.value.trim() || '';
-      const exam_mode = Boolean(document.querySelector('[data-id="fpNewAssignExamMode"]')?.checked);
+      const strict_exam_mode = Boolean(document.querySelector('[data-id="fpNewAssignStrictExamMode"]')?.checked);
+      const exam_mode = Boolean(document.querySelector('[data-id="fpNewAssignExamMode"]')?.checked) || strict_exam_mode;
 
       if (!group_id || !title) {
         notifyUser('Selecciona un grupo y escribe el título de la práctica.', 'warning');
@@ -12041,7 +12068,7 @@
         const resp = await fetch('/api/fp/teacher/assignments', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ group_id, title, description, assignment_type, scenario_id, target_profile, rubric_id, exam_mode })
+          body: JSON.stringify({ group_id, title, description, assignment_type, scenario_id, target_profile, rubric_id, exam_mode, strict_exam_mode })
         });
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.detail || 'Error creando práctica');
@@ -12049,6 +12076,8 @@
         document.querySelector('[data-id="fpNewAssignDesc"]').value = '';
         const examChk = document.querySelector('[data-id="fpNewAssignExamMode"]');
         if (examChk) examChk.checked = false;
+        const strictChk = document.querySelector('[data-id="fpNewAssignStrictExamMode"]');
+        if (strictChk) strictChk.checked = false;
         notifyUser(`Práctica "${title}" publicada en el grupo.`, 'success');
         await loadTeacherOverview();
       } catch (err) {
@@ -12077,6 +12106,8 @@
       fd.append('description', descEl?.value.trim() || '');
       const rawErrors = errsEl?.value.trim() || '';
       fd.append('target_errors', rawErrors.replace(/\s*;\s*/g, '\n'));
+      const selectedRules = Array.from(document.querySelectorAll('input[name="fpCustomRuleChk"]:checked')).map((el) => el.value);
+      fd.append('expected_rules', JSON.stringify(selectedRules));
 
       try {
         const resp = await fetch('/api/fp/teacher/challenges', { method: 'POST', body: fd });
@@ -12087,6 +12118,7 @@
         if (fileEl) fileEl.value = '';
         if (descEl) descEl.value = '';
         if (errsEl) errsEl.value = '';
+        document.querySelectorAll('input[name="fpCustomRuleChk"]').forEach((el) => { el.checked = false; });
 
         notifyUser(`Reto propio "${title}" publicado para tus grupos y en Simulador FP.`, 'success');
         await loadTeacherOverview();
@@ -12232,6 +12264,17 @@
             </div>
 
             ${obsHtml}
+            ${comp.expected_rules_eval ? `
+              <div class="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-1.5 text-xs">
+                <div class="flex items-center justify-between">
+                  <span class="text-[10px] font-black uppercase text-indigo-800">Autochequeo Reglas del Reto Docente</span>
+                  <span class="font-extrabold text-indigo-900">${comp.expected_rules_eval.passed}/${comp.expected_rules_eval.total} (${comp.expected_rules_eval.pass_pct}%)</span>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  ${(comp.expected_rules_eval.details || []).map((d) => `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold ${d.passed ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-rose-100 text-rose-800 border border-rose-200'}">${d.passed ? '✓' : '✕'} ${escapeHtml(d.label || d.id)}</span>`).join('')}
+                </div>
+              </div>
+            ` : ''}
 
             <div class="space-y-2.5 pt-1">
               <div class="flex items-center justify-between">

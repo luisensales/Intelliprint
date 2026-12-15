@@ -102,16 +102,52 @@ DEFAULT_RUBRICS = [
 # ---------------------------------------------------------------------------
 
 def _ensure_fp_assignment_columns(conn) -> None:
-    """Safely add new pedagogy columns on legacy SQLite/Postgres `fp_assignments` tables."""
+    """Safely add new pedagogy columns on legacy SQLite/Postgres tables."""
     if getattr(conn, "postgres", False):
         conn.execute("ALTER TABLE fp_assignments ADD COLUMN IF NOT EXISTS exam_mode INTEGER DEFAULT 0")
+        conn.execute("ALTER TABLE fp_assignments ADD COLUMN IF NOT EXISTS strict_exam_mode INTEGER DEFAULT 0")
+        conn.execute("ALTER TABLE fp_custom_challenges ADD COLUMN IF NOT EXISTS expected_rules_json TEXT NOT NULL DEFAULT '[]'")
         conn.commit()
         return
 
-    existing = {row["name"] for row in conn.execute("PRAGMA table_info(fp_assignments)").fetchall()}
-    if "exam_mode" not in existing:
+    existing_asg = {row["name"] for row in conn.execute("PRAGMA table_info(fp_assignments)").fetchall()}
+    if "exam_mode" not in existing_asg:
         conn.execute("ALTER TABLE fp_assignments ADD COLUMN exam_mode INTEGER DEFAULT 0")
-        conn.commit()
+    if "strict_exam_mode" not in existing_asg:
+        conn.execute("ALTER TABLE fp_assignments ADD COLUMN strict_exam_mode INTEGER DEFAULT 0")
+    existing_ch = {row["name"] for row in conn.execute("PRAGMA table_info(fp_custom_challenges)").fetchall()}
+    if existing_ch and "expected_rules_json" not in existing_ch:
+        conn.execute("ALTER TABLE fp_custom_challenges ADD COLUMN expected_rules_json TEXT NOT NULL DEFAULT '[]'")
+    conn.commit()
+
+
+FP_EXPECTED_RULES_CATALOG: List[Dict[str, str]] = [
+    {"id": "BLEED_GEOMETRY_3MM", "label": "Sangrado exterior (3 mm) y cajas Trim/Bleed"},
+    {"id": "PRINTER_MARKS_MISSING", "label": "Pautas/marcas de corte exteriores"},
+    {"id": "SAFETY_MARGIN_TRIMBOX", "label": "Margen de seguridad al corte"},
+    {"id": "SOURCE_COLOR_DIAGNOSTIC", "label": "Conversión RGB a CMYK"},
+    {"id": "MAX_INK_COVERAGE", "label": "Cobertura total de tinta (TAC <= límite)"},
+    {"id": "BLACK_TEXT_KNOCKOUT_100", "label": "Sobreimpresión de texto negro 100 % K"},
+    {"id": "WHITE_OVERPRINT", "label": "Evitar blanco en sobreimpresión"},
+    {"id": "DOCUMENT_OUTPUT_ICC", "label": "Perfil ICC / OutputIntent incrustado"},
+    {"id": "USED_FONTS_EMBEDDED", "label": "Fuentes incrustadas o trazadas a curvas"},
+    {"id": "HAIRLINE_DETECTED", "label": "Grosor mínimo de filetes (>= umbral)"},
+    {"id": "PRINT_IMAGE_EFFECTIVE_PPI", "label": "Resolución efectiva de imágenes (PPP)"},
+    {"id": "SPOT_COLOR_NOT_ALLOWED", "label": "Tintas planas / Pantones conformes al perfil"},
+]
+FP_EXPECTED_RULE_LABELS: Dict[str, str] = {r["id"]: r["label"] for r in FP_EXPECTED_RULES_CATALOG}
+
+
+def normalize_expected_rules(raw_rules: Optional[List[str]]) -> List[str]:
+    """Keep unique known preflight rule IDs in teacher-specified order."""
+    out: List[str] = []
+    seen = set()
+    for item in raw_rules or []:
+        rid = str(item or "").strip().upper()
+        if rid in FP_EXPECTED_RULE_LABELS and rid not in seen:
+            out.append(rid)
+            seen.add(rid)
+    return out
 
 
 def init_fp_db(db_path: Optional[Path] = None, force: bool = False) -> None:
@@ -170,6 +206,7 @@ def init_fp_db(db_path: Optional[Path] = None, force: bool = False) -> None:
                 due_date TEXT,
                 is_open INTEGER DEFAULT 1,
                 exam_mode INTEGER DEFAULT 0,
+                strict_exam_mode INTEGER DEFAULT 0,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (group_id) REFERENCES fp_groups (id) ON DELETE CASCADE,
                 FOREIGN KEY (teacher_id) REFERENCES users (id) ON DELETE CASCADE,
@@ -223,6 +260,7 @@ def init_fp_db(db_path: Optional[Path] = None, force: bool = False) -> None:
                 iso_norm TEXT NOT NULL DEFAULT 'ISO 12647-2 / PDF/X',
                 target_errors_json TEXT NOT NULL DEFAULT '[]',
                 learning_goals_json TEXT NOT NULL DEFAULT '[]',
+                expected_rules_json TEXT NOT NULL DEFAULT '[]',
                 filename TEXT NOT NULL,
                 pdf_sha256 TEXT,
                 teacher_id INTEGER,
@@ -392,10 +430,55 @@ def _collect_decisions_timeline(job_data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _evaluate_expected_rules(job_data: Dict[str, Any], expected_rules: Optional[List[str]]) -> Optional[Dict[str, Any]]:
+    """Evaluate teacher-selected expected rules against final findings and rules_evaluated."""
+    rules = normalize_expected_rules(expected_rules)
+    if not rules:
+        return None
+    final_findings = job_data.get("findings") or []
+    active_rule_ids = set()
+    for f in final_findings:
+        if not isinstance(f, dict):
+            continue
+        if f.get("severity") in ("ERROR", "WARNING"):
+            for key in ("rule_id", "type"):
+                val = str(f.get(key) or "").strip().upper()
+                if val:
+                    active_rule_ids.add(val)
+
+    rules_eval = ((job_data.get("job_summary") or {}).get("rules_evaluated") or {})
+    passed_rules: List[str] = []
+    pending_rules: List[str] = []
+    details: List[Dict[str, Any]] = []
+    for rid in rules:
+        eval_state = str(rules_eval.get(rid) or "").strip().upper()
+        failed = (rid in active_rule_ids) or (eval_state == "FAIL")
+        if failed:
+            pending_rules.append(rid)
+        else:
+            passed_rules.append(rid)
+        details.append({
+            "id": rid,
+            "label": FP_EXPECTED_RULE_LABELS.get(rid, rid),
+            "passed": not failed,
+        })
+    total = len(rules)
+    passed = len(passed_rules)
+    return {
+        "total": total,
+        "passed": passed,
+        "pass_pct": round((passed / total) * 100.0, 1) if total else 100.0,
+        "passed_rules": passed_rules,
+        "pending_rules": pending_rules,
+        "details": details,
+    }
+
+
 def build_submission_comparison(
     job_data: Dict[str, Any],
     rubric_criteria: Optional[List[Dict[str, Any]]] = None,
     exam_mode: bool = False,
+    expected_rules: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Genera el informe comparativo Inicial -> Decisiones -> Final y propone pre-calificación."""
     orig = job_data.get("original_analysis")
@@ -448,6 +531,15 @@ def build_submission_comparison(
         elif decisions["fixes_count"] > 0:
             observations.append("Modo Examen cumplido: aplicó las correcciones paso a paso sin automatismo en 1 Clic.")
 
+    expected_rules_eval = _evaluate_expected_rules(job_data, expected_rules)
+    if expected_rules_eval:
+        observations.append(
+            f"Autochequeo reto docente: {expected_rules_eval['passed']}/{expected_rules_eval['total']} reglas exigidas superadas ({expected_rules_eval['pass_pct']:.0f}%)."
+        )
+        if expected_rules_eval["pending_rules"]:
+            pending_labels = [FP_EXPECTED_RULE_LABELS.get(r, r) for r in expected_rules_eval["pending_rules"][:4]]
+            observations.append(f"Pendientes del reto docente: {', '.join(pending_labels)}.")
+
     # Pre-calificación orientativa por criterio (escala 0..10)
     diag_score = 9.0 if initial_source == "original_analysis" else 7.0
     if decisions["fixes_count"] > 0 or decisions["used_gwg_validation"]:
@@ -463,6 +555,10 @@ def build_submission_comparison(
         final_score = max(7.0, 9.5 - min(2.5, final_summary["warning_count"] * 0.5))
     else:
         final_score = max(2.0, round((critical_resolution_pct / 100.0) * 7.5, 1))
+
+    if expected_rules_eval and expected_rules_eval["total"] > 0:
+        rule_score_10 = (expected_rules_eval["passed"] / expected_rules_eval["total"]) * 10.0
+        final_score = round((final_score * 0.4) + (rule_score_10 * 0.6), 1)
 
     taller_score = 5.0
     if decisions["used_production_order"]:
@@ -499,6 +595,7 @@ def build_submission_comparison(
             "critical_resolution_pct": critical_resolution_pct,
         },
         "observations": observations,
+        "expected_rules_eval": expected_rules_eval,
         "suggested_scores": suggested_scores,
         "suggested_final_grade": _compute_weighted_grade(suggested_scores, rubric_criteria or DEFAULT_RUBRICS[0]["criteria"]),
     }
@@ -624,6 +721,7 @@ def create_assignment(
     rubric_id: Optional[int] = None,
     due_date: Optional[str] = None,
     exam_mode: bool = False,
+    strict_exam_mode: bool = False,
     db_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     init_fp_db(db_path)
@@ -633,7 +731,8 @@ def create_assignment(
     if assignment_type not in ("reto", "pdf_real", "libre"):
         assignment_type = "pdf_real"
 
-    exam_flag = 1 if exam_mode else 0
+    strict_flag = 1 if strict_exam_mode else 0
+    exam_flag = 1 if (exam_mode or strict_exam_mode) else 0
     with get_db_connection(db_path) as conn:
         grp = conn.execute("SELECT id FROM fp_groups WHERE id = ?", (group_id,)).fetchone()
         if not grp:
@@ -647,9 +746,9 @@ def create_assignment(
         row = conn.execute("""
             INSERT INTO fp_assignments (
                 group_id, teacher_id, title, description, assignment_type,
-                scenario_id, target_profile, rubric_id, due_date, is_open, exam_mode, created_at
+                scenario_id, target_profile, rubric_id, due_date, is_open, exam_mode, strict_exam_mode, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
             RETURNING id
         """, (
             group_id,
@@ -662,6 +761,7 @@ def create_assignment(
             rubric_id,
             due_date or None,
             exam_flag,
+            strict_flag,
             now_iso,
         )).fetchone()
         conn.commit()
@@ -676,6 +776,7 @@ def create_assignment(
         "rubric_id": rubric_id,
         "due_date": due_date,
         "exam_mode": bool(exam_flag),
+        "strict_exam_mode": bool(strict_flag),
         "created_at": now_iso,
     }
 
@@ -698,6 +799,7 @@ def list_assignments(group_id: Optional[int] = None, db_path: Optional[Path] = N
         rows = conn.execute(sql, params).fetchall()
         for r in rows:
             r["exam_mode"] = bool(r.get("exam_mode"))
+            r["strict_exam_mode"] = bool(r.get("strict_exam_mode"))
         return rows
 
 
@@ -740,6 +842,19 @@ def submit_job_for_assignment(
         if asg.get("is_open") is not None and not bool(asg["is_open"]):
             raise ValueError("Esta práctica está cerrada y no admite nuevas entregas.")
 
+        meta = job_data.get("job_meta", {}) if isinstance(job_data.get("job_meta"), dict) else {}
+        decisions_check = _collect_decisions_timeline(job_data)
+        used_batch = bool(
+            decisions_check.get("used_batch_fix")
+            or meta.get("used_batch_fix")
+            or meta.get("batch_fixed_pdf_path")
+        )
+        if bool(asg.get("strict_exam_mode")) and used_batch:
+            raise PermissionError(
+                "Modo Examen estricto activo: esta práctica rechaza entregas corregidas con «Taller en 1 Clic». "
+                "Vuelve a analizar el PDF y corrige cada incidencia paso a paso."
+            )
+
         # Auto-matricular si aún no estaba inscrito y la práctica está abierta
         enrolled = conn.execute(
             "SELECT id FROM fp_enrollments WHERE group_id = ? AND student_id = ?",
@@ -757,12 +872,24 @@ def submit_job_for_assignment(
             if rb:
                 criteria = json.loads(rb["criteria_json"])
 
+        expected_rules: Optional[List[str]] = None
+        if asg.get("scenario_id"):
+            ch_row = conn.execute(
+                "SELECT expected_rules_json FROM fp_custom_challenges WHERE id = ?",
+                (asg["scenario_id"],),
+            ).fetchone()
+            if ch_row:
+                try:
+                    expected_rules = json.loads(ch_row.get("expected_rules_json") or "[]")
+                except Exception:
+                    expected_rules = []
+
         comparison = build_submission_comparison(
             job_data,
             rubric_criteria=criteria,
-            exam_mode=bool(asg.get("exam_mode")),
+            exam_mode=bool(asg.get("exam_mode") or asg.get("strict_exam_mode")),
+            expected_rules=expected_rules,
         )
-        meta = job_data.get("job_meta", {}) if isinstance(job_data.get("job_meta"), dict) else {}
         filename = meta.get("filename") or f"{job_id}.pdf"
         now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -805,7 +932,7 @@ def list_submissions(
     with get_db_connection(db_path) as conn:
         sql = """
             SELECT s.*, a.title AS assignment_title, a.group_id, a.rubric_id, a.target_profile,
-                   a.exam_mode AS assignment_exam_mode,
+                   a.exam_mode AS assignment_exam_mode, a.strict_exam_mode AS assignment_strict_exam_mode,
                    g.name AS group_name, u.full_name AS student_name, u.email AS student_email,
                    r.criteria_json
             FROM fp_submissions s
@@ -849,6 +976,7 @@ def get_submission_detail(submission_id: int, db_path: Optional[Path] = None) ->
         row = conn.execute("""
             SELECT s.*, a.title AS assignment_title, a.description AS assignment_description,
                    a.group_id, a.rubric_id, a.target_profile, a.exam_mode AS assignment_exam_mode,
+                   a.strict_exam_mode AS assignment_strict_exam_mode,
                    g.name AS group_name, g.center, g.module_name,
                    u.full_name AS student_name, u.email AS student_email,
                    r.title AS rubric_title, r.criteria_json,
@@ -1059,6 +1187,7 @@ def list_student_dashboard(student_id: int, db_path: Optional[Path] = None) -> D
 
     for a in assignments:
         a["exam_mode"] = bool(a.get("exam_mode"))
+        a["strict_exam_mode"] = bool(a.get("strict_exam_mode"))
 
     submissions = list_submissions(student_id=student_id, db_path=db_path)
     return {
@@ -1323,6 +1452,11 @@ def _normalize_custom_challenge_row(row: Dict[str, Any]) -> Dict[str, Any]:
     except Exception:
         learning_goals = []
 
+    try:
+        expected_rules = normalize_expected_rules(json.loads(row.get("expected_rules_json") or "[]"))
+    except Exception:
+        expected_rules = []
+
     return {
         "id": row["id"],
         "category": row.get("category") or "docente",
@@ -1336,6 +1470,7 @@ def _normalize_custom_challenge_row(row: Dict[str, Any]) -> Dict[str, Any]:
         "iso_norm": row.get("iso_norm") or "ISO 12647-2 / PDF/X",
         "target_errors": target_errors,
         "learning_goals": learning_goals,
+        "expected_rules": expected_rules,
         "filename": row.get("filename") or f"{row['id']}.pdf",
         "pdf_sha256": row.get("pdf_sha256"),
         "teacher_id": row.get("teacher_id"),
@@ -1360,6 +1495,7 @@ def create_custom_challenge(
     iso_norm: str = "ISO 12647-2 / PDF/X",
     target_errors: Optional[List[str]] = None,
     learning_goals: Optional[List[str]] = None,
+    expected_rules: Optional[List[str]] = None,
     challenge_id: Optional[str] = None,
     db_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
@@ -1372,6 +1508,7 @@ def create_custom_challenge(
     cid = (challenge_id or f"custom_{secrets.token_hex(6)}").strip().lower()
     errors_list = [str(e).strip() for e in (target_errors or []) if str(e).strip()]
     goals_list = [str(g).strip() for g in (learning_goals or []) if str(g).strip()]
+    rules_list = normalize_expected_rules(expected_rules)
     if not goals_list:
         goals_list = [
             "Diagnosticar todas las incidencias del PDF original del docente antes de producir.",
@@ -1384,9 +1521,9 @@ def create_custom_challenge(
             INSERT INTO fp_custom_challenges (
                 id, title, description, category, level, module, doc_type,
                 target_profile, iso_norm, target_errors_json, learning_goals_json,
-                filename, pdf_sha256, teacher_id, teacher_name, is_published, created_at
+                expected_rules_json, filename, pdf_sha256, teacher_id, teacher_name, is_published, created_at
             )
-            VALUES (?, ?, ?, 'docente', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+            VALUES (?, ?, ?, 'docente', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
         """, (
             cid,
             clean_title,
@@ -1398,6 +1535,7 @@ def create_custom_challenge(
             (iso_norm or "").strip() or "ISO 12647-2 / PDF/X",
             json.dumps(errors_list, ensure_ascii=False),
             json.dumps(goals_list, ensure_ascii=False),
+            json.dumps(rules_list, ensure_ascii=False),
             filename or f"{cid}.pdf",
             pdf_sha256,
             teacher_id,
