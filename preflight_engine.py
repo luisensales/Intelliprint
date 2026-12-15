@@ -378,9 +378,11 @@ def _count_knockout_texts_on_ink(pike_doc, p_page, pdf_path=None, page_index=Non
             rects = tagged_rects.get(tag_color)
             if not rects:
                 continue
+            rot_mat = fitz_bg_page.rotation_matrix
             for bbox in rects:
-                if _cmyk_rect_has_ink(bg_arr, fitz_bg_page.rect, bbox, scale):
-                    if _glyph_mask_has_bg_ink(ensure_orig_page(), fitz_bg_page, bbox, render_dpi):
+                vis_bbox = fitz.Rect(bbox) * rot_mat
+                if _cmyk_rect_has_ink(bg_arr, fitz_bg_page.rect, vis_bbox, scale):
+                    if _glyph_mask_has_bg_ink(ensure_orig_page(), fitz_bg_page, vis_bbox, render_dpi):
                         inked += 1
                         break
         return inked
@@ -699,31 +701,95 @@ def is_color_white(color):
     return False
 
 
+def _page_user_unit(page) -> float:
+    """Return a page's PDF /UserUnit multiplier (default 1.0)."""
+    try:
+        if page.parent is not None:
+            k_type, k_val = page.parent.xref_get_key(page.xref, "UserUnit")
+            if k_type in ("real", "int"):
+                val = float(k_val)
+                if math.isfinite(val) and val > 0:
+                    return val
+    except Exception:
+        pass
+    try:
+        cb = page.cropbox if (page.cropbox.width > 0 and page.cropbox.height > 0) else page.mediabox
+        cb_rot = cb * page.rotation_matrix
+        if cb_rot.width > 0:
+            ratio = float(page.rect.width / cb_rot.width)
+            if math.isfinite(ratio) and ratio > 0:
+                return ratio
+    except Exception:
+        pass
+    return 1.0
+
+
+def _page_trim_rects(page, raw_trim=None):
+    """Return (trim_unrot, trim_rendered) aligned with PyMuPDF drawings/text and pixmap clip."""
+    cb = page.cropbox if (page.cropbox.width > 0 and page.cropbox.height > 0) else page.mediabox
+    if raw_trim is not None and raw_trim.width > 0 and raw_trim.height > 0:
+        tb = raw_trim
+    else:
+        tb = page.trimbox if (page.trimbox.width > 0 and page.trimbox.height > 0) else page.mediabox
+    unit = _page_user_unit(page)
+    trim_unrot = fitz.Rect(
+        (tb.x0 - cb.x0) * unit,
+        (tb.y0 - cb.y0) * unit,
+        (tb.x1 - cb.x0) * unit,
+        (tb.y1 - cb.y0) * unit,
+    )
+    trim_rendered = trim_unrot * page.rotation_matrix
+    return trim_unrot, trim_rendered
+
+
 def check_trim_edges_ink(page, trim=None, dpi=36, threshold=246, margin_mm=1.5):
     """
     Renders a fast low-resolution preview of the page inside its TrimBox
     and inspects the perimeter strip (approx. 1.5 mm).
     Returns a dict with bools indicating whether actual printed ink (> 2% coverage / non-white)
-    is present at each border ('top', 'bottom', 'left', 'right').
+    is present at each border ('top', 'bottom', 'left', 'right') in unrotated artwork coords.
     In prepress, a white background or margin does not require physical bleed (blanco intencionado).
     """
     try:
-        if trim is None:
-            trim = page.trimbox if (page.trimbox.width > 0 and page.trimbox.height > 0) else page.mediabox
-        pix = page.get_pixmap(dpi=dpi, clip=trim, alpha=False)
+        if trim is None or trim == page.trimbox or trim == page.mediabox:
+            trim_unrot, trim_rendered = _page_trim_rects(page, raw_trim=trim)
+        else:
+            trim_unrot = fitz.Rect(trim)
+            trim_rendered = trim_unrot * page.rotation_matrix
+
+        clip_rect = trim_rendered & page.rect
+        if clip_rect.is_empty or clip_rect.width <= 0 or clip_rect.height <= 0:
+            return {'left': True, 'top': True, 'right': True, 'bottom': True}
+
+        pix = page.get_pixmap(dpi=dpi, clip=clip_rect, alpha=False)
         pw, ph, n = pix.width, pix.height, pix.n
         if pw <= 0 or ph <= 0:
             return {'left': True, 'top': True, 'right': True, 'bottom': True}
 
         arr = np.frombuffer(pix.samples_mv, dtype=np.uint8).reshape(ph, pw, n)
-        band_px = min(pw, ph, max(1, int(round(margin_mm * dpi / 25.4))))
+        band_pt = max(1.0, margin_mm * 72.0 / 25.4)
+        rot_mat = page.rotation_matrix
+        sx = pw / clip_rect.width
+        sy = ph / clip_rect.height
 
-        return {
-            'top': bool(arr[:band_px, :, :].min() < threshold),
-            'bottom': bool(arr[-band_px:, :, :].min() < threshold),
-            'left': bool(arr[:, :band_px, :].min() < threshold),
-            'right': bool(arr[:, -band_px:, :].min() < threshold),
+        strips = {
+            'top': fitz.Rect(trim_unrot.x0, trim_unrot.y0, trim_unrot.x1, min(trim_unrot.y1, trim_unrot.y0 + band_pt)),
+            'bottom': fitz.Rect(trim_unrot.x0, max(trim_unrot.y0, trim_unrot.y1 - band_pt), trim_unrot.x1, trim_unrot.y1),
+            'left': fitz.Rect(trim_unrot.x0, trim_unrot.y0, min(trim_unrot.x1, trim_unrot.x0 + band_pt), trim_unrot.y1),
+            'right': fitz.Rect(max(trim_unrot.x0, trim_unrot.x1 - band_pt), trim_unrot.y0, trim_unrot.x1, trim_unrot.y1),
         }
+        result = {}
+        for edge, unrot_strip in strips.items():
+            vis_strip = (unrot_strip * rot_mat) & clip_rect
+            if vis_strip.is_empty:
+                result[edge] = False
+                continue
+            ix0 = max(0, min(pw - 1, int(math.floor((vis_strip.x0 - clip_rect.x0) * sx))))
+            iy0 = max(0, min(ph - 1, int(math.floor((vis_strip.y0 - clip_rect.y0) * sy))))
+            ix1 = max(ix0 + 1, min(pw, int(math.ceil((vis_strip.x1 - clip_rect.x0) * sx))))
+            iy1 = max(iy0 + 1, min(ph, int(math.ceil((vis_strip.y1 - clip_rect.y0) * sy))))
+            result[edge] = bool(arr[iy0:iy1, ix0:ix1, :].min() < threshold)
+        return result
     except Exception:
         return {'left': True, 'top': True, 'right': True, 'bottom': True}
 
@@ -736,9 +802,7 @@ def detect_page_edge_elements(page, tol_pt=2.83, cached_image_rects=None, cached
     Calculates extension (mm) beyond TrimBox on each touching edge.
     Verifies that printed ink actually reaches the TrimBox perimeter (excludes pure white margins).
     """
-    trim = page.trimbox
-    if trim.width <= 0 or trim.height <= 0:
-        trim = page.mediabox
+    trim, _ = _page_trim_rects(page)
 
     edge_elements = []
 
@@ -1056,11 +1120,13 @@ class IntelliPrintEngine:
             has_explicit_bleedbox = (bleedbox != trimbox and bleedbox.width > 0 and bleedbox.height > 0)
 
             # Box Bleed measurement (between TrimBox and BleedBox)
+            raw_unit = page_raw_boxes[p_idx][4]
+            box_unit = raw_unit if (raw_unit and math.isfinite(raw_unit) and raw_unit > 0) else 1.0
             if has_explicit_trim and has_explicit_bleedbox:
-                b_top = max(0.0, (trimbox.y0 - bleedbox.y0) * 25.4 / 72.0)
-                b_bottom = max(0.0, (bleedbox.y1 - trimbox.y1) * 25.4 / 72.0)
-                b_left = max(0.0, (trimbox.x0 - bleedbox.x0) * 25.4 / 72.0)
-                b_right = max(0.0, (bleedbox.x1 - trimbox.x1) * 25.4 / 72.0)
+                b_top = max(0.0, (trimbox.y0 - bleedbox.y0) * box_unit * 25.4 / 72.0)
+                b_bottom = max(0.0, (bleedbox.y1 - trimbox.y1) * box_unit * 25.4 / 72.0)
+                b_left = max(0.0, (trimbox.x0 - bleedbox.x0) * box_unit * 25.4 / 72.0)
+                b_right = max(0.0, (bleedbox.x1 - trimbox.x1) * box_unit * 25.4 / 72.0)
                 box_bleed_mm = round(min(b_top, b_bottom, b_left, b_right), 1)
             else:
                 box_bleed_mm = 0.0

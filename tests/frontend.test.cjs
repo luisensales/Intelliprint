@@ -1259,3 +1259,14 @@ test('Phase 4: unique batchModalTitle, manual edition alignment, CIP3 source res
   assert.equal(renderedReport.job_meta.job_id, 'rec99');
   assert.ok(removedHidden, 'recoverJobById must reveal #resultsSection');
 });
+
+test('Audit follow-up: PERIODICO_TAC240 option, hidden-attribute issueViewerModal guard, and unused pypdf removal', () => {
+  assert.ok(!html.includes('value="PERIODICO_240"'), 'legacy PERIODICO_240 profile id must not appear');
+  assert.ok(html.includes('value="PERIODICO_TAC240"'), 'fpNewAssignProfile must use PERIODICO_TAC240');
+  assert.ok(
+    html.includes("!issueModal.hidden && !issueModal.classList.contains('hidden')"),
+    'Arrow navigation in separations must respect issueViewerModal.hidden attribute'
+  );
+  const reqTxt = fs.readFileSync(path.join(__dirname, '..', 'requirements.txt'), 'utf8');
+  assert.ok(!/^pypdf\b/m.test(reqTxt), 'unused pypdf requirement should be removed');
+});

@@ -9,6 +9,7 @@ grosor mínimo de líneas y espacios de color.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import re
@@ -146,8 +147,11 @@ def validate_custom_profile(data):
 def load_custom_profiles():
     if not CUSTOM_PROFILES_FILE.exists():
         return []
-    with open(CUSTOM_PROFILES_FILE, encoding="utf-8") as stream:
-        data = json.load(stream)
+    try:
+        with open(CUSTOM_PROFILES_FILE, encoding="utf-8") as stream:
+            data = json.load(stream)
+    except (OSError, json.JSONDecodeError, ValueError):
+        return []
     profiles = data.get("custom_profiles", []) if isinstance(data, dict) else []
     result, seen = [], set()
     for profile in profiles if isinstance(profiles, list) else []:
@@ -184,7 +188,7 @@ def import_custom_profiles(profiles):
 
 def get_all_profiles() -> List[Dict[str, Any]]:
     """Devuelve la lista unificada de perfiles estándar y personalizados."""
-    builtin = list(DEFAULT_BUILTIN_PROFILES)
+    builtin = copy.deepcopy(DEFAULT_BUILTIN_PROFILES)
     custom = load_custom_profiles()
     return builtin + custom
 
@@ -195,7 +199,7 @@ def get_profile_by_id(profile_id: str) -> Dict[str, Any]:
     for p in all_p:
         if p["id"] == profile_id:
             return p
-    return DEFAULT_BUILTIN_PROFILES[0]
+    return copy.deepcopy(DEFAULT_BUILTIN_PROFILES[0])
 
 
 def _numeric_value(data: Dict[str, Any], *keys: str, default):

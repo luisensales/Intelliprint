@@ -3763,8 +3763,11 @@
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <select data-id="fpNewAssignProfile" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none">
                   <option value="OFFSET_300">Offset Estándar (300% TAC)</option>
-                  <option value="DIGITAL_200">Digital / Bajo Coste</option>
-                  <option value="PERIODICO_240">Prensa / Periódico (240% TAC)</option>
+                  <option value="DIGITAL_200">Digital Estándar (200 ppp)</option>
+                  <option value="PERIODICO_TAC240">Prensa / Periódico (240% TAC)</option>
+                  <option value="PACKAGING_CARTONCILLO">Packaging y Cartoncillo (5 mm)</option>
+                  <option value="GRAN_FORMATO">Gran Formato y Cartelería (150 ppp)</option>
+                  <option value="PANTALLA_RGB">Web / Pantalla Digital (RGB)</option>
                 </select>
                 <select data-id="fpNewAssignRubric" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 outline-none"></select>
               </div>
@@ -10477,7 +10480,7 @@
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         const sepTab = document.getElementById('tab-separations');
         const issueModal = document.getElementById('issueViewerModal');
-        const issueOpen = issueModal && !issueModal.classList.contains('hidden');
+        const issueOpen = Boolean(issueModal && !issueModal.hidden && !issueModal.classList.contains('hidden'));
         if (sepTab && !sepTab.classList.contains('hidden') && !issueOpen && currentJobId) {
           e.preventDefault();
           changeSepPage(e.key === 'ArrowRight' ? 1 : -1);

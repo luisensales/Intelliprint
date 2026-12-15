@@ -401,6 +401,58 @@ class DeepRegressionTests(unittest.TestCase):
             doc.save(edge_pdf)
         pdf_checker.check_pdf(str(edge_pdf))
 
+    def test_preflight_rotated_cropbox_userunit_and_resilient_profiles(self):
+        import preflight_engine
+        import profile_manager
+
+        # 1. Rotated + CropBox edge ink and knockout detection stay aligned with rendered pixels
+        rot_edge_pdf = self.root / 'rot_crop_edge.pdf'
+        with pymupdf.open() as doc:
+            p = doc.new_page(width=200, height=100)
+            # Paint colored rect touching left edge (x=30) of TrimBox, leaving right edge (x=170) white
+            p.draw_rect(pymupdf.Rect(30, 20, 48, 80), fill=(0.1, 0.5, 0.9), color=None)
+            p.set_cropbox(pymupdf.Rect(20, 10, 180, 90))
+            p.set_trimbox(pymupdf.Rect(30, 20, 170, 80))
+            p.set_rotation(90)
+            doc.save(rot_edge_pdf)
+
+        with pymupdf.open(rot_edge_pdf) as doc:
+            edges = preflight_engine.check_trim_edges_ink(doc[0])
+            self.assertTrue(edges['left'])
+            self.assertFalse(edges['right'])
+            elems = preflight_engine.detect_page_edge_elements(doc[0])
+            self.assertTrue(elems)
+            self.assertTrue(elems[0]['touches']['left'])
+            self.assertFalse(elems[0]['touches']['right'])
+
+        # 2. _count_knockout_texts_on_ink aligns unrotated text bboxes with rotated background pixels
+        ko_rot_pdf = self.root / 'ko_rot.pdf'
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page(page_size=(200, 100))
+            font = pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Helvetica)
+            page.Resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=font))
+            page.Contents = pdf.make_stream(
+                b'q 0.8 0.1 0.1 0 k 20 20 80 40 re f Q '
+                b'BT /F1 12 Tf 0 0 0 1 k 30 35 Td (RotatedInk) Tj ET'
+            )
+            page.Rotate = 90
+            pdf.save(ko_rot_pdf)
+        with pikepdf.open(ko_rot_pdf) as pike_doc:
+            self.assertGreaterEqual(preflight_engine._count_knockout_texts_on_ink(pike_doc, pike_doc.pages[0]), 1)
+
+        # 3. Corrupted custom_profiles.json does not crash profile loading and builtins cannot be mutated
+        bad_profiles = self.root / 'custom_profiles.json'
+        bad_profiles.write_text('{broken json', encoding='utf-8')
+        orig_file = profile_manager.CUSTOM_PROFILES_FILE
+        profile_manager.CUSTOM_PROFILES_FILE = bad_profiles
+        try:
+            self.assertEqual(profile_manager.load_custom_profiles(), [])
+            p_copy = profile_manager.get_profile_by_id('OFFSET_300')
+            p_copy['max_tac'] = 999
+            self.assertEqual(profile_manager.get_profile_by_id('OFFSET_300')['max_tac'], 300)
+        finally:
+            profile_manager.CUSTOM_PROFILES_FILE = orig_file
+
 
 if __name__ == '__main__':
     unittest.main()
