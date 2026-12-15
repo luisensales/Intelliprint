@@ -190,6 +190,67 @@ class TestPrepressDifferentiators(unittest.TestCase):
                     except OSError:
                         pass
 
+    def test_spot_plates_remain_visible_when_all_cmyk_plates_are_unchecked(self):
+        import io
+        import numpy as np
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            spot_pdf = Path(tmp) / "spots_only_check.pdf"
+            with pikepdf.new() as pdf:
+                page = pdf.add_blank_page(page_size=(200, 200))
+                fn_blue = pikepdf.Dictionary(
+                    FunctionType=2, Domain=[0, 1], C0=[0.0, 0.0, 0.0, 0.0], C1=[0.9, 0.3, 0.0, 0.0], N=1
+                )
+                cs_blue = pikepdf.Array([pikepdf.Name.Separation, pikepdf.Name("/Pantone 2727"), pikepdf.Name.DeviceCMYK, fn_blue])
+
+                fn_green = pikepdf.Dictionary(
+                    FunctionType=2, Domain=[0, 1], C0=[0.0, 0.0, 0.0, 0.0], C1=[0.85, 0.0, 0.9, 0.0], N=1
+                )
+                cs_green = pikepdf.Array([pikepdf.Name.Separation, pikepdf.Name("/Pantone 2412"), pikepdf.Name.DeviceCMYK, fn_green])
+
+                form = pdf.make_stream(b"/G1 cs 1 scn 110 20 70 60 re f")
+                form.Type = pikepdf.Name.XObject
+                form.Subtype = pikepdf.Name.Form
+                form.BBox = [0, 0, 200, 200]
+                form.Resources = pikepdf.Dictionary(ColorSpace=pikepdf.Dictionary(G1=cs_green))
+
+                page.Resources = pikepdf.Dictionary(
+                    ColorSpace=pikepdf.Dictionary(S1=cs_blue),
+                    XObject=pikepdf.Dictionary(FmSpot=form),
+                )
+                # Top: Process Magenta; Bottom-left: Pantone 2727; Bottom-right: Pantone 2412 inside Form
+                page.Contents = pdf.make_stream(b"0 1 0 0 k 20 120 160 60 re f\n/S1 cs 1 scn 20 20 70 60 re f\n/FmSpot Do\n")
+                pdf.save(spot_pdf)
+
+            # 1) All CMYK unchecked, both Pantones checked -> process magenta vanishes, both spots render
+            img_bytes, meta = render_page_separation_with_meta(
+                spot_pdf, page_index=0, show_c=False, show_m=False, show_y=False, show_k=False, dpi=72
+            )
+            self.assertGreater(meta["tac_max_pct"], 50.0)
+            arr = np.asarray(Image.open(io.BytesIO(img_bytes)))
+            # Top process magenta region (y ~ 50 in top-down px) must be white
+            self.assertGreater(float(arr[40:60, 80:120].mean()), 245.0)
+            # Bottom-left Pantone 2727 (x ~ 55, y ~ 150 in top-down px) must be colored (not white)
+            self.assertLess(float(arr[140:160, 45:65].mean()), 200.0)
+            # Bottom-right Pantone 2412 in nested Form XObject (x ~ 145, y ~ 150) must be colored (not white)
+            self.assertLess(float(arr[140:160, 135:155].mean()), 200.0)
+
+            # 2) Disable Pantone 2412 (nested Form) -> Pantone 2727 remains visible, Pantone 2412 becomes white
+            img_one_bytes, _ = render_page_separation_with_meta(
+                spot_pdf,
+                page_index=0,
+                show_c=False,
+                show_m=False,
+                show_y=False,
+                show_k=False,
+                disabled_spots=["Pantone 2412"],
+                dpi=72,
+            )
+            arr_one = np.asarray(Image.open(io.BytesIO(img_one_bytes)))
+            self.assertLess(float(arr_one[140:160, 45:65].mean()), 200.0)
+            self.assertGreater(float(arr_one[140:160, 135:155].mean()), 245.0)
+
 
 if __name__ == "__main__":
     unittest.main()

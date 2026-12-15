@@ -16,6 +16,7 @@ from typing import Optional
 import numpy as np
 import pikepdf
 import pymupdf
+from pdf_utils import iter_resources
 from security_limits import bounded_render_dpi, release_pdf_memory
 from PIL import Image, ImageCms, ImageDraw, ImageFont
 
@@ -218,6 +219,122 @@ def _encode_jpeg(img: Image.Image) -> bytes:
     return buf.getvalue()
 
 
+_PROCESS_ONLY_NAMES = frozenset({"All", "None", "Cyan", "Magenta", "Yellow", "Black"})
+
+
+def _collect_spot_names(pike_doc: pikepdf.Pdf) -> set[str]:
+    names: set[str] = set()
+    for _p_idx, res in iter_resources(pike_doc):
+        cs_dict = res.get("/ColorSpace")
+        if not hasattr(cs_dict, "items"):
+            continue
+        for cs_v in cs_dict.values():
+            if not isinstance(cs_v, pikepdf.Array) or len(cs_v) < 2:
+                continue
+            cs_type = str(cs_v[0])
+            if cs_type == "/Separation":
+                s_name = str(cs_v[1]).lstrip("/")
+                if s_name not in _PROCESS_ONLY_NAMES:
+                    names.add(s_name)
+            elif cs_type == "/DeviceN" and isinstance(cs_v[1], pikepdf.Array):
+                for n in cs_v[1]:
+                    s_name = str(n).lstrip("/")
+                    if s_name not in _PROCESS_ONLY_NAMES:
+                        names.add(s_name)
+    return names
+
+
+def _silence_spots_in_pdf(pike_doc: pikepdf.Pdf, spots_to_silence: set[str]) -> bool:
+    """Replace alternate tint transforms for silenced spot plates with 0% DeviceCMYK."""
+    if not spots_to_silence:
+        return False
+    modified = False
+    for _p_idx, res in iter_resources(pike_doc):
+        cs_dict = res.get("/ColorSpace")
+        if not hasattr(cs_dict, "items"):
+            continue
+        for cs_v in cs_dict.values():
+            if not isinstance(cs_v, pikepdf.Array) or len(cs_v) < 4:
+                continue
+            cs_type = str(cs_v[0])
+            if cs_type == "/Separation":
+                s_name = str(cs_v[1]).lstrip("/")
+                if s_name in spots_to_silence:
+                    cs_v[2] = pikepdf.Name.DeviceCMYK
+                    cs_v[3] = pikepdf.Dictionary(
+                        FunctionType=2,
+                        Domain=pikepdf.Array([0.0, 1.0]),
+                        C0=pikepdf.Array([0.0, 0.0, 0.0, 0.0]),
+                        C1=pikepdf.Array([0.0, 0.0, 0.0, 0.0]),
+                        N=1,
+                    )
+                    modified = True
+            elif cs_type == "/DeviceN" and isinstance(cs_v[1], pikepdf.Array):
+                colorants = [str(n).lstrip("/") for n in cs_v[1]]
+                spot_colorants = [c for c in colorants if c not in _PROCESS_ONLY_NAMES]
+                if spot_colorants and all(c in spots_to_silence for c in spot_colorants):
+                    domain = pikepdf.Array([val for _ in colorants for val in (0.0, 1.0)])
+                    cs_v[2] = pikepdf.Name.DeviceCMYK
+                    cs_v[3] = pikepdf.Dictionary(
+                        FunctionType=2,
+                        Domain=domain,
+                        C0=pikepdf.Array([0.0, 0.0, 0.0, 0.0]),
+                        C1=pikepdf.Array([0.0, 0.0, 0.0, 0.0]),
+                        N=1,
+                    )
+                    modified = True
+    return modified
+
+
+def _render_cmyk_pixmap_array(
+    source_path_or_bytes: str | Path | bytes,
+    page_index: int,
+    dpi: int,
+    show_boxes: bool = False,
+) -> tuple[np.ndarray, list[dict]]:
+    if isinstance(source_path_or_bytes, (bytes, bytearray)):
+        doc = pymupdf.open(stream=source_path_or_bytes, filetype="pdf")
+    else:
+        doc = pymupdf.open(str(source_path_or_bytes))
+
+    if page_index < 0 or page_index >= len(doc):
+        total = len(doc)
+        doc.close()
+        raise IndexError(f"Página {page_index + 1} fuera de rango (total {total}).")
+
+    # Anular la re-separación interna de MuPDF para rasterizar canales CMYK puros nativos.
+    try:
+        cat = doc.pdf_catalog()
+        doc.xref_set_key(cat, "OutputIntents", "null")
+    except Exception:
+        pass
+
+    page = doc[page_index]
+    zoom = bounded_render_dpi(page.rect, dpi) / 72.0
+    mat = pymupdf.Matrix(zoom, zoom)
+    try:
+        pix = page._makePixmap(doc, mat, pymupdf.csCMYK, 0, 1, None)
+    except Exception:
+        pix = page.get_pixmap(matrix=mat, colorspace=pymupdf.csCMYK, alpha=False)
+
+    w, h = pix.width, pix.height
+    num_channels = pix.n
+    box_overlays = _extract_box_overlays(page, zoom, w, h) if show_boxes else []
+    doc.close()
+
+    raw = np.frombuffer(pix.samples, dtype=np.uint8).reshape((h, w, num_channels))
+    arr = raw[:, :, :4].copy()
+    del raw, pix
+    release_pdf_memory()
+    return arr, box_overlays
+
+
+def _save_pdf_to_bytes(pike_doc: pikepdf.Pdf) -> bytes:
+    buf = io.BytesIO()
+    pike_doc.save(buf)
+    return buf.getvalue()
+
+
 def render_page_separation(
     pdf_path: str | Path,
     page_index: int = 0,
@@ -297,87 +414,80 @@ def render_page_separation_with_meta(
         except Exception:
             cmyk_profile = DEFAULT_CMYK_ICC
 
-    # Si hay tintas directas desactivadas, anulamos su función de color en memoria
-    mem_pdf_bytes = None
-    if disabled_spots:
-        try:
-            p_doc = pikepdf.open(str(pdf_path))
-            modified = False
-            for page in p_doc.pages:
-                res = page.obj.get('/Resources')
-                if not res:
-                    continue
-                cs_dict = res.get('/ColorSpace', {})
-                for cs_k, cs_v in cs_dict.items():
-                    if isinstance(cs_v, pikepdf.Array) and len(cs_v) >= 4 and str(cs_v[0]) == '/Separation':
-                        s_name = str(cs_v[1]).lstrip('/')
-                        if s_name in disabled_spots:
-                            func = cs_v[3]
-                            if hasattr(func, 'get') and '/C0' in func:
-                                func['/C1'] = func['/C0']
-                                modified = True
-            if modified:
-                buf = io.BytesIO()
-                p_doc.save(buf)
-                mem_pdf_bytes = buf.getvalue()
-            p_doc.close()
-        except Exception:
-            pass
+    disabled_spot_set = set(disabled_spots or [])
+    all_spot_names: set[str] = set()
+    mem_with_enabled_spots: Optional[bytes] = None
+    mem_no_spots: Optional[bytes] = None
+    all_cmyk_enabled = bool(show_c and show_m and show_y and show_k)
 
-    if mem_pdf_bytes:
-        doc = pymupdf.open(stream=mem_pdf_bytes, filetype="pdf")
+    try:
+        with pikepdf.open(str(pdf_path)) as p_doc:
+            all_spot_names = _collect_spot_names(p_doc)
+            enabled_spots = all_spot_names - disabled_spot_set
+            need_spot_isolation = bool(enabled_spots and not all_cmyk_enabled)
+            if disabled_spot_set and _silence_spots_in_pdf(p_doc, disabled_spot_set):
+                mem_with_enabled_spots = _save_pdf_to_bytes(p_doc)
+            if need_spot_isolation and _silence_spots_in_pdf(p_doc, enabled_spots):
+                mem_no_spots = _save_pdf_to_bytes(p_doc)
+    except Exception:
+        all_spot_names = set()
+        mem_with_enabled_spots = None
+        mem_no_spots = None
+
+    enabled_spots = all_spot_names - disabled_spot_set
+    arr, box_overlays = _render_cmyk_pixmap_array(
+        mem_with_enabled_spots if mem_with_enabled_spots is not None else pdf_path,
+        page_index=page_index,
+        dpi=dpi,
+        show_boxes=show_boxes,
+    )
+
+    if mem_no_spots is not None:
+        arr_no_spots, _ = _render_cmyk_pixmap_array(
+            mem_no_spots,
+            page_index=page_index,
+            dpi=dpi,
+            show_boxes=False,
+        )
+        arr_proc = arr_no_spots.copy()
+        if not show_c:
+            arr_proc[:, :, 0] = 0
+        if not show_m:
+            arr_proc[:, :, 1] = 0
+        if not show_y:
+            arr_proc[:, :, 2] = 0
+        if not show_k:
+            arr_proc[:, :, 3] = 0
+
+        spot_mask = np.any(arr != arr_no_spots, axis=2)
+        if np.any(spot_mask):
+            # Preserve enabled spot inks (both knockouts and transparent/overprinted layers)
+            # while still honoring unchecked CMYK process plates underneath.
+            spot_with = arr[spot_mask]
+            spot_without = arr_no_spots[spot_mask]
+            proc_filtered = arr_proc[spot_mask]
+            additive_mask = np.all(spot_with >= spot_without, axis=1)
+            combined = spot_with.copy()
+            if np.any(additive_mask):
+                spot_delta = spot_with[additive_mask].astype(np.int16) - spot_without[additive_mask].astype(np.int16)
+                combined[additive_mask] = np.clip(
+                    proc_filtered[additive_mask].astype(np.int16) + spot_delta,
+                    0,
+                    255,
+                ).astype(np.uint8)
+            arr_proc[spot_mask] = combined
+        arr = arr_proc
+        del arr_no_spots
     else:
-        doc = pymupdf.open(str(pdf_path))
-
-    if page_index < 0 or page_index >= len(doc):
-        doc.close()
-        raise IndexError(f"Página {page_index + 1} fuera de rango (total {len(doc)}).")
-
-    # Anular la re-separación interna de MuPDF:
-    # Cuando un PDF contiene un OutputIntent (PDF/X), MuPDF aplica gestión de color interna
-    # re-separando los colores DeviceCMYK nativos (como el texto 100% K u 80% K) en una
-    # mezcla de cuatricromía CMYK (C>0, M>0, Y>0, K>0).
-    # Al desactivar temporalmente el diccionario OutputIntents del catálogo en memoria,
-    # MuPDF rasteriza los canales DeviceCMYK puros directamente en sus planchas nativas
-    # (C, M, Y, K exactos), permitiendo aislar o desactivar la plancha negra como en Acrobat.
-    try:
-        cat = doc.pdf_catalog()
-        doc.xref_set_key(cat, "OutputIntents", "null")
-    except Exception:
-        pass
-
-    page = doc[page_index]
-
-    # Renderizar la página directamente con el draw device nativo de MuPDF
-    # (evita DisplayList, que descarta los estados de sobreimpresión /OP True /op True)
-    zoom = bounded_render_dpi(page.rect, dpi) / 72.0
-    mat = pymupdf.Matrix(zoom, zoom)
-    try:
-        pix = page._makePixmap(doc, mat, pymupdf.csCMYK, 0, 1, None)
-    except Exception:
-        pix = page.get_pixmap(matrix=mat, colorspace=pymupdf.csCMYK, alpha=False)
-
-    w, h = pix.width, pix.height
-    num_channels = pix.n
-    box_overlays = _extract_box_overlays(page, zoom, w, h) if show_boxes else []
-    doc.close()
-
-    # Convertir muestras a array NumPy de forma (H, W, 4)
-    # Canales: 0=Cyan, 1=Magenta, 2=Yellow, 3=Black (valores 0..255)
-    raw = np.frombuffer(pix.samples, dtype=np.uint8).reshape((h, w, num_channels))
-    arr = raw[:, :, :4].copy()
-    del raw, pix
-    release_pdf_memory()
-
-    # Filtrar planchas desactivadas antes de evaluar cobertura y renderizar
-    if not show_c:
-        arr[:, :, 0] = 0
-    if not show_m:
-        arr[:, :, 1] = 0
-    if not show_y:
-        arr[:, :, 2] = 0
-    if not show_k:
-        arr[:, :, 3] = 0
+        # Filtrar planchas desactivadas antes de evaluar cobertura y renderizar
+        if not show_c:
+            arr[:, :, 0] = 0
+        if not show_m:
+            arr[:, :, 1] = 0
+        if not show_y:
+            arr[:, :, 2] = 0
+        if not show_k:
+            arr[:, :, 3] = 0
 
     tac_pct = arr.sum(axis=2, dtype=np.uint16).astype(np.float32) * (100.0 / 255.0)
     tac_limit_clamped = max(180, min(400, int(tac_limit)))
