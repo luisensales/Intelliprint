@@ -400,116 +400,118 @@ def check_pdf(file_path, target_dpi=300):
         print(f"Error al abrir el PDF: {e}")
         return
 
-    # 1. Chequear Cajas y Sangre condicional a elementos al corte
-    print(f"\n[1] CAJAS DE PÁGINA Y SANGRADO CONDICIONAL")
-    pages_with_edge_elems = []
-    pages_failing_bleed = []
+    try:
+        # 1. Chequear Cajas y Sangre condicional a elementos al corte
+        print(f"\n[1] CAJAS DE PÁGINA Y SANGRADO CONDICIONAL")
+        pages_with_edge_elems = []
+        pages_failing_bleed = []
 
-    for p_idx in range(len(doc)):
-        p = doc[p_idx]
-        t = p.trimbox if (p.trimbox.width > 0 and p.trimbox.height > 0) else p.mediabox
-        m = p.mediabox
-        unit = _page_user_unit(p)
-        mm_per_pt = unit * 25.4 / 72.0
+        for p_idx in range(len(doc)):
+            p = doc[p_idx]
+            t = p.trimbox if (p.trimbox.width > 0 and p.trimbox.height > 0) else p.mediabox
+            m = p.mediabox
+            unit = _page_user_unit(p)
+            mm_per_pt = unit * 25.4 / 72.0
 
-        b_top = round((t.y0 - m.y0) * mm_per_pt, 1)
-        b_bottom = round((m.y1 - t.y1) * mm_per_pt, 1)
-        b_left = round((t.x0 - m.x0) * mm_per_pt, 1)
-        b_right = round((m.x1 - t.x1) * mm_per_pt, 1)
-        p_bleed = max(0, min(b_top, b_bottom, b_left, b_right))
+            b_top = round((t.y0 - m.y0) * mm_per_pt, 1)
+            b_bottom = round((m.y1 - t.y1) * mm_per_pt, 1)
+            b_left = round((t.x0 - m.x0) * mm_per_pt, 1)
+            b_right = round((m.x1 - t.x1) * mm_per_pt, 1)
+            p_bleed = max(0, min(b_top, b_bottom, b_left, b_right))
 
-        edge_elems = detect_page_edge_elements(p)
-        if edge_elems:
-            pages_with_edge_elems.append(p_idx + 1)
-            if t == m or p_bleed < 2.99:
-                pages_failing_bleed.append((p_idx + 1, p_bleed, len(edge_elems)))
+            edge_elems = detect_page_edge_elements(p)
+            if edge_elems:
+                pages_with_edge_elems.append(p_idx + 1)
+                if t == m or p_bleed < 2.99:
+                    pages_failing_bleed.append((p_idx + 1, p_bleed, len(edge_elems)))
 
-    first_page = doc[0]
-    print(f"  - MediaBox (Pág 1): {first_page.mediabox}")
-    print(f"  - TrimBox  (Pág 1): {first_page.trimbox}")
+        first_page = doc[0]
+        print(f"  - MediaBox (Pág 1): {first_page.mediabox}")
+        print(f"  - TrimBox  (Pág 1): {first_page.trimbox}")
 
-    if not pages_with_edge_elems:
-        print("  => CONCLUSIÓN: Ninguna página tiene fondos o imágenes a ras de corte.")
-        print("     -> Sangrado NO obligatorio en este documento (blanco intencionado).")
-    else:
-        print(f"  => CONCLUSIÓN: {len(pages_with_edge_elems)} página(s) contienen fondos/imágenes a ras de corte: {pages_with_edge_elems}")
-        if pages_failing_bleed:
-            for p_num, b_mm, elem_count in pages_failing_bleed:
-                msg = f"Pág {p_num}: Contiene {elem_count} elementos a ras de corte sin sangre de 3 mm (detectado: ~{b_mm} mm)."
-                print(f"     [!] ALERTA: {msg}")
-                results["warnings_details"].append(msg)
+        if not pages_with_edge_elems:
+            print("  => CONCLUSIÓN: Ninguna página tiene fondos o imágenes a ras de corte.")
+            print("     -> Sangrado NO obligatorio en este documento (blanco intencionado).")
         else:
-            print("     -> Todas las páginas con elementos al corte disponen de al menos 3 mm de sangre.")
-
-    # 2. Chequear Imágenes (Resolución y Color Space)
-    print(f"\n[2] IMÁGENES (Color y Resolución)")
-    
-    warnings_color = False
-    warnings_dpi = False
-
-    for page_num in range(len(doc)):
-        page = doc[page_num]
-        image_list = page.get_images(full=True)
-        
-        if not image_list:
-            continue
-            
-        print(f"\n  -- Página {page_num + 1} -- ({len(image_list)} imágenes encontradas)")
-        
-        for img_index, img in enumerate(image_list):
-            xref = img[0]
-            
-            try:
-                base_image = doc.extract_image(xref)
-                if not base_image:
-                    continue
-            except Exception as e:
-                print(f"    [Img {img_index+1}] Error extrayendo: {e}")
-                continue
-                
-            colorspace = base_image.get("colorspace", "Desconocido")
-            width = base_image.get("width", 0)
-            height = base_image.get("height", 0)
-            
-            rects = page.get_image_rects(xref)
-            dpi_x = 0
-            dpi_y = 0
-            
-            if rects:
-                rect = rects[0]
-                if rect.width > 0:
-                    physical_width_in = rect.width / 72.0
-                    dpi_x = round(width / physical_width_in)
-                if rect.height > 0:
-                    physical_height_in = rect.height / 72.0
-                    dpi_y = round(height / physical_height_in)
-            
-            is_cmyk = False
-            cs_name = str(colorspace)
-            if colorspace == 1: cs_name = "Escala de Grises"
-            elif colorspace == 3: cs_name = "RGB"
-            elif colorspace == 4: 
-                cs_name = "CMYK"
-                is_cmyk = True
-            elif "CMYK" in cs_name.upper():
-                is_cmyk = True
-
-            print(f"    [Img {img_index+1}] Color: {cs_name} | Tamaño original: {width}x{height} px", end="")
-            
-            if rects:
-                print(f" | Resolución pág: ~{dpi_x} PPI")
-                avg_dpi = (dpi_x + dpi_y) / 2
-                if avg_dpi < target_dpi and avg_dpi > 0:
-                    print(f"      -> ⚠️ ADVERTENCIA: Resolución baja (Menor a {target_dpi} PPI)")
-                    warnings_dpi = True
+            print(f"  => CONCLUSIÓN: {len(pages_with_edge_elems)} página(s) contienen fondos/imágenes a ras de corte: {pages_with_edge_elems}")
+            if pages_failing_bleed:
+                for p_num, b_mm, elem_count in pages_failing_bleed:
+                    msg = f"Pág {p_num}: Contiene {elem_count} elementos a ras de corte sin sangre de 3 mm (detectado: ~{b_mm} mm)."
+                    print(f"     [!] ALERTA: {msg}")
+                    results["warnings_details"].append(msg)
             else:
-                print(" | (Imagen sin posición explícita)")
+                print("     -> Todas las páginas con elementos al corte disponen de al menos 3 mm de sangre.")
 
-            if not is_cmyk and colorspace != 1:
-                print(f"      -> ⚠️ ADVERTENCIA: La imagen está en {cs_name}, NO en CMYK/Grises.")
-                warnings_color = True
+        # 2. Chequear Imágenes (Resolución y Color Space)
+        print(f"\n[2] IMÁGENES (Color y Resolución)")
+    
+        warnings_color = False
+        warnings_dpi = False
 
-    doc.close()
+        for page_num in range(len(doc)):
+            page = doc[page_num]
+            image_list = page.get_images(full=True)
+        
+            if not image_list:
+                continue
+            
+            print(f"\n  -- Página {page_num + 1} -- ({len(image_list)} imágenes encontradas)")
+        
+            for img_index, img in enumerate(image_list):
+                xref = img[0]
+            
+                try:
+                    base_image = doc.extract_image(xref)
+                    if not base_image:
+                        continue
+                except Exception as e:
+                    print(f"    [Img {img_index+1}] Error extrayendo: {e}")
+                    continue
+                
+                colorspace = base_image.get("colorspace", "Desconocido")
+                width = base_image.get("width", 0)
+                height = base_image.get("height", 0)
+            
+                rects = page.get_image_rects(xref)
+                dpi_x = 0
+                dpi_y = 0
+            
+                if rects:
+                    rect = rects[0]
+                    if rect.width > 0:
+                        physical_width_in = rect.width / 72.0
+                        dpi_x = round(width / physical_width_in)
+                    if rect.height > 0:
+                        physical_height_in = rect.height / 72.0
+                        dpi_y = round(height / physical_height_in)
+            
+                is_cmyk = False
+                cs_name = str(colorspace)
+                if colorspace == 1: cs_name = "Escala de Grises"
+                elif colorspace == 3: cs_name = "RGB"
+                elif colorspace == 4:
+                    cs_name = "CMYK"
+                    is_cmyk = True
+                elif "CMYK" in cs_name.upper():
+                    is_cmyk = True
+
+                print(f"    [Img {img_index+1}] Color: {cs_name} | Tamaño original: {width}x{height} px", end="")
+            
+                if rects:
+                    print(f" | Resolución pág: ~{dpi_x} PPI")
+                    avg_dpi = (dpi_x + dpi_y) / 2
+                    if avg_dpi < target_dpi and avg_dpi > 0:
+                        print(f"      -> ⚠️ ADVERTENCIA: Resolución baja (Menor a {target_dpi} PPI)")
+                        warnings_dpi = True
+                else:
+                    print(" | (Imagen sin posición explícita)")
+
+                if not is_cmyk and colorspace != 1:
+                    print(f"      -> ⚠️ ADVERTENCIA: La imagen está en {cs_name}, NO en CMYK/Grises.")
+                    warnings_color = True
+
+    finally:
+        doc.close()
 
     # 3. Chequear Sobreimpresión y Tintas Especiales (pikepdf)
     print(f"\n[3] SOBREIMPRESIÓN Y TINTAS ESPECIALES (Texto negro 100%, Barnices y Pantones)")
@@ -528,11 +530,10 @@ def check_pdf(file_path, target_dpi=300):
     }
 
     try:
-        pike_doc = pikepdf.open(file_path)
-        for page_idx, p_page in enumerate(pike_doc.pages, 1):
-            cmds = list(pikepdf.parse_content_stream(p_page))
-            scan_content_stream(cmds, p_page.get('/Resources'), page_idx, overprint_results)
-        pike_doc.close()
+        with pikepdf.open(file_path) as pike_doc:
+            for page_idx, p_page in enumerate(pike_doc.pages, 1):
+                cmds = list(pikepdf.parse_content_stream(p_page))
+                scan_content_stream(cmds, p_page.get('/Resources'), page_idx, overprint_results)
 
         total_black = overprint_results['black_text_overprint'] + overprint_results['black_text_knockout']
         print(f"  - Texto Negro 100%:")

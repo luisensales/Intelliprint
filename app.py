@@ -4193,13 +4193,12 @@ def render_comparison_endpoint(
     )
 
     try:
-        doc = pymupdf.open(target_path)
-        p_idx = max(0, min(len(doc) - 1, page - 1))
-        page_obj = doc[p_idx]
-        pix = page_obj.get_pixmap(dpi=bounded_render_dpi(page_obj.rect, dpi))
-        img_bytes = pix.tobytes("jpeg")
-        del pix
-        doc.close()
+        with pymupdf.open(target_path) as doc:
+            p_idx = max(0, min(len(doc) - 1, page - 1))
+            page_obj = doc[p_idx]
+            pix = page_obj.get_pixmap(dpi=bounded_render_dpi(page_obj.rect, dpi))
+            img_bytes = pix.tobytes("jpeg")
+            del pix
         release_pdf_memory()
         return Response(
             content=img_bytes,

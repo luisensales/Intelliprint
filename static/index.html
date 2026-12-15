@@ -5914,7 +5914,7 @@
               <div class="flex flex-wrap items-center gap-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-2.5 mt-2">
                 <i class="fa-solid fa-circle-check text-emerald-600 text-sm"></i>
                 <span>Sobreimpresión 100% K inyectada: <strong>${data.pages_modified}</strong> pág(s), <strong>${data.text_ops_fixed}</strong> textos corregidos.</span>
-                <a href="${data.download_url}" target="_blank"
+                <a href="${escapeHtml(data.download_url)}" target="_blank"
                   class="ml-auto flex items-center gap-1 font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 rounded-lg transition-all shadow-sm">
                   <i class="fa-solid fa-download"></i> Descargar PDF corregido
                 </a>
@@ -6046,7 +6046,7 @@
                 <span class="font-bold">Líneas finas engrosadas con éxito</span>
                 <p class="text-[11px] text-emerald-700">Se han ajustado <strong>${data.lines_fixed}</strong> trazo(s) a <strong>0,3 pt</strong> en ${data.pages_modified} página(s). Los filetes ya son seguros para plancha CTP e imprenta.</p>
               </div>
-              <a href="${data.download_url}" target="_blank" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold transition flex items-center gap-1 shadow-xs">
+              <a href="${escapeHtml(data.download_url)}" target="_blank" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold transition flex items-center gap-1 shadow-xs">
                 <i class="fa-solid fa-download"></i> PDF Corregido
               </a>
             `;
@@ -6143,7 +6143,7 @@
                 <span class="font-bold">OutputIntent incrustado con éxito</span>
                 <p class="text-[11px] text-emerald-700">Se ha declarado formalmente la condición de impresión <strong>${escapeHtml(iccName)}</strong> en el catálogo del PDF. El RIP ya conoce el estándar de salida.</p>
               </div>
-              <a href="${data.download_url}" target="_blank" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold transition flex items-center gap-1 shadow-xs">
+              <a href="${escapeHtml(data.download_url)}" target="_blank" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold transition flex items-center gap-1 shadow-xs">
                 <i class="fa-solid fa-download"></i> PDF Certificado
               </a>
             `;
@@ -6249,7 +6249,7 @@
                 <span class="font-bold">TrimBox y BleedBox a 3,0 mm ajustados con éxito</span>
                 <p class="text-[11px] text-emerald-700">Se han normalizado las cajas de corte y sangrado reglamentario (+3 mm) según norma ISO 12647 / PDF/X.</p>
               </div>
-              <a href="${data.download_url}" target="_blank" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold transition flex items-center gap-1 shadow-xs">
+              <a href="${escapeHtml(data.download_url)}" target="_blank" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold transition flex items-center gap-1 shadow-xs">
                 <i class="fa-solid fa-download"></i> PDF Corregido
               </a>
             `;
@@ -6351,7 +6351,7 @@
                 <span class="font-bold">Sangrado por reflejo de 3,0 mm generado con éxito</span>
                 <p class="text-[11px] text-emerald-700">Se han reflejado los píxeles perimetrales hacia el exterior manteniendo los vectores y textos netos. El corte en guillotina no dejará filetes blancos.</p>
               </div>
-              <a href="${data.download_url}" target="_blank" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold transition flex items-center gap-1 shadow-xs">
+              <a href="${escapeHtml(data.download_url)}" target="_blank" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold transition flex items-center gap-1 shadow-xs">
                 <i class="fa-solid fa-download"></i> PDF con Sangre
               </a>
             `;
@@ -6674,7 +6674,7 @@
                 <span class="font-bold">Tipografías trazadas a curvas con éxito</span>
                 <p class="text-[11px] text-emerald-700">Los textos han sido vectorizados en contornos matemáticos puros (&lt;path&gt;). No existe riesgo de fuentes sustituidas o fuentes no incrustadas.</p>
               </div>
-              <a href="${data.download_url}" target="_blank" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold transition flex items-center gap-1 shadow-xs">
+              <a href="${escapeHtml(data.download_url)}" target="_blank" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-semibold transition flex items-center gap-1 shadow-xs">
                 <i class="fa-solid fa-download"></i> PDF Curvado
               </a>
             `;
@@ -8124,8 +8124,8 @@
       const mode = document.querySelector('input[name="impMode"]:checked')?.value || 'step_and_repeat';
       const sheetSize = document.getElementById('impSheetSize')?.value || 'SRA3';
       const orientation = document.getElementById('impOrientation')?.value || 'auto';
-      const gapXMm = parseFloat(document.getElementById('impGapXSelect')?.value || document.getElementById('impGapSelect')?.value || '0.0');
-      const gapYMm = parseFloat(document.getElementById('impGapYSelect')?.value || document.getElementById('impGapSelect')?.value || '0.0');
+      const gapXMm = parseFloat(document.getElementById('impGapXSelect')?.value || '0.0');
+      const gapYMm = parseFloat(document.getElementById('impGapYSelect')?.value || '0.0');
       const gapMm = gapXMm;
       const bleedMm = parseFloat(document.getElementById('impBleedSelect')?.value || '3.0');
 
@@ -8296,8 +8296,8 @@
       const mode = document.querySelector('input[name="impMode"]:checked')?.value || 'step_and_repeat';
       const sheetSize = document.getElementById('impSheetSize')?.value || 'SRA3';
       const orientation = document.getElementById('impOrientation')?.value || 'auto';
-      const gapXMm = parseFloat(document.getElementById('impGapXSelect')?.value || document.getElementById('impGapSelect')?.value || '0.0');
-      const gapYMm = parseFloat(document.getElementById('impGapYSelect')?.value || document.getElementById('impGapSelect')?.value || '0.0');
+      const gapXMm = parseFloat(document.getElementById('impGapXSelect')?.value || '0.0');
+      const gapYMm = parseFloat(document.getElementById('impGapYSelect')?.value || '0.0');
       const gapMm = gapXMm;
       const bleedMm = parseFloat(document.getElementById('impBleedSelect')?.value || '3.0');
       const marks = document.getElementById('impMarksChk')?.checked ?? true;

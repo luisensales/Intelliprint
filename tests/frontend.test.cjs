@@ -1375,4 +1375,6 @@ test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-e
 
   const viewerCss = fs.readFileSync(path.join(__dirname, '..', 'static', 'issue-viewer.css'), 'utf8');
   assert.ok(viewerCss.includes('body.theme-kiosk-d50 .issue-viewer-entry:hover'), 'D50 hover style must override light hover background');
+  assert.ok(!html.includes('impGapSelect'), 'stale impGapSelect fallback must not exist');
+  assert.ok(!/href="\$\{data\.download_url\}"/.test(html), 'download_url inside innerHTML attributes must be escaped');
 });

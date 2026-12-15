@@ -1093,360 +1093,361 @@ class IntelliPrintEngine:
             doc = fitz.open(pdf_path)
         except Exception as exc:
             raise ValueError("No se pudo abrir un documento PDF valido.") from exc
-        if doc.needs_pass or not doc.is_pdf or len(doc) == 0:
-            doc.close()
-            raise ValueError("El PDF debe contener paginas y poder abrirse sin contrasena.")
+        try:
+            if doc.needs_pass or not doc.is_pdf or len(doc) == 0:
+                raise ValueError("El PDF debe contener paginas y poder abrirse sin contrasena.")
 
-        page_count = len(doc)
-        total_images = 0
-        low_res_images = 0
-        non_cmyk_images = 0
+            page_count = len(doc)
+            total_images = 0
+            low_res_images = 0
+            non_cmyk_images = 0
 
-        # Pre-collect placed images once per page so bleed/edge inspection avoids slow repeated get_image_rects scans
-        raw_page_images = [doc[p_idx].get_image_info(xrefs=True) for p_idx in range(page_count)]
-        if any(img.get("xref", 0) == 0 for imgs in raw_page_images for img in imgs):
-            try:
-                with pikepdf.open(pdf_path) as pike_img_doc:
-                    raw_page_images = [
-                        _filter_synthetic_transparency_images(imgs, pike_img_doc.pages[p_idx])
-                        for p_idx, imgs in enumerate(raw_page_images)
-                    ]
-            except Exception:
-                pass
-            finally:
-                release_pdf_memory()
+            # Pre-collect placed images once per page so bleed/edge inspection avoids slow repeated get_image_rects scans
+            raw_page_images = [doc[p_idx].get_image_info(xrefs=True) for p_idx in range(page_count)]
+            if any(img.get("xref", 0) == 0 for imgs in raw_page_images for img in imgs):
+                try:
+                    with pikepdf.open(pdf_path) as pike_img_doc:
+                        raw_page_images = [
+                            _filter_synthetic_transparency_images(imgs, pike_img_doc.pages[p_idx])
+                            for p_idx, imgs in enumerate(raw_page_images)
+                        ]
+                except Exception:
+                    pass
+                finally:
+                    release_pdf_memory()
 
-        # Boxes, Bleed and Edge-content inspection (per page)
-        pages_requiring_bleed = 0
-        pages_failing_bleed = 0
-        pages_missing_marks = 0
-        min_detected_bleed = 999.0
-        has_any_bleed_req = False
+            # Boxes, Bleed and Edge-content inspection (per page)
+            pages_requiring_bleed = 0
+            pages_failing_bleed = 0
+            pages_missing_marks = 0
+            min_detected_bleed = 999.0
+            has_any_bleed_req = False
 
-        for p_idx in range(page_count):
-            page = doc[p_idx]
-            trimbox = page.trimbox
-            mediabox = page.mediabox
-            bleedbox = page.bleedbox
+            for p_idx in range(page_count):
+                page = doc[p_idx]
+                trimbox = page.trimbox
+                mediabox = page.mediabox
+                bleedbox = page.bleedbox
 
-            if trimbox.width <= 0 or trimbox.height <= 0:
-                trimbox = mediabox
+                if trimbox.width <= 0 or trimbox.height <= 0:
+                    trimbox = mediabox
 
-            # Has explicit trim distinct from mediabox (e.g. crop marks or PDF/X trim)
-            has_explicit_trim = (trimbox != mediabox and trimbox.width > 0 and trimbox.height > 0)
-            # Has explicit bleedbox distinct from trimbox
-            has_explicit_bleedbox = (bleedbox != trimbox and bleedbox.width > 0 and bleedbox.height > 0)
+                # Has explicit trim distinct from mediabox (e.g. crop marks or PDF/X trim)
+                has_explicit_trim = (trimbox != mediabox and trimbox.width > 0 and trimbox.height > 0)
+                # Has explicit bleedbox distinct from trimbox
+                has_explicit_bleedbox = (bleedbox != trimbox and bleedbox.width > 0 and bleedbox.height > 0)
 
-            # Box Bleed measurement (between TrimBox and BleedBox)
-            raw_unit = page_raw_boxes[p_idx][4]
-            box_unit = raw_unit if (raw_unit and math.isfinite(raw_unit) and raw_unit > 0) else 1.0
-            if has_explicit_trim and has_explicit_bleedbox:
-                b_top = max(0.0, (trimbox.y0 - bleedbox.y0) * box_unit * 25.4 / 72.0)
-                b_bottom = max(0.0, (bleedbox.y1 - trimbox.y1) * box_unit * 25.4 / 72.0)
-                b_left = max(0.0, (trimbox.x0 - bleedbox.x0) * box_unit * 25.4 / 72.0)
-                b_right = max(0.0, (bleedbox.x1 - trimbox.x1) * box_unit * 25.4 / 72.0)
-                box_bleed_mm = round(min(b_top, b_bottom, b_left, b_right), 1)
-            else:
-                box_bleed_mm = 0.0
+                # Box Bleed measurement (between TrimBox and BleedBox)
+                raw_unit = page_raw_boxes[p_idx][4]
+                box_unit = raw_unit if (raw_unit and math.isfinite(raw_unit) and raw_unit > 0) else 1.0
+                if has_explicit_trim and has_explicit_bleedbox:
+                    b_top = max(0.0, (trimbox.y0 - bleedbox.y0) * box_unit * 25.4 / 72.0)
+                    b_bottom = max(0.0, (bleedbox.y1 - trimbox.y1) * box_unit * 25.4 / 72.0)
+                    b_left = max(0.0, (trimbox.x0 - bleedbox.x0) * box_unit * 25.4 / 72.0)
+                    b_right = max(0.0, (bleedbox.x1 - trimbox.x1) * box_unit * 25.4 / 72.0)
+                    box_bleed_mm = round(min(b_top, b_bottom, b_left, b_right), 1)
+                else:
+                    box_bleed_mm = 0.0
 
-            cached_img_rects = [
-                (img.get("xref", 0), fitz.Rect(img["bbox"]))
-                for img in raw_page_images[p_idx]
-                if img.get("bbox")
-            ]
-            try:
-                page_drawings = page.get_drawings()
-            except Exception:
-                page_drawings = []
-            edge_elements = detect_page_edge_elements(
-                page,
-                cached_image_rects=cached_img_rects,
-                cached_drawings=page_drawings,
-            )
-            page_needs_bleed = (len(edge_elements) > 0)
-
-            if requires_bleed:
-                if not _page_has_crop_marks(
+                cached_img_rects = [
+                    (img.get("xref", 0), fitz.Rect(img["bbox"]))
+                    for img in raw_page_images[p_idx]
+                    if img.get("bbox")
+                ]
+                try:
+                    page_drawings = page.get_drawings()
+                except Exception:
+                    page_drawings = []
+                edge_elements = detect_page_edge_elements(
                     page,
-                    page_raw_boxes[p_idx],
-                    cached_drawings=page_drawings if not page.rotation else None,
-                ):
-                    pages_missing_marks += 1
-                    findings.append({
-                        "page": p_idx + 1,
-                        "rule_id": "PRINTER_MARKS_MISSING",
-                        "severity": "ERROR",
-                        "category": "Geometría",
-                        "title": f"Faltan pautas de corte en pág {p_idx+1}",
-                        "message": f"La página {p_idx+1} no incluye pautas/marcas de corte exteriores al TrimBox. En perfiles de impresión ({profile_id}) son obligatorias para guillotina y registro."
-                    })
+                    cached_image_rects=cached_img_rects,
+                    cached_drawings=page_drawings,
+                )
+                page_needs_bleed = (len(edge_elements) > 0)
 
-                if page_needs_bleed:
-                    has_any_bleed_req = True
-                    pages_requiring_bleed += 1
-
-                    # Check each edge of TrimBox where elements reach
-                    left_exts = [e["exts"]["left"] for e in edge_elements if e["exts"]["left"] is not None]
-                    top_exts = [e["exts"]["top"] for e in edge_elements if e["exts"]["top"] is not None]
-                    right_exts = [e["exts"]["right"] for e in edge_elements if e["exts"]["right"] is not None]
-                    bottom_exts = [e["exts"]["bottom"] for e in edge_elements if e["exts"]["bottom"] is not None]
-
-                    edges_checked = []
-                    if left_exts:   edges_checked.append(('izquierdo', max(left_exts)))
-                    if top_exts:    edges_checked.append(('superior',  max(top_exts)))
-                    if right_exts:  edges_checked.append(('derecho',   max(right_exts)))
-                    if bottom_exts: edges_checked.append(('inferior',  max(bottom_exts)))
-
-                    # 1. Structural check: does PDF define BleedBox and TrimBox?
-                    if has_explicit_trim and not has_explicit_bleedbox:
-                        pages_failing_bleed += 1
-                        min_detected_bleed = min(min_detected_bleed, 0.0)
+                if requires_bleed:
+                    if not _page_has_crop_marks(
+                        page,
+                        page_raw_boxes[p_idx],
+                        cached_drawings=page_drawings if not page.rotation else None,
+                    ):
+                        pages_missing_marks += 1
                         findings.append({
                             "page": p_idx + 1,
-                            "rule_id": "BLEED_GEOMETRY_3MM",
+                            "rule_id": "PRINTER_MARKS_MISSING",
                             "severity": "ERROR",
                             "category": "Geometría",
-                            "title": f"Sangrado insuficiente en pág {p_idx+1} (0.0 mm)",
-                            "message": f"La página {p_idx+1} contiene elementos al corte y marcas de corte, pero el PDF carece de BleedBox (0.0 mm configurados, se requieren 3.0 mm)."
+                            "title": f"Faltan pautas de corte en pág {p_idx+1}",
+                            "message": f"La página {p_idx+1} no incluye pautas/marcas de corte exteriores al TrimBox. En perfiles de impresión ({profile_id}) son obligatorias para guillotina y registro."
                         })
-                    elif not has_explicit_trim:
-                        pages_failing_bleed += 1
-                        min_detected_bleed = min(min_detected_bleed, 0.0)
-                        findings.append({
-                            "page": p_idx + 1,
-                            "rule_id": "BLEED_GEOMETRY_3MM",
-                            "severity": "ERROR",
-                            "category": "Geometría",
-                            "title": f"Sangrado insuficiente en pág {p_idx+1} (0.0 mm)",
-                            "message": f"La página {p_idx+1} contiene elementos al corte pero el documento no define TrimBox ni sangrado exterior de 3.0 mm."
-                        })
-                    else:
-                        # 2. Per-edge content artwork check
-                        failing_edges = []
-                        page_eff_bleed = box_bleed_mm
-                        bleed_thresh = max(0.5, min_bleed_req_mm - 0.5)
-                        for edge_name, max_ext in edges_checked:
-                            eff = round(max(0.0, max_ext), 1)
-                            page_eff_bleed = min(page_eff_bleed, eff)
-                            if eff < bleed_thresh:
-                                failing_edges.append((edge_name, eff))
 
-                        min_detected_bleed = min(min_detected_bleed, page_eff_bleed)
+                    if page_needs_bleed:
+                        has_any_bleed_req = True
+                        pages_requiring_bleed += 1
 
-                        if failing_edges:
+                        # Check each edge of TrimBox where elements reach
+                        left_exts = [e["exts"]["left"] for e in edge_elements if e["exts"]["left"] is not None]
+                        top_exts = [e["exts"]["top"] for e in edge_elements if e["exts"]["top"] is not None]
+                        right_exts = [e["exts"]["right"] for e in edge_elements if e["exts"]["right"] is not None]
+                        bottom_exts = [e["exts"]["bottom"] for e in edge_elements if e["exts"]["bottom"] is not None]
+
+                        edges_checked = []
+                        if left_exts:   edges_checked.append(('izquierdo', max(left_exts)))
+                        if top_exts:    edges_checked.append(('superior',  max(top_exts)))
+                        if right_exts:  edges_checked.append(('derecho',   max(right_exts)))
+                        if bottom_exts: edges_checked.append(('inferior',  max(bottom_exts)))
+
+                        # 1. Structural check: does PDF define BleedBox and TrimBox?
+                        if has_explicit_trim and not has_explicit_bleedbox:
                             pages_failing_bleed += 1
-                            desc = ', '.join([f'{name} ({ext} mm)' for name, ext in failing_edges])
+                            min_detected_bleed = min(min_detected_bleed, 0.0)
                             findings.append({
                                 "page": p_idx + 1,
                                 "rule_id": "BLEED_GEOMETRY_3MM",
                                 "severity": "ERROR",
                                 "category": "Geometría",
-                                "title": f"Sangrado insuficiente en pág {p_idx+1} ({page_eff_bleed} mm en borde {failing_edges[0][0]})",
-                                "message": f"La página {p_idx+1} contiene elementos a ras de corte que no alcanzan los {min_bleed_req_mm:.1f} mm exigidos por el perfil en borde: {desc}."
+                                "title": f"Sangrado insuficiente en pág {p_idx+1} (0.0 mm)",
+                                "message": f"La página {p_idx+1} contiene elementos al corte y marcas de corte, pero el PDF carece de BleedBox (0.0 mm configurados, se requieren 3.0 mm)."
                             })
+                        elif not has_explicit_trim:
+                            pages_failing_bleed += 1
+                            min_detected_bleed = min(min_detected_bleed, 0.0)
+                            findings.append({
+                                "page": p_idx + 1,
+                                "rule_id": "BLEED_GEOMETRY_3MM",
+                                "severity": "ERROR",
+                                "category": "Geometría",
+                                "title": f"Sangrado insuficiente en pág {p_idx+1} (0.0 mm)",
+                                "message": f"La página {p_idx+1} contiene elementos al corte pero el documento no define TrimBox ni sangrado exterior de 3.0 mm."
+                            })
+                        else:
+                            # 2. Per-edge content artwork check
+                            failing_edges = []
+                            page_eff_bleed = box_bleed_mm
+                            bleed_thresh = max(0.5, min_bleed_req_mm - 0.5)
+                            for edge_name, max_ext in edges_checked:
+                                eff = round(max(0.0, max_ext), 1)
+                                page_eff_bleed = min(page_eff_bleed, eff)
+                                if eff < bleed_thresh:
+                                    failing_edges.append((edge_name, eff))
 
-        if requires_bleed:
-            if pages_failing_bleed == 0 and has_any_bleed_req:
-                rules_evaluated["BLEED_GEOMETRY_3MM"] = "PASS"
-            elif not has_any_bleed_req:
-                rules_evaluated["BLEED_GEOMETRY_3MM"] = "NOT_APPLICABLE"
+                            min_detected_bleed = min(min_detected_bleed, page_eff_bleed)
+
+                            if failing_edges:
+                                pages_failing_bleed += 1
+                                desc = ', '.join([f'{name} ({ext} mm)' for name, ext in failing_edges])
+                                findings.append({
+                                    "page": p_idx + 1,
+                                    "rule_id": "BLEED_GEOMETRY_3MM",
+                                    "severity": "ERROR",
+                                    "category": "Geometría",
+                                    "title": f"Sangrado insuficiente en pág {p_idx+1} ({page_eff_bleed} mm en borde {failing_edges[0][0]})",
+                                    "message": f"La página {p_idx+1} contiene elementos a ras de corte que no alcanzan los {min_bleed_req_mm:.1f} mm exigidos por el perfil en borde: {desc}."
+                                })
+
+            if requires_bleed:
+                if pages_failing_bleed == 0 and has_any_bleed_req:
+                    rules_evaluated["BLEED_GEOMETRY_3MM"] = "PASS"
+                elif not has_any_bleed_req:
+                    rules_evaluated["BLEED_GEOMETRY_3MM"] = "NOT_APPLICABLE"
+                else:
+                    rules_evaluated["BLEED_GEOMETRY_3MM"] = "FAIL"
+                rules_evaluated["PRINTER_MARKS_MISSING"] = "PASS" if pages_missing_marks == 0 else "FAIL"
             else:
-                rules_evaluated["BLEED_GEOMETRY_3MM"] = "FAIL"
-            rules_evaluated["PRINTER_MARKS_MISSING"] = "PASS" if pages_missing_marks == 0 else "FAIL"
-        else:
-            rules_evaluated["PRINTER_MARKS_MISSING"] = "NOT_APPLICABLE"
+                rules_evaluated["PRINTER_MARKS_MISSING"] = "NOT_APPLICABLE"
 
-        # Safety Margin to TrimBox cut lines (< 3.0 mm)
-        if requires_bleed or req_family == "CMYK" or min_bleed_req_mm > 0:
-            try:
-                from safety_margin_engine import inspect_safety_margins
-                safety_report = inspect_safety_margins(
-                    pdf_path=pdf_path,
-                    safety_margin_mm=min_bleed_req_mm if min_bleed_req_mm > 0 else 3.0,
-                    critical_threshold_mm=1.5,
-                    binding_mode="auto",
-                )
-                cut_infractions_count = 0
-                for page_data in safety_report.get("pages", []):
-                    p_num = page_data.get("page_number", 1)
-                    # Exclusivamente bordes de corte (no lomo de encuadernación)
-                    cut_issues = [
-                        iss for iss in page_data.get("issues", [])
-                        if not iss.get("is_spine_edge")
-                    ]
-                    cut_infractions_count += len(cut_issues)
-                    for iss in cut_issues[:8]:
-                        dist_val = iss.get("distance_mm", 0.0)
-                        side_name = iss.get("side", "corte")
-                        side_es = {"top": "superior", "bottom": "inferior", "left": "izquierdo", "right": "derecho"}.get(side_name, side_name)
-                        txt_val = iss.get("content", "").strip()
-                        req_m = iss.get("required_mm", 3.0)
+            # Safety Margin to TrimBox cut lines (< 3.0 mm)
+            if requires_bleed or req_family == "CMYK" or min_bleed_req_mm > 0:
+                try:
+                    from safety_margin_engine import inspect_safety_margins
+                    safety_report = inspect_safety_margins(
+                        pdf_path=pdf_path,
+                        safety_margin_mm=min_bleed_req_mm if min_bleed_req_mm > 0 else 3.0,
+                        critical_threshold_mm=1.5,
+                        binding_mode="auto",
+                    )
+                    cut_infractions_count = 0
+                    for page_data in safety_report.get("pages", []):
+                        p_num = page_data.get("page_number", 1)
+                        # Exclusivamente bordes de corte (no lomo de encuadernación)
+                        cut_issues = [
+                            iss for iss in page_data.get("issues", [])
+                            if not iss.get("is_spine_edge")
+                        ]
+                        cut_infractions_count += len(cut_issues)
+                        for iss in cut_issues[:8]:
+                            dist_val = iss.get("distance_mm", 0.0)
+                            side_name = iss.get("side", "corte")
+                            side_es = {"top": "superior", "bottom": "inferior", "left": "izquierdo", "right": "derecho"}.get(side_name, side_name)
+                            txt_val = iss.get("content", "").strip()
+                            req_m = iss.get("required_mm", 3.0)
+                            findings.append({
+                                "page": p_num,
+                                "rule_id": "SAFETY_MARGIN_TRIMBOX",
+                                "severity": "WARNING",
+                                "category": "Geometría",
+                                "title": f"Texto próximo al corte de guillotina (< {req_m:.1f} mm)",
+                                "message": f"Texto '{txt_val}' a solo {dist_val:.1f} mm del borde de corte {side_es} (pág {p_num}). Mínimo recomendado: {req_m:.1f} mm (riesgo de ser guillotinado).",
+                                "bbox": iss.get("unrot_rect_pt") or iss.get("rect_pt"),
+                                "side": side_name,
+                                "distance_mm": dist_val,
+                                "element_content": txt_val,
+                                "required_mm": req_m,
+                            })
+                    rules_evaluated["SAFETY_MARGIN_TRIMBOX"] = "FAIL" if cut_infractions_count > 0 else "PASS"
+                except Exception:
+                    rules_evaluated["SAFETY_MARGIN_TRIMBOX"] = "NOT_VERIFIED"
+
+            # Images & Resolution inspection
+            images_inventory = []
+
+            for p_idx in range(page_count):
+                img_list = raw_page_images[p_idx]
+                total_images += len(img_list)
+
+                for i_idx, img in enumerate(img_list):
+                    xref = img.get("xref", 0)
+                    cs = img.get("colorspace", "Desconocido")
+                    cs_name = str(img.get("cs-name") or cs).strip()
+                    cs_upper = cs_name.upper()
+                    width_px = img.get("width", 0)
+                    height_px = img.get("height", 0)
+                    dpi_x, dpi_y = 0, 0
+                    effective_dpi = 0
+                    placed_w_mm, placed_h_mm = 0.0, 0.0
+                    matrix = fitz.Matrix(img["transform"])
+                    # The transform maps the unit square to the painted image. Its
+                    # axis lengths remain correct after rotation, reflection and shear.
+                    placed_w_pt = math.hypot(matrix.a, matrix.b)
+                    placed_h_pt = math.hypot(matrix.c, matrix.d)
+                    measurable = (all(math.isfinite(v) for v in matrix)
+                                  and placed_w_pt > 0 and placed_h_pt > 0
+                                  and abs(matrix.a * matrix.d - matrix.b * matrix.c) > 1e-12
+                                  and width_px > 0 and height_px > 0)
+                    if measurable:
+                        dpi_x = width_px * 72.0 / placed_w_pt
+                        dpi_y = height_px * 72.0 / placed_h_pt
+                        minimum_dpi = min(dpi_x, dpi_y)
+                        effective_dpi = (math.floor(minimum_dpi + 1e-6) if minimum_dpi >= 1
+                                         else round(minimum_dpi, 3))
+                        placed_w_mm = round(placed_w_pt * 25.4 / 72.0, 1)
+                        placed_h_mm = round(placed_h_pt * 25.4 / 72.0, 1)
+                    # Color check for images (inspect cs-name first so Indexed(2,DeviceRGB)/Indexed(162,DeviceCMYK) are accurate)
+                    is_cmyk = (cs == 4 or "DEVICECMYK" in cs_upper or ("CMYK" in cs_upper and "DEVICERGB" not in cs_upper))
+                    is_rgb = (not is_cmyk) and (cs == 3 or "DEVICERGB" in cs_upper or "RGB" in cs_upper)
+                    is_gray = (not is_cmyk and not is_rgb) and (cs == 1 or "GRAY" in cs_upper or "GRIS" in cs_upper)
+
+                    CS_NAMES = {1: "Escala de grises", 2: "Calcomp", 3: "RGB", 4: "CMYK"}
+                    cs_label = CS_NAMES.get(cs, str(cs)) if isinstance(cs, int) else str(cs)
+                    if is_cmyk:
+                        cs_label = "CMYK"
+                    elif is_rgb:
+                        cs_label = "RGB"
+                    elif is_gray:
+                        cs_label = "Escala de grises"
+
+                    bbox = list(img.get("bbox", ()))
+                    if len(bbox) != 4 or not all(math.isfinite(v) for v in bbox):
+                        bbox = None
+                    image_details = {
+                        "image_index": i_idx + 1,
+                        "effective_dpi": effective_dpi,
+                        "target_dpi": target_dpi,
+                        "colorspace": cs_label,
+                        "width_px": width_px,
+                        "height_px": height_px,
+                        "placed_mm": f"{placed_w_mm} × {placed_h_mm} mm" if placed_w_mm > 0 else "N/D",
+                        "bbox": bbox,
+                        "xref": xref,
+                    }
+                    if not measurable:
                         findings.append({
-                            "page": p_num,
-                            "rule_id": "SAFETY_MARGIN_TRIMBOX",
-                            "severity": "WARNING",
-                            "category": "Geometría",
-                            "title": f"Texto próximo al corte de guillotina (< {req_m:.1f} mm)",
-                            "message": f"Texto '{txt_val}' a solo {dist_val:.1f} mm del borde de corte {side_es} (pág {p_num}). Mínimo recomendado: {req_m:.1f} mm (riesgo de ser guillotinado).",
-                            "bbox": iss.get("unrot_rect_pt") or iss.get("rect_pt"),
-                            "side": side_name,
-                            "distance_mm": dist_val,
-                            "element_content": txt_val,
-                            "required_mm": req_m,
+                            "page": p_idx + 1, "rule_id": "PRINT_IMAGE_EFFECTIVE_PPI",
+                            **image_details,
+                            "severity": "WARNING", "category": "Imágenes",
+                            "title": "Resolución de imagen no verificable",
+                            "message": f"No se pudo medir la colocación {i_idx + 1} de la página {p_idx + 1}. Revísala antes de imprimir."
                         })
-                rules_evaluated["SAFETY_MARGIN_TRIMBOX"] = "FAIL" if cut_infractions_count > 0 else "PASS"
-            except Exception:
-                rules_evaluated["SAFETY_MARGIN_TRIMBOX"] = "NOT_VERIFIED"
 
-        # Images & Resolution inspection
-        images_inventory = []
+                    dpi_desc = f"{effective_dpi} ppp" if effective_dpi > 0 else "Resolución N/D"
 
-        for p_idx in range(page_count):
-            img_list = raw_page_images[p_idx]
-            total_images += len(img_list)
+                    # Check Resolution
+                    if measurable and min(dpi_x, dpi_y) < target_dpi - 1e-6:
+                        low_res_images += 1
+                        findings.append({
+                            "page": p_idx + 1,
+                            "rule_id": "PRINT_IMAGE_EFFECTIVE_PPI",
+                            **image_details,
+                            "severity": "ERROR" if (requires_bleed and effective_dpi < 150) else "WARNING",
+                            "category": "Imágenes",
+                            "title": f"Resolución insuficiente ({effective_dpi} ppp · {cs_label})",
+                            "message": f"Imagen {i_idx+1} en pág {p_idx+1}: espacio {cs_label}, resolución efectiva de {effective_dpi} ppp ({width_px} × {height_px} px, tamaño colocado: {placed_w_mm} × {placed_h_mm} mm). El perfil {profile_id} exige un mínimo de {target_dpi} ppp."
+                        })
 
-            for i_idx, img in enumerate(img_list):
-                xref = img.get("xref", 0)
-                cs = img.get("colorspace", "Desconocido")
-                cs_name = str(img.get("cs-name") or cs).strip()
-                cs_upper = cs_name.upper()
-                width_px = img.get("width", 0)
-                height_px = img.get("height", 0)
-                dpi_x, dpi_y = 0, 0
-                effective_dpi = 0
-                placed_w_mm, placed_h_mm = 0.0, 0.0
-                matrix = fitz.Matrix(img["transform"])
-                # The transform maps the unit square to the painted image. Its
-                # axis lengths remain correct after rotation, reflection and shear.
-                placed_w_pt = math.hypot(matrix.a, matrix.b)
-                placed_h_pt = math.hypot(matrix.c, matrix.d)
-                measurable = (all(math.isfinite(v) for v in matrix)
-                              and placed_w_pt > 0 and placed_h_pt > 0
-                              and abs(matrix.a * matrix.d - matrix.b * matrix.c) > 1e-12
-                              and width_px > 0 and height_px > 0)
-                if measurable:
-                    dpi_x = width_px * 72.0 / placed_w_pt
-                    dpi_y = height_px * 72.0 / placed_h_pt
-                    minimum_dpi = min(dpi_x, dpi_y)
-                    effective_dpi = (math.floor(minimum_dpi + 1e-6) if minimum_dpi >= 1
-                                     else round(minimum_dpi, 3))
-                    placed_w_mm = round(placed_w_pt * 25.4 / 72.0, 1)
-                    placed_h_mm = round(placed_h_pt * 25.4 / 72.0, 1)
-                # Color check for images (inspect cs-name first so Indexed(2,DeviceRGB)/Indexed(162,DeviceCMYK) are accurate)
-                is_cmyk = (cs == 4 or "DEVICECMYK" in cs_upper or ("CMYK" in cs_upper and "DEVICERGB" not in cs_upper))
-                is_rgb = (not is_cmyk) and (cs == 3 or "DEVICERGB" in cs_upper or "RGB" in cs_upper)
-                is_gray = (not is_cmyk and not is_rgb) and (cs == 1 or "GRAY" in cs_upper or "GRIS" in cs_upper)
+                    # Color mode warning for images (e.g. RGB in Offset/Digital, or CMYK in Web/Screen)
+                    if req_family == "CMYK" and not is_cmyk and not is_gray:
+                        non_cmyk_images += 1
+                        findings.append({
+                            "page": p_idx + 1,
+                            "rule_id": "SOURCE_COLOR_DIAGNOSTIC",
+                            **image_details,
+                            "severity": "WARNING",
+                            "category": "Color",
+                            "title": f"Imagen en modo {cs_label} · {dpi_desc} (requiere CMYK)",
+                            "message": f"Imagen {i_idx+1} en pág {p_idx+1}: espacio de color {cs_label}, resolución efectiva {dpi_desc} ({width_px} × {height_px} px, tamaño colocado: {placed_w_mm} × {placed_h_mm} mm). El perfil {profile_id} exige imágenes CMYK. Se admite conversión gestionada pero debe verificarse su apariencia en destino."
+                        })
+                    elif req_family == "RGB" and is_cmyk:
+                        findings.append({
+                            "page": p_idx + 1,
+                            "rule_id": "SOURCE_COLOR_DIAGNOSTIC",
+                            **image_details,
+                            "severity": "WARNING",
+                            "category": "Color",
+                            "title": f"Imagen en modo CMYK · {dpi_desc} (se recomienda sRGB)",
+                            "message": f"Imagen {i_idx+1} en pág {p_idx+1}: espacio de color CMYK. El perfil {profile_id} está optimizado para web y pantallas (sRGB); se recomienda sRGB para evitar colores apagados en navegadores y dispositivos móviles."
+                        })
 
-                CS_NAMES = {1: "Escala de grises", 2: "Calcomp", 3: "RGB", 4: "CMYK"}
-                cs_label = CS_NAMES.get(cs, str(cs)) if isinstance(cs, int) else str(cs)
-                if is_cmyk:
-                    cs_label = "CMYK"
-                elif is_rgb:
-                    cs_label = "RGB"
-                elif is_gray:
-                    cs_label = "Escala de grises"
-
-                bbox = list(img.get("bbox", ()))
-                if len(bbox) != 4 or not all(math.isfinite(v) for v in bbox):
-                    bbox = None
-                image_details = {
-                    "image_index": i_idx + 1,
-                    "effective_dpi": effective_dpi,
-                    "target_dpi": target_dpi,
-                    "colorspace": cs_label,
-                    "width_px": width_px,
-                    "height_px": height_px,
-                    "placed_mm": f"{placed_w_mm} × {placed_h_mm} mm" if placed_w_mm > 0 else "N/D",
-                    "bbox": bbox,
-                    "xref": xref,
-                }
-                if not measurable:
-                    findings.append({
-                        "page": p_idx + 1, "rule_id": "PRINT_IMAGE_EFFECTIVE_PPI",
-                        **image_details,
-                        "severity": "WARNING", "category": "Imágenes",
-                        "title": "Resolución de imagen no verificable",
-                        "message": f"No se pudo medir la colocación {i_idx + 1} de la página {p_idx + 1}. Revísala antes de imprimir."
-                    })
-
-                dpi_desc = f"{effective_dpi} ppp" if effective_dpi > 0 else "Resolución N/D"
-
-                # Check Resolution
-                if measurable and min(dpi_x, dpi_y) < target_dpi - 1e-6:
-                    low_res_images += 1
-                    findings.append({
+                    # Register full image inventory entry
+                    images_inventory.append({
                         "page": p_idx + 1,
-                        "rule_id": "PRINT_IMAGE_EFFECTIVE_PPI",
-                        **image_details,
-                        "severity": "ERROR" if (requires_bleed and effective_dpi < 150) else "WARNING",
-                        "category": "Imágenes",
-                        "title": f"Resolución insuficiente ({effective_dpi} ppp · {cs_label})",
-                        "message": f"Imagen {i_idx+1} en pág {p_idx+1}: espacio {cs_label}, resolución efectiva de {effective_dpi} ppp ({width_px} × {height_px} px, tamaño colocado: {placed_w_mm} × {placed_h_mm} mm). El perfil {profile_id} exige un mínimo de {target_dpi} ppp."
+                        "index": i_idx + 1,
+                        "xref": xref,
+                        "colorspace": cs_label,
+                        "effective_dpi": effective_dpi,
+                        "dpi_x": round(dpi_x, 1),
+                        "dpi_y": round(dpi_y, 1),
+                        "transform": list(matrix),
+                        "bbox": bbox,
+                        "width_px": width_px,
+                        "height_px": height_px,
+                        "placed_mm": f"{placed_w_mm} × {placed_h_mm} mm" if placed_w_mm > 0 else "N/D",
+                        "is_cmyk": is_cmyk,
+                        "is_rgb": is_rgb,
+                        "is_gray": is_gray
                     })
 
-                # Color mode warning for images (e.g. RGB in Offset/Digital, or CMYK in Web/Screen)
-                if req_family == "CMYK" and not is_cmyk and not is_gray:
-                    non_cmyk_images += 1
-                    findings.append({
-                        "page": p_idx + 1,
-                        "rule_id": "SOURCE_COLOR_DIAGNOSTIC",
-                        **image_details,
-                        "severity": "WARNING",
-                        "category": "Color",
-                        "title": f"Imagen en modo {cs_label} · {dpi_desc} (requiere CMYK)",
-                        "message": f"Imagen {i_idx+1} en pág {p_idx+1}: espacio de color {cs_label}, resolución efectiva {dpi_desc} ({width_px} × {height_px} px, tamaño colocado: {placed_w_mm} × {placed_h_mm} mm). El perfil {profile_id} exige imágenes CMYK. Se admite conversión gestionada pero debe verificarse su apariencia en destino."
-                    })
-                elif req_family == "RGB" and is_cmyk:
-                    findings.append({
-                        "page": p_idx + 1,
-                        "rule_id": "SOURCE_COLOR_DIAGNOSTIC",
-                        **image_details,
-                        "severity": "WARNING",
-                        "category": "Color",
-                        "title": f"Imagen en modo CMYK · {dpi_desc} (se recomienda sRGB)",
-                        "message": f"Imagen {i_idx+1} en pág {p_idx+1}: espacio de color CMYK. El perfil {profile_id} está optimizado para web y pantallas (sRGB); se recomienda sRGB para evitar colores apagados en navegadores y dispositivos móviles."
-                    })
+            # Font Embedding Inspection
+            fonts_found = []
+            for p_idx in range(page_count):
+                page = doc[p_idx]
+                for f in page.get_fonts():
+                    font_name = f[3]
+                    is_embedded = (f[1] not in ("", "n/a", None))
+                    fonts_found.append({"name": font_name, "embedded": is_embedded, "page": p_idx + 1})
+                    if require_fonts_embedded and not is_embedded:
+                        findings.append({
+                            "page": p_idx + 1,
+                            "rule_id": "USED_FONTS_EMBEDDED",
+                            "severity": "ERROR",
+                            "category": "Tipografías",
+                            "title": f"Fuente no incrustada: {font_name}",
+                            "message": f"La fuente '{font_name}' no está incrustada en el PDF. Puede sustituirse o corromperse al imprimir."
+                        })
 
-                # Register full image inventory entry
-                images_inventory.append({
-                    "page": p_idx + 1,
-                    "index": i_idx + 1,
-                    "xref": xref,
-                    "colorspace": cs_label,
-                    "effective_dpi": effective_dpi,
-                    "dpi_x": round(dpi_x, 1),
-                    "dpi_y": round(dpi_y, 1),
-                    "transform": list(matrix),
-                    "bbox": bbox,
-                    "width_px": width_px,
-                    "height_px": height_px,
-                    "placed_mm": f"{placed_w_mm} × {placed_h_mm} mm" if placed_w_mm > 0 else "N/D",
-                    "is_cmyk": is_cmyk,
-                    "is_rgb": is_rgb,
-                    "is_gray": is_gray
-                })
-
-        # Font Embedding Inspection
-        fonts_found = []
-        for p_idx in range(page_count):
-            page = doc[p_idx]
-            for f in page.get_fonts():
-                font_name = f[3]
-                is_embedded = (f[1] not in ("", "n/a", None))
-                fonts_found.append({"name": font_name, "embedded": is_embedded, "page": p_idx + 1})
-                if require_fonts_embedded and not is_embedded:
-                    findings.append({
-                        "page": p_idx + 1,
-                        "rule_id": "USED_FONTS_EMBEDDED",
-                        "severity": "ERROR",
-                        "category": "Tipografías",
-                        "title": f"Fuente no incrustada: {font_name}",
-                        "message": f"La fuente '{font_name}' no está incrustada en el PDF. Puede sustituirse o corromperse al imprimir."
-                    })
-
-        # Run Spellchecker and release MuPDF document before opening pikepdf / measuring TAC
-        spell_suggestions = self.spellchecker.check_pdf_text(doc)
-        doc.close()
+            # Run Spellchecker and release MuPDF document before opening pikepdf / measuring TAC
+            spell_suggestions = self.spellchecker.check_pdf_text(doc)
+        finally:
+            doc.close()
         release_pdf_memory()
 
         # OutputIntent & Document Color
