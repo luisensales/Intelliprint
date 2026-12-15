@@ -7,12 +7,14 @@ SQLite when running locally or inside isolated unit tests.
 
 from __future__ import annotations
 
+import atexit
 from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import sqlite3
 import sys
+import threading
 import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -24,6 +26,13 @@ except ImportError:  # pragma: no cover
     psycopg = None
     dict_row = None
     PSYCOPG_AVAILABLE = False
+
+try:
+    from psycopg_pool import ConnectionPool
+    PSYCOPG_POOL_AVAILABLE = True
+except ImportError:  # pragma: no cover
+    ConnectionPool = None
+    PSYCOPG_POOL_AVAILABLE = False
 
 
 _PROJECT_ROOT = Path(__file__).resolve().parent
@@ -88,6 +97,7 @@ def get_db_status(db_path: Optional[Path] = None) -> Dict[str, Any]:
         "provider": provider,
         "persistent": pg,
         "psycopg_installed": PSYCOPG_AVAILABLE,
+        "pool_enabled": bool(pg and PSYCOPG_POOL_AVAILABLE),
     }
 
 
@@ -148,9 +158,10 @@ class _CursorAdapter:
 class DBConnection:
     """Unified connection wrapper over psycopg (Postgres) and sqlite3."""
 
-    def __init__(self, raw_conn: Any, postgres: bool):
+    def __init__(self, raw_conn: Any, postgres: bool, *, pooled: bool = False):
         self._conn = raw_conn
         self.postgres = postgres
+        self._pooled = pooled
 
     def execute(self, sql: str, params: Sequence[Any] = ()) -> _CursorAdapter:
         translated = _translate_sql(sql, self.postgres)
@@ -176,17 +187,91 @@ class DBConnection:
         self._conn.rollback()
 
     def close(self) -> None:
-        self._conn.close()
+        if not self._pooled:
+            self._conn.close()
+
+
+_PG_POOL_LOCK = threading.Lock()
+_PG_POOLS: Dict[str, Any] = {}
+
+
+def _pool_int_setting(env_name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        raw = int(os.environ.get(env_name, "").strip() or default)
+    except (TypeError, ValueError):
+        raw = default
+    return max(minimum, min(maximum, raw))
+
+
+def get_postgres_pool(url: Optional[str] = None) -> Any:
+    """Return a cached thread-safe psycopg_pool.ConnectionPool for the given PostgreSQL DSN."""
+    if not PSYCOPG_POOL_AVAILABLE or ConnectionPool is None:
+        raise RuntimeError("psycopg_pool no está disponible.")
+    dsn = (url if url is not None else get_database_url()).strip()
+    if not dsn:
+        raise RuntimeError("DATABASE_URL no está configurado.")
+    with _PG_POOL_LOCK:
+        pool = _PG_POOLS.get(dsn)
+        if pool is not None and not getattr(pool, "closed", False):
+            return pool
+        min_size = _pool_int_setting("INTELLIPRINT_PG_POOL_MIN", 1, 0, 20)
+        max_size = _pool_int_setting("INTELLIPRINT_PG_POOL_MAX", 10, max(1, min_size), 50)
+        pool = ConnectionPool(
+            conninfo=dsn,
+            kwargs={"row_factory": dict_row, "connect_timeout": 15},
+            min_size=min_size,
+            max_size=max_size,
+            open=True,
+            check=getattr(ConnectionPool, "check_connection", None),
+            timeout=15.0,
+            max_idle=300.0,
+            max_lifetime=1800.0,
+        )
+        _PG_POOLS[dsn] = pool
+        return pool
+
+
+def close_postgres_pools(url: Optional[str] = None) -> None:
+    """Close one or all cached PostgreSQL connection pools cleanly."""
+    with _PG_POOL_LOCK:
+        if url is not None:
+            pool = _PG_POOLS.pop(url.strip(), None)
+            pools = [pool] if pool is not None else []
+        else:
+            pools = list(_PG_POOLS.values())
+            _PG_POOLS.clear()
+    for pool in pools:
+        try:
+            pool.close()
+        except Exception:
+            pass
+
+
+atexit.register(close_postgres_pools)
 
 
 @contextmanager
 def get_connection(db_path: Optional[Path] = None):
-    """Context manager yielding a unified DBConnection for Postgres or SQLite."""
+    """Context manager yielding a unified DBConnection for Postgres (pooled) or SQLite."""
     use_pg = is_postgres_configured(db_path)
     if use_pg:
         url = get_database_url()
+        if PSYCOPG_POOL_AVAILABLE and ConnectionPool is not None:
+            pool = get_postgres_pool(url)
+            with pool.connection() as raw:
+                conn = DBConnection(raw, postgres=True, pooled=True)
+                try:
+                    yield conn
+                except Exception:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+                    raise
+            return
+
         raw = psycopg.connect(url, row_factory=dict_row, connect_timeout=15)
-        conn = DBConnection(raw, postgres=True)
+        conn = DBConnection(raw, postgres=True, pooled=False)
     else:
         target = Path(db_path) if db_path is not None else DEFAULT_DB_PATH
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -194,7 +279,7 @@ def get_connection(db_path: Optional[Path] = None):
         raw.row_factory = sqlite3.Row
         raw.execute("PRAGMA journal_mode = WAL")
         raw.execute("PRAGMA foreign_keys = ON")
-        conn = DBConnection(raw, postgres=False)
+        conn = DBConnection(raw, postgres=False, pooled=False)
     try:
         yield conn
     except Exception:

@@ -1,13 +1,14 @@
 """Tests for Neon/SQLite dual DB adapter, individual email registration, single session and FP Classroom Panel."""
 
 import ast
+from contextlib import contextmanager
 import inspect
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -63,6 +64,75 @@ class FPClassroomAndRegistrationTests(unittest.TestCase):
             status = db_store.get_db_status(self.test_db)
             self.assertEqual(status["backend"], "sqlite")
             self.assertFalse(status["persistent"])
+            self.assertFalse(status["pool_enabled"])
+
+    def test_postgres_connection_pool_reuses_connections_and_handles_close(self):
+        created_pools = []
+        raw_conn = MagicMock()
+        raw_conn.execute.return_value = MagicMock(fetchall=lambda: [], fetchone=lambda: {"ok": 1}, rowcount=1, lastrowid=None)
+
+        class FakePool:
+            check_connection = object()
+
+            def __init__(self, conninfo, **kwargs):
+                self.conninfo = conninfo
+                self.kwargs = kwargs
+                self.closed = False
+                self.checkouts = 0
+                created_pools.append(self)
+
+            @contextmanager
+            def connection(self):
+                self.checkouts += 1
+                yield raw_conn
+
+            def close(self):
+                self.closed = True
+
+        dsn = "postgresql://user:pass@ep-demo-pooler.neon.tech/db?sslmode=require"
+        try:
+            with patch.dict(os.environ, {"DATABASE_URL": dsn}, clear=False), \
+                 patch.object(db_store, "PSYCOPG_AVAILABLE", True), \
+                 patch.object(db_store, "PSYCOPG_POOL_AVAILABLE", True), \
+                 patch.object(db_store, "ConnectionPool", FakePool):
+                status = db_store.get_db_status()
+                self.assertEqual(status["backend"], "postgresql")
+                self.assertEqual(status["provider"], "neon_postgresql")
+                self.assertTrue(status["pool_enabled"])
+
+                with db_store.get_connection() as conn1:
+                    self.assertTrue(conn1.postgres)
+                    row = conn1.execute("SELECT ? AS ok", (1,)).fetchone()
+                    self.assertEqual(row["ok"], 1)
+                    conn1.close()  # No debe cerrar el socket TLS del pool
+
+                with db_store.get_connection() as conn2:
+                    conn2.execute("SELECT 1")
+
+                self.assertEqual(len(created_pools), 1)
+                self.assertEqual(created_pools[0].checkouts, 2)
+                self.assertEqual(created_pools[0].kwargs.get("min_size"), 1)
+                self.assertEqual(created_pools[0].kwargs.get("max_size"), 10)
+                self.assertIs(created_pools[0].kwargs.get("check"), FakePool.check_connection)
+                raw_conn.close.assert_not_called()
+
+                db_store.close_postgres_pools(dsn)
+                self.assertTrue(created_pools[0].closed)
+        finally:
+            db_store.close_postgres_pools()
+
+    def test_postgres_falls_back_to_direct_connect_without_psycopg_pool(self):
+        direct_conn = MagicMock()
+        direct_conn.execute.return_value = MagicMock(fetchall=lambda: [], fetchone=lambda: None, rowcount=0, lastrowid=None)
+        dsn = "postgresql://user:pass@localhost/db"
+        with patch.dict(os.environ, {"DATABASE_URL": dsn}, clear=False), \
+             patch.object(db_store, "PSYCOPG_AVAILABLE", True), \
+             patch.object(db_store, "PSYCOPG_POOL_AVAILABLE", False), \
+             patch.object(db_store.psycopg, "connect", return_value=direct_conn) as mock_connect:
+            with db_store.get_connection() as conn:
+                conn.execute("SELECT 1")
+            mock_connect.assert_called_once()
+            direct_conn.close.assert_called_once()
 
     def test_forensic_comparison_recognizes_app_flags_and_production_validation(self):
         comp = fp_classroom.build_submission_comparison({
