@@ -950,6 +950,26 @@ class DeepRegressionTests(unittest.TestCase):
         with pymupdf.open(pdf_path) as doc:
             self.assertEqual(version_history._page_trim_mm(doc[0]), [55.0, 50.0])
 
+    def test_manual_trim_and_bleed_box_editor(self):
+        import geometry_fixer
+
+        mm = 72.0 / 25.4
+        src = self.root / 'box_src.pdf'
+        out = self.root / 'box_out.pdf'
+        with pymupdf.open() as doc:
+            pg = doc.new_page(width=74 * mm, height=73 * mm)
+            pg.set_trimbox(pymupdf.Rect(9.5 * mm, 11.5 * mm, 64.5 * mm, 61.5 * mm))
+            doc.save(src)
+
+        info_before = geometry_fixer.get_pdf_boxes_info(str(src))
+        self.assertEqual(info_before['trim_mm'], [55.0, 50.0])
+
+        geometry_fixer.set_custom_pdf_boxes(str(src), str(out), trim_width_mm=50.0, trim_height_mm=45.0, bleed_mm=3.0)
+        info_after = geometry_fixer.get_pdf_boxes_info(str(out))
+        self.assertEqual(info_after['trim_mm'], [50.0, 45.0])
+        self.assertEqual(info_after['bleed_mm'], [56.0, 51.0])
+        self.assertEqual(info_after['suggested_bleed_mm'], 3.0)
+
 
 if __name__ == '__main__':
     unittest.main()

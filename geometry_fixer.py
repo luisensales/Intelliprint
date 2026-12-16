@@ -177,3 +177,97 @@ def fix_pdf_boxes_and_bleed(
         "details": pages_detail
     }
 
+
+def get_pdf_boxes_info(pdf_path: str) -> Dict[str, Any]:
+    """Return page 1 MediaBox, TrimBox, and BleedBox dimensions in mm."""
+    with pikepdf.open(pdf_path) as pdf:
+        if not pdf.pages:
+            raise ValueError("El PDF no contiene páginas.")
+        page = pdf.pages[0]
+        unit = float(page.get("/UserUnit", 1.0) or 1.0)
+        if not math.isfinite(unit) or unit <= 0:
+            unit = 1.0
+        mbox = [float(x) for x in page.mediabox]
+        tbox = [float(x) for x in page.TrimBox] if "/TrimBox" in page else list(mbox)
+        bbox = [float(x) for x in page.BleedBox] if "/BleedBox" in page else list(tbox)
+        bleed_l = max(0.0, pt_to_mm((tbox[0] - bbox[0]) * unit))
+        bleed_b = max(0.0, pt_to_mm((tbox[1] - bbox[1]) * unit))
+        bleed_r = max(0.0, pt_to_mm((bbox[2] - tbox[2]) * unit))
+        bleed_t = max(0.0, pt_to_mm((bbox[3] - tbox[3]) * unit))
+        return {
+            "pages": len(pdf.pages),
+            "media_mm": [round(pt_to_mm((mbox[2] - mbox[0]) * unit), 1), round(pt_to_mm((mbox[3] - mbox[1]) * unit), 1)],
+            "trim_mm": [round(pt_to_mm((tbox[2] - tbox[0]) * unit), 1), round(pt_to_mm((tbox[3] - tbox[1]) * unit), 1)],
+            "bleed_mm": [round(pt_to_mm((bbox[2] - bbox[0]) * unit), 1), round(pt_to_mm((bbox[3] - bbox[1]) * unit), 1)],
+            "bleed_margins_mm": [round(bleed_l, 1), round(bleed_t, 1), round(bleed_r, 1), round(bleed_b, 1)],
+            "suggested_bleed_mm": round(min(bleed_l, bleed_b, bleed_r, bleed_t), 1),
+        }
+
+
+def set_custom_pdf_boxes(
+    pdf_path: str,
+    output_path: str,
+    trim_width_mm: float,
+    trim_height_mm: float,
+    bleed_mm: float = 3.0,
+) -> Dict[str, Any]:
+    """Set explicit centered TrimBox (width x height mm) and BleedBox (+bleed_mm) on all pages."""
+    if not (math.isfinite(trim_width_mm) and math.isfinite(trim_height_mm) and math.isfinite(bleed_mm)):
+        raise ValueError("Las dimensiones deben ser números válidos.")
+    if not (10.0 <= trim_width_mm <= 2000.0 and 10.0 <= trim_height_mm <= 2000.0):
+        raise ValueError("El corte (TrimBox) debe estar entre 10 y 2000 mm.")
+    if not (0.0 <= bleed_mm <= 50.0):
+        raise ValueError("El sangrado debe estar entre 0 y 50 mm.")
+
+    pages_detail = []
+    with atomic_output(output_path) as temporary:
+        with pikepdf.open(pdf_path) as pdf:
+            for idx, page in enumerate(pdf.pages, 1):
+                unit = float(page.get("/UserUnit", 1.0) or 1.0)
+                if not math.isfinite(unit) or unit <= 0:
+                    unit = 1.0
+                mbox = [float(x) for x in page.mediabox]
+                ref_box = [float(x) for x in page.TrimBox] if "/TrimBox" in page else list(mbox)
+                cx = (ref_box[0] + ref_box[2]) / 2.0
+                cy = (ref_box[1] + ref_box[3]) / 2.0
+                half_w = mm_to_pt(trim_width_mm) / unit / 2.0
+                half_h = mm_to_pt(trim_height_mm) / unit / 2.0
+                bleed_pt = mm_to_pt(bleed_mm) / unit
+
+                tbox = [cx - half_w, cy - half_h, cx + half_w, cy + half_h]
+                bbox = [tbox[0] - bleed_pt, tbox[1] - bleed_pt, tbox[2] + bleed_pt, tbox[3] + bleed_pt]
+                new_mbox = [
+                    min(mbox[0], bbox[0]),
+                    min(mbox[1], bbox[1]),
+                    max(mbox[2], bbox[2]),
+                    max(mbox[3], bbox[3]),
+                ]
+                page.TrimBox = tbox
+                page.BleedBox = bbox
+                page.MediaBox = new_mbox
+                if "/CropBox" in page:
+                    cbox = [float(x) for x in page.CropBox]
+                    page.CropBox = [
+                        min(cbox[0], bbox[0]),
+                        min(cbox[1], bbox[1]),
+                        max(cbox[2], bbox[2]),
+                        max(cbox[3], bbox[3]),
+                    ]
+                pages_detail.append({
+                    "page": idx,
+                    "trim_box": [round(float(x), 2) for x in page.TrimBox],
+                    "bleed_box": [round(float(x), 2) for x in page.BleedBox],
+                    "media_box": [round(float(x), 2) for x in page.MediaBox],
+                })
+            pdf.save(temporary)
+
+    return {
+        "success": True,
+        "status": "success",
+        "pages_modified": len(pages_detail),
+        "trim_width_mm": trim_width_mm,
+        "trim_height_mm": trim_height_mm,
+        "bleed_mm": bleed_mm,
+        "details": pages_detail,
+    }
+

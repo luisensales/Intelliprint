@@ -44,7 +44,7 @@ from separations_viewer import render_page_separation, render_page_separation_wi
 from overprint_fixer import apply_overprint_to_dark_text, apply_overprint_to_technical_inks, fix_white_overprint, fix_rich_black_small_text
 from spot_converter import convert_spot_colors_to_cmyk
 from hairline_fixer import fix_hairlines
-from geometry_fixer import fix_pdf_boxes_and_bleed
+from geometry_fixer import fix_pdf_boxes_and_bleed, get_pdf_boxes_info, set_custom_pdf_boxes
 from font_vectorizer import outline_fonts_in_pdf
 from mirror_bleed_generator import generate_mirror_bleed
 from printer_marks_generator import add_printer_marks_to_pdf
@@ -3371,6 +3371,79 @@ def download_bleed_pdf(job_id: str):
         media_type="application/pdf",
         filename=sanitize_download_filename(f"IntelliPrint_{clean_name}_Bleed_OK.pdf", "IntelliPrint_Bleed_OK.pdf")
     )
+
+
+@app.get("/api/pdf-boxes/{job_id}")
+def get_pdf_boxes_endpoint(job_id: str):
+    """Devuelve las dimensiones actuales de MediaBox, TrimBox y BleedBox en milímetros."""
+    safe_id = safe_job_id(job_id)
+    job_json_path = get_job_json_path(safe_id)
+    if not job_json_path.exists():
+        raise HTTPException(status_code=404, detail="Trabajo no encontrado.")
+    with open(job_json_path, "r", encoding="utf-8") as f:
+        job_data = json.load(f)
+    source_pdf = get_latest_cumulative_pdf(job_data.get("job_meta", {}))
+    if not source_pdf or not Path(source_pdf).exists():
+        raise HTTPException(status_code=404, detail="PDF del trabajo no encontrado.")
+    try:
+        info = get_pdf_boxes_info(source_pdf)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"status": "success", "job_id": safe_id, **info}
+
+
+@app.post("/api/edit-pdf-boxes/{job_id}")
+async def edit_pdf_boxes_endpoint(request: Request, job_id: str):
+    """Edita manualmente TrimBox (ancho x alto mm) y BleedBox (+mm) desde la UI."""
+    _require_optional_permission(request, "apply_fixes")
+    payload = await request.json()
+    try:
+        trim_w = float(payload.get("trim_width_mm"))
+        trim_h = float(payload.get("trim_height_mm"))
+        bleed_mm = float(payload.get("bleed_mm", 3.0))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Dimensiones no válidas.") from exc
+
+    safe_id = safe_job_id(job_id)
+    job_json_path = get_job_json_path(safe_id)
+    if not job_json_path.exists():
+        raise HTTPException(status_code=404, detail="Trabajo no encontrado.")
+
+    with open(job_json_path, "r", encoding="utf-8") as f:
+        job_data = json.load(f)
+
+    job_meta = job_data.get("job_meta", {})
+    source_pdf = get_latest_cumulative_pdf(job_meta)
+    if not source_pdf or not Path(source_pdf).exists():
+        raise HTTPException(status_code=400, detail="PDF de origen no encontrado en el servidor.")
+
+    output_path = JOBS_DIR / f"{safe_id}_bleed_fixed.pdf"
+    try:
+        result = set_custom_pdf_boxes(source_pdf, str(output_path), trim_w, trim_h, bleed_mm)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    job_meta["has_bleed_fixed"] = True
+    job_meta["bleed_fixed_pdf_path"] = str(output_path)
+    register_cumulative_fix(job_data, output_path, "custom_boxes")
+    refresh_job_analysis(job_data, get_latest_cumulative_pdf(job_meta))
+
+    cert_path = JOBS_DIR / f"{safe_id}_ficha_tecnica.pdf"
+    try:
+        generate_preflight_certificate_pdf(job_data, cert_path)
+    except Exception as e:
+        print(f"[edit-pdf-boxes] Error regenerando certificado: {e}")
+
+    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=output_path, save_cloud=True)
+    return {
+        "status": "success",
+        "job_id": safe_id,
+        "report": job_data,
+        "pages_modified": result.get("pages_modified", 0),
+        "download_url": f"/api/download-bleed/{safe_id}",
+        "findings": job_data.get("findings", []),
+        "triple_result": job_data.get("triple_result", {}),
+    }
 
 
 @app.post("/api/outline-fonts/{job_id}")

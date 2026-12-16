@@ -245,8 +245,8 @@
             <button onclick="openProductionOrderModal()" class="inline-flex items-center gap-1.5 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-xs font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Orden de Producción: Conectar producto, máquina, papel y acabados con preflight e imposición">
               <i class="fa-solid fa-clipboard-list text-amber-400"></i> <span data-i18n="nav.production_order">Orden Producción</span>
             </button>
-            <button onclick="openGwgValidationModal()" class="inline-flex items-center gap-1.5 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-xs font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Certificación GWG / PDF/X: Validación pericial con evidencia técnica e impacto en taller">
-              <i class="fa-solid fa-certificate text-emerald-400"></i> <span data-i18n="nav.gwg">Validación GWG</span>
+            <button onclick="openGwgValidationModal()" class="inline-flex items-center gap-1.5 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-xs font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Certificación ISO / PDF-X: Validación pericial con evidencia técnica e impacto en taller">
+              <i class="fa-solid fa-certificate text-emerald-400"></i> <span data-i18n="nav.gwg">Certificación ISO</span>
             </button>
           </div>
 
@@ -516,6 +516,9 @@
               <button onclick="openSafetyMarginModal()" id="btnOpenSafetyMargin" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition cursor-pointer truncate" title="Inspector de Margen de Seguridad y Lomo / Medianil">
                 <i class="fa-solid fa-ruler-combined text-amber-600 shrink-0"></i> <span class="truncate" data-i18n="block2.safety">Margen & Lomo</span>
               </button>
+              <button onclick="openBoxEditorModal()" id="btnOpenBoxEditor" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition cursor-pointer truncate" title="Editar manualmente TrimBox (corte) y BleedBox (sangrado) en milímetros">
+                <i class="fa-solid fa-crop-simple text-indigo-600 shrink-0"></i> <span class="truncate" data-i18n="block2.boxes">Cajas Trim / Bleed</span>
+              </button>
             </div>
           </div>
 
@@ -528,8 +531,8 @@
               <span class="text-[10px] text-slate-400" data-i18n="block3.tag">Control / FP</span>
             </div>
             <div class="grid grid-cols-2 gap-1.5">
-              <button onclick="openGwgValidationModal()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition cursor-pointer truncate" title="Auditar contra estándar GWG 2015 / ISO PDF/X y descargar certificado oficial de conformidad">
-                <i class="fa-solid fa-certificate text-emerald-600 shrink-0"></i> <span class="truncate" data-i18n="block3.gwg">Validar GWG</span>
+              <button onclick="openGwgValidationModal()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition cursor-pointer truncate" title="Auditar contra estándar ISO PDF/X / GWG y descargar certificado oficial de conformidad">
+                <i class="fa-solid fa-certificate text-emerald-600 shrink-0"></i> <span class="truncate" data-i18n="block3.gwg">Certificar ISO / PDF-X</span>
               </button>
               <button onclick="openClientApprovalModal()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition cursor-pointer truncate" title="Generar enlace seguro para que el cliente revise y dé su visto bueno (OK para plancha)">
                 <i class="fa-solid fa-paper-plane text-sky-600 shrink-0"></i> <span class="truncate" data-i18n="block3.approval">VºBº Cliente</span>
@@ -3378,6 +3381,60 @@
   </div>
 
   <!-- ======================================================================
+       MODAL: EDITOR MANUAL DE CAJAS PDF (TrimBox / BleedBox)
+  ====================================================================== -->
+  <div id="boxEditorModal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="boxEditorModalTitle">
+    <div class="absolute inset-0 bg-slate-950/75 backdrop-blur-sm" onclick="closeBoxEditorModal()"></div>
+    <div class="relative bg-white rounded-2xl shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden">
+      <div class="flex items-center justify-between px-6 py-4 bg-gradient-to-r from-indigo-900 via-slate-900 to-slate-900 text-white">
+        <div class="flex items-center gap-3">
+          <div class="w-8 h-8 rounded-lg bg-indigo-500/20 text-indigo-300 flex items-center justify-center border border-indigo-400/30">
+            <i class="fa-solid fa-crop-simple text-sm"></i>
+          </div>
+          <div>
+            <h3 id="boxEditorModalTitle" class="text-sm font-bold">Editor Manual de Cajas PDF (TrimBox / BleedBox)</h3>
+            <p class="text-[11px] text-slate-300">Define el tamaño final de corte y el sangrado en milímetros sin pasar por Taller en 1 Clic.</p>
+          </div>
+        </div>
+        <button onclick="closeBoxEditorModal()" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center transition text-white/80 hover:text-white cursor-pointer">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="p-6 space-y-4 text-xs">
+        <div id="boxEditorCurrentSummary" class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 font-mono text-[11px]">
+          Cargando dimensiones actuales...
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Ancho Corte (mm)</label>
+            <input type="number" step="0.1" min="10" max="2000" data-id="boxTrimWidthMm" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500">
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Alto Corte (mm)</label>
+            <input type="number" step="0.1" min="10" max="2000" data-id="boxTrimHeightMm" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500">
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Sangrado (mm)</label>
+            <input type="number" step="0.5" min="0" max="50" data-id="boxBleedMm" value="3.0" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500">
+          </div>
+        </div>
+        <p class="text-[11px] text-slate-500 leading-relaxed">
+          Centra el nuevo <strong>TrimBox</strong> respecto al corte actual, ajusta el <strong>BleedBox</strong> al sangrado indicado y expande el lienzo solo si es necesario.
+        </p>
+        <div id="boxEditorStatus" class="hidden text-xs"></div>
+      </div>
+      <div class="flex items-center justify-end gap-2 px-6 py-3 bg-slate-50 border-t border-slate-200">
+        <button onclick="closeBoxEditorModal()" class="px-4 py-2 bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-semibold cursor-pointer">
+          Cancelar
+        </button>
+        <button id="btnApplyBoxEditor" onclick="applyCustomPdfBoxes()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer">
+          Aplicar Cajas Trim / Bleed
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
        MODAL: VALIDACIÓN DE PRODUCCIÓN CON EVIDENCIA (GWG 2015 / ISO 15930)
   ====================================================================== -->
   <div id="gwgValidationModal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-3 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="gwgModalTitle">
@@ -4104,7 +4161,7 @@
         'nav.jobs': 'Trabajos',
         'nav.profiles': 'Perfiles',
         'nav.production_order': 'Orden Producción',
-        'nav.gwg': 'Validación GWG',
+        'nav.gwg': 'Certificación ISO',
         'nav.simulator': 'Simulador FP',
         'nav.teacher_panel': 'Panel Docente',
         'nav.manual': 'Manual (PDF)',
@@ -4139,9 +4196,10 @@
         'block2.tag': 'Inspección',
         'block2.barcodes': 'Códigos & QR',
         'block2.safety': 'Margen & Lomo',
+        'block2.boxes': 'Cajas Trim / Bleed',
         'block3.title': '3. Validación y Entrega',
         'block3.tag': 'Control / FP',
-        'block3.gwg': 'Validar GWG',
+        'block3.gwg': 'Certificar ISO / PDF-X',
         'block3.approval': 'VºBº Cliente',
         'block3.deliver_fp': 'Entregar a FP',
         'block3.hotfolder': 'Hot-Folder',
@@ -4180,7 +4238,7 @@
         'shortcuts.k_manual': 'Abrir Manual Oficial (PDF)',
         'shortcuts.k_fp': 'Abrir Panel Docente / Aula FP',
         'shortcuts.k_help': 'Mostrar / ocultar esta ayuda',
-        'gwg.title': 'Validación de Producción con Evidencia (Ghent PDF Output Suite / PDF/X)',
+        'gwg.title': 'Certificación de Producción ISO / PDF-X (GWG)',
         'gwg.badge': 'Auditoría Pericial ISO',
         'gwg.subtitle': 'Auditoría técnica de conformidad con evidencias exactas por objeto, consecuencias físicas en prensa y dictamen pericial de taller.',
         'gwg.std_label': 'Estándar de Producción:',
@@ -4246,7 +4304,7 @@
         'nav.jobs': 'Lanak',
         'nav.profiles': 'Profilak',
         'nav.production_order': 'Produkzio Agindua',
-        'nav.gwg': 'GWG Balioztatzea',
+        'nav.gwg': 'ISO Ziurtapena',
         'nav.simulator': 'LH Simulagailua',
         'nav.teacher_panel': 'Irakasle Panela',
         'nav.manual': 'Eskuliburua (PDF)',
@@ -4281,9 +4339,10 @@
         'block2.tag': 'Ikuskapena',
         'block2.barcodes': 'Kodeak & QR',
         'block2.safety': 'Marjina & Bizkarra',
+        'block2.boxes': 'Trim / Bleed Kutxak',
         'block3.title': '3. Balioztatzea eta Entrega',
         'block3.tag': 'Kontrola / LH',
-        'block3.gwg': 'Balioztatu GWG',
+        'block3.gwg': 'ISO / PDF-X Ziurtatu',
         'block3.approval': 'Bezeroaren Oniritzia',
         'block3.deliver_fp': 'Bidali LHra',
         'block3.hotfolder': 'Hot-Folder',
@@ -4322,7 +4381,7 @@
         'shortcuts.k_manual': 'Ireki Eskuliburu Ofiziala (PDF)',
         'shortcuts.k_fp': 'Ireki Irakasle Panela / LH Ikasgela',
         'shortcuts.k_help': 'Erakutsi / ezkutatu laguntza hau',
-        'gwg.title': 'Ebidentziazko Produkzio Balioztatzea (Ghent PDF Output Suite / PDF/X)',
+        'gwg.title': 'ISO / PDF-X Produkzio Ziurtapena (GWG)',
         'gwg.badge': 'ISO Ikuskaritza Teknikoa',
         'gwg.subtitle': 'Adostasun-ikuskaritza teknikoa objektu bakoitzeko ebidentzia zehatzekin, prentsako ondorio fisikoekin eta tailerreko txostenarekin.',
         'gwg.std_label': 'Produkzio Estandarra:',
@@ -4388,7 +4447,7 @@
         'nav.jobs': 'Jobs',
         'nav.profiles': 'Profiles',
         'nav.production_order': 'Production Order',
-        'nav.gwg': 'GWG Check',
+        'nav.gwg': 'ISO Certification',
         'nav.simulator': 'VET Simulator',
         'nav.teacher_panel': 'Teacher Panel',
         'nav.manual': 'Manual (PDF)',
@@ -4423,9 +4482,10 @@
         'block2.tag': 'Inspect',
         'block2.barcodes': 'Barcodes & QR',
         'block2.safety': 'Margin & Spine',
+        'block2.boxes': 'Trim / Bleed Boxes',
         'block3.title': '3. Certification & Delivery',
         'block3.tag': 'QC / VET',
-        'block3.gwg': 'GWG Audit',
+        'block3.gwg': 'ISO / PDF-X Audit',
         'block3.approval': 'Client Proof',
         'block3.deliver_fp': 'Submit to VET',
         'block3.hotfolder': 'Hot-Folder',
@@ -4464,7 +4524,7 @@
         'shortcuts.k_manual': 'Open Official Manual (PDF)',
         'shortcuts.k_fp': 'Open Teacher Panel / VET Classroom',
         'shortcuts.k_help': 'Show / hide this reference',
-        'gwg.title': 'Evidence-Based Production Validation (Ghent PDF Output Suite / PDF/X)',
+        'gwg.title': 'ISO / PDF-X Production Certification (GWG)',
         'gwg.badge': 'ISO Forensic Audit',
         'gwg.subtitle': 'Technical compliance audit with per-object measured evidence, physical pressroom impact, and workshop sign-off.',
         'gwg.std_label': 'Production Standard:',
@@ -11300,9 +11360,85 @@
     // VALIDACIÓN DE PRODUCCIÓN CON EVIDENCIA (GWG 2015 / ISO 15930 PDF/X)
     // =========================================================================
 
+    async function openBoxEditorModal() {
+      if (!currentJobId) {
+        alert('Debes subir y analizar un PDF primero.');
+        return;
+      }
+      const modal = document.getElementById('boxEditorModal');
+      const summaryEl = document.getElementById('boxEditorCurrentSummary');
+      const statusEl = document.getElementById('boxEditorStatus');
+      if (statusEl) statusEl.classList.add('hidden');
+      if (modal) modal.classList.remove('hidden');
+      if (summaryEl) summaryEl.textContent = 'Consultando dimensiones actuales del PDF...';
+
+      try {
+        const resp = await fetch(`/api/pdf-boxes/${currentJobId}`);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+        const wEl = document.querySelector('[data-id="boxTrimWidthMm"]');
+        const hEl = document.querySelector('[data-id="boxTrimHeightMm"]');
+        const bEl = document.querySelector('[data-id="boxBleedMm"]');
+        if (wEl && data.trim_mm) wEl.value = data.trim_mm[0];
+        if (hEl && data.trim_mm) hEl.value = data.trim_mm[1];
+        if (bEl && data.suggested_bleed_mm !== undefined) bEl.value = data.suggested_bleed_mm;
+        if (summaryEl) {
+          summaryEl.textContent = `MediaBox: ${data.media_mm?.join(' × ')} mm · TrimBox actual: ${data.trim_mm?.join(' × ')} mm · BleedBox: ${data.bleed_mm?.join(' × ')} mm`;
+        }
+      } catch (err) {
+        if (summaryEl) summaryEl.textContent = `No se pudieron leer las cajas actuales: ${err.message}`;
+      }
+    }
+
+    function closeBoxEditorModal() {
+      const modal = document.getElementById('boxEditorModal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    async function applyCustomPdfBoxes() {
+      if (!currentJobId) return;
+      const wVal = parseFloat(document.querySelector('[data-id="boxTrimWidthMm"]')?.value || '0');
+      const hVal = parseFloat(document.querySelector('[data-id="boxTrimHeightMm"]')?.value || '0');
+      const bVal = parseFloat(document.querySelector('[data-id="boxBleedMm"]')?.value || '3.0');
+      const btn = document.getElementById('btnApplyBoxEditor');
+      const statusEl = document.getElementById('boxEditorStatus');
+      const origHtml = btn ? btn.innerHTML : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Aplicando...';
+      }
+      try {
+        const resp = await fetch(`/api/edit-pdf-boxes/${currentJobId}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ trim_width_mm: wVal, trim_height_mm: hVal, bleed_mm: bVal }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || data.status !== 'success') {
+          throw new Error(data.detail || `HTTP ${resp.status}`);
+        }
+        if (data.report) {
+          currentReport = data.report;
+          renderResults(currentReport);
+        }
+        closeBoxEditorModal();
+        notifyUser(`Cajas actualizadas: Trim ${wVal} × ${hVal} mm (+${bVal} mm sangre).`, 'success');
+      } catch (err) {
+        if (statusEl) {
+          statusEl.classList.remove('hidden');
+          statusEl.innerHTML = `<div class="p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700">${escapeHtml(err.message)}</div>`;
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = origHtml;
+        }
+      }
+    }
+
     function openGwgValidationModal() {
       if (!currentJobId) {
-        alert('Debes subir y analizar un PDF primero antes de certificar contra la norma GWG.');
+        alert('Debes subir y analizar un PDF primero antes de certificar contra la norma ISO / PDF-X.');
         return;
       }
       const modal = document.getElementById('gwgValidationModal');
@@ -12913,6 +13049,7 @@
       if (e.key === 'Escape') {
         const modalClosers = [
           ['shortcutsModal', closeShortcutsModal],
+          ['boxEditorModal', typeof closeBoxEditorModal === 'function' ? closeBoxEditorModal : null],
           ['batchFixModal', closeBatchFixModal],
           ['impositionModal', closeImpositionModal],
           ['barcodeModal', closeBarcodeModal],

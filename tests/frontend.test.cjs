@@ -1429,4 +1429,10 @@ test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-e
       assert.ok(m[1].includes(`'${k}'`), `Missing i18n key '${k}' in '${lang}'`);
     }
   }
+
+  // Section 3 + GWG rename: manual Trim/Bleed box editor modal & clearer ISO / PDF-X labels
+  assert.ok(html.includes('id="boxEditorModal"'));
+  assert.ok(html.includes('data-id="boxTrimWidthMm"'));
+  assert.ok(html.includes('Certificar ISO / PDF-X'));
+  assert.ok(html.includes('Certificación ISO'));
 });
