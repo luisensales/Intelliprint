@@ -234,13 +234,13 @@ class RequestBoundaryTests(unittest.IsolatedAsyncioTestCase):
             self.fail('Overloaded request must not reach the application')
 
         middleware = limits.RequestLimitsMiddleware(unused)
-        for _ in range(5):
+        for _ in range(limits.MAX_ADMITTED_PDF_REQUESTS):
             self.assertTrue(middleware.admitted.acquire(blocking=False))
         messages = []
         await middleware({'type': 'http', 'method': 'GET', 'path': '/api/imposition/preview/test'},
                          unused, self.sender(messages))
         self.assertEqual(messages[0]['status'], 429)
-        for _ in range(5):
+        for _ in range(limits.MAX_ADMITTED_PDF_REQUESTS):
             middleware.admitted.release()
 
     async def test_concurrent_pdf_requests_run_serially_with_a_bounded_queue(self):
@@ -263,15 +263,21 @@ class RequestBoundaryTests(unittest.IsolatedAsyncioTestCase):
                              None, self.sender(messages))
             return messages[0]['status']
 
-        statuses = await asyncio.gather(*(request() for _ in range(9)))
+        # 10 concurrent requests all fit within MAX_ADMITTED_PDF_REQUESTS without HTTP 429
+        ten_statuses = await asyncio.gather(*(request() for _ in range(10)))
+        self.assertEqual(ten_statuses, [200] * 10)
+        self.assertEqual(peak, 1)
+
+        # Exceeding 10 concurrent requests triggers HTTP 429 while preserving serial execution
+        statuses = await asyncio.gather(*(request() for _ in range(limits.MAX_ADMITTED_PDF_REQUESTS + 3)))
         self.assertEqual(peak, 1)
         self.assertIn(429, statuses)
         self.assertTrue(all(s in (200, 429) for s in statuses))
         self.assertTrue(middleware.active.acquire(blocking=False))
         middleware.active.release()
-        for _ in range(5):
+        for _ in range(limits.MAX_ADMITTED_PDF_REQUESTS):
             self.assertTrue(middleware.admitted.acquire(blocking=False))
-        for _ in range(5):
+        for _ in range(limits.MAX_ADMITTED_PDF_REQUESTS):
             middleware.admitted.release()
 
     def test_queue_wait_timeout_is_60_seconds(self):

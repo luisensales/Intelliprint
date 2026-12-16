@@ -42,6 +42,7 @@ MAX_PDF_PAGES = 300
 MAX_IMAGE_PIXELS = 20_000_000
 UPLOAD_TIMEOUT_SEC = 30
 QUEUE_WAIT_TIMEOUT_SEC = 60
+MAX_ADMITTED_PDF_REQUESTS = 10
 MAX_RENDER_PIXELS = 4_000_000
 MAX_RENDER_EDGE = 4096
 MAX_PREVIEW_DPI = 200
@@ -155,15 +156,15 @@ def bounded_render_dpi(rect, dpi):
 class RequestLimitsMiddleware:
     """Bound bodies before multipart parsing; keep expensive requests off a flood queue.
 
-    One PDF request runs at a time, with at most four waiting requests. Status,
-    profile reads remain available while a PDF is being processed.
+    One PDF request runs at a time, with up to nine waiting requests (10 admitted total).
+    Status and profile reads remain available while a PDF is being processed.
     Bodies spool to disk above 1 MiB, including requests without Content-Length.
     """
 
     def __init__(self, app):
         self.app = app
         self.active = PDF_PROCESSING_SLOT
-        self.admitted = threading.BoundedSemaphore(5)
+        self.admitted = threading.BoundedSemaphore(MAX_ADMITTED_PDF_REQUESTS)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
