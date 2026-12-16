@@ -3148,9 +3148,14 @@
 
       <!-- Footer -->
       <div class="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
-        <button onclick="restoreSelectedVersionFromCompare()" id="vcBtnRestoreA" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition flex items-center gap-1.5 cursor-pointer">
-          <i class="fa-solid fa-rotate-left"></i> Restaurar Versión Seleccionada
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="restoreSelectedVersionFromCompare('a')" id="vcBtnRestoreA" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition flex items-center gap-1.5 cursor-pointer">
+            <i class="fa-solid fa-rotate-left"></i> Restaurar Versión A (Base)
+          </button>
+          <button onclick="restoreSelectedVersionFromCompare('b')" id="vcBtnRestoreB" class="px-3.5 py-1.5 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold shadow-xs transition flex items-center gap-1.5 cursor-pointer">
+            <i class="fa-solid fa-rotate-left"></i> Restaurar Versión B (Comparada)
+          </button>
+        </div>
         <button onclick="closeVersionComparisonModal()" class="px-4 py-1.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-semibold transition cursor-pointer">
           Cerrar
         </button>
@@ -5561,7 +5566,7 @@
         renderSpotPlates(spotColors);
       } else if (currentJobId) {
         fetch(`/api/spot-colors/${currentJobId}`)
-          .then(res => res.json())
+          .then(res => res.ok ? res.json().catch(() => ({})) : {})
           .then(resData => {
             renderSpotPlates(resData.spot_colors || []);
           })
@@ -5705,7 +5710,8 @@
           method: 'POST',
           body: formData
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `Error HTTP ${res.status}`);
         const card = document.getElementById(`card_${suggestionId}`);
         if (card) {
           card.classList.add('opacity-40', 'pointer-events-none');
@@ -6936,7 +6942,7 @@
           method: 'POST',
           body: formData
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (currentJobId !== operationJobId || currentReport !== operationReport) return;
 
         if (!res.ok || data.status !== 'success') {
@@ -7033,7 +7039,7 @@
           method: 'POST',
           body: formData
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (currentJobId !== operationJobId || currentReport !== operationReport) return;
 
         if (!res.ok || data.status !== 'success') {
@@ -7161,7 +7167,7 @@
 
       try {
         const res = await fetch(`/api/convert-spots-to-cmyk/${operationJobId}`, { method: 'POST' });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (currentJobId !== operationJobId || currentReport !== operationReport) return;
 
         if (res.ok && data.status === 'success') {
@@ -9041,9 +9047,11 @@
     async function toggleHotfolderDaemon(btn) {
       try {
         const statusResp = await fetch('/api/hotfolder/status');
-        const st = await statusResp.json();
+        if (!statusResp.ok) throw new Error(`HTTP ${statusResp.status}`);
+        const st = await statusResp.json().catch(() => ({}));
         const action = st.running ? 'stop' : 'start';
-        await fetch(`/api/hotfolder/${action}`, { method: 'POST' });
+        const toggleResp = await fetch(`/api/hotfolder/${action}`, { method: 'POST' });
+        if (!toggleResp.ok) throw new Error(`HTTP ${toggleResp.status}`);
         await refreshHotfolderStatus();
       } catch (err) {
         console.error('Error conmutando demonio hotfolder:', err);
@@ -9056,9 +9064,10 @@
       btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Escaneando...';
       try {
         const resp = await fetch('/api/hotfolder/process-now', { method: 'POST' });
-        const data = await resp.json();
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
         await refreshHotfolderStatus();
-        alert(`Escaneo completado: ${data.processed_count} archivo(s) procesados.`);
+        alert(`Escaneo completado: ${data.processed_count || 0} archivo(s) procesados.`);
       } catch (err) {
         console.error('Error forzando escaneo hotfolder:', err);
       } finally {
@@ -9413,7 +9422,8 @@
     async function loadDidacticScenarios() {
       try {
         const res = await fetch('/api/didactic/scenarios');
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
         cachedScenarios = data.scenarios || [];
         const allBtn = document.getElementById('scenCatBtn_all');
         if (allBtn) allBtn.textContent = `Todos (${cachedScenarios.length})`;
@@ -9662,7 +9672,8 @@
       try {
         const topic = document.getElementById('quizTopicSelect')?.value || 'all';
         const res = await fetch(`/api/didactic/quiz/questions?topic=${encodeURIComponent(topic)}`);
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
         cachedQuizQuestions = data.questions || [];
         renderQuizQuestions(cachedQuizQuestions);
         const resultsEl = document.getElementById('quizResultsContainer');
@@ -9727,7 +9738,8 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ answers, topic })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
         lastQuizResult = data;
         renderQuizResults(data);
 
@@ -9920,7 +9932,8 @@
     async function refreshProfileManagerList() {
       try {
         const res = await fetch('/api/profiles');
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
         cachedTargetProfiles = data.profiles || [];
         renderProfileManagerList(cachedTargetProfiles);
 
@@ -10122,7 +10135,8 @@
     async function exportProfilesJson() {
       try {
         const res = await fetch('/api/profiles/export');
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -10148,7 +10162,8 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(jsonPayload)
           });
-          const data = await res.json();
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
           await refreshProfileManagerList();
           await loadTargetProfiles();
           alert(`Importación completada: ${data.imported} nuevos perfiles añadidos.`);
@@ -10751,6 +10766,8 @@
 
       const a = comp.version_a;
       const b = comp.version_b;
+      const trimAStr = a.trim_dimensions_mm ? escapeHtml(a.trim_dimensions_mm.join(' × ')) + ' mm' : (a.dimensions_mm ? escapeHtml(a.dimensions_mm.join(' × ')) + ' mm' : 'N/A');
+      const trimBStr = b.trim_dimensions_mm ? escapeHtml(b.trim_dimensions_mm.join(' × ')) + ' mm' : (b.dimensions_mm ? escapeHtml(b.dimensions_mm.join(' × ')) + ' mm' : 'N/A');
 
       cardA.innerHTML = `
         <div class="flex items-center justify-between border-b border-slate-200 pb-1.5">
@@ -10760,7 +10777,7 @@
         <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-600">
           <div>Páginas: <strong class="text-slate-900 font-mono">${escapeHtml(String(a.page_count ?? 0))}</strong></div>
           <div>Tamaño: <strong class="text-slate-900 font-mono">${Math.round((Number(a.size_bytes) || 0) / 1024)} KiB</strong></div>
-          <div>Corte: <strong class="text-slate-900 font-mono">${a.dimensions_mm ? escapeHtml(a.dimensions_mm.join(' × ')) + ' mm' : 'N/A'}</strong></div>
+          <div>Corte (TrimBox): <strong class="text-slate-900 font-mono">${trimAStr}</strong></div>
           <div class="truncate" title="${escapeHtml(String(a.sha256 ?? ''))}">SHA: <span class="font-mono text-[10px]">${escapeHtml(String(a.sha256 ?? '').substring(0, 10))}...</span></div>
         </div>
       `;
@@ -10773,17 +10790,18 @@
         <div class="grid grid-cols-2 gap-2 text-[11px] text-slate-600">
           <div>Páginas: <strong class="text-slate-900 font-mono">${escapeHtml(String(b.page_count ?? 0))}</strong></div>
           <div>Tamaño: <strong class="text-slate-900 font-mono">${Math.round((Number(b.size_bytes) || 0) / 1024)} KiB (${comp.size_diff_bytes >= 0 ? '+' : ''}${Math.round((Number(comp.size_diff_bytes) || 0) / 1024)} KiB)</strong></div>
-          <div>Corte: <strong class="text-slate-900 font-mono">${b.dimensions_mm ? escapeHtml(b.dimensions_mm.join(' × ')) + ' mm' : 'N/A'}</strong></div>
+          <div>Corte (TrimBox): <strong class="text-slate-900 font-mono">${trimBStr}</strong></div>
           <div class="truncate" title="${escapeHtml(String(b.sha256 ?? ''))}">SHA: <span class="font-mono text-[10px]">${escapeHtml(String(b.sha256 ?? '').substring(0, 10))}...</span></div>
         </div>
       `;
     }
 
-    function restoreSelectedVersionFromCompare() {
-      const selA = document.querySelector('[data-id="vcSelectA"]');
-      if (!selA || !selA.value) return;
+    function restoreSelectedVersionFromCompare(which = 'a') {
+      const selId = which === 'b' ? '[data-id="vcSelectB"]' : '[data-id="vcSelectA"]';
+      const sel = document.querySelector(selId);
+      if (!sel || !sel.value) return;
       closeVersionComparisonModal();
-      restoreVersion(selA.value);
+      restoreVersion(sel.value);
     }
 
     // Atajos de teclado: Ctrl+Z (Undo), Ctrl+Y (Redo) y flechas ←/→ en Separaciones

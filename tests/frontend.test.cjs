@@ -1400,4 +1400,18 @@ test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-e
   cmpCtx.openVersionComparisonModal('v0002', 'v0002');
   assert.equal(selA.value, 'v0001');
   assert.equal(selB.value, 'v0002');
+
+  // Version comparator displays Corte (TrimBox) and clear Restore A / Restore B buttons
+  assert.ok(html.includes('Restaurar Versión A (Base)'));
+  assert.ok(html.includes('Restaurar Versión B (Comparada)'));
+  const rcDoc = fakeDocument();
+  const rcCtx = { document: rcDoc };
+  loadFunctions(rcCtx, ['escapeHtml', 'renderComparisonCards']);
+  rcCtx.renderComparisonCards({
+    size_diff_bytes: 0,
+    version_a: { id: 'v0001', label: 'Orig', page_count: 2, size_bytes: 1024, dimensions_mm: [73.8, 73.0], trim_dimensions_mm: [55.0, 50.0], sha256: 'abc123456789' },
+    version_b: { id: 'v0002', label: 'Fix', page_count: 2, size_bytes: 1024, dimensions_mm: [73.8, 73.0], trim_dimensions_mm: [55.0, 50.0], sha256: 'def123456789' },
+  });
+  assert.ok(rcDoc.getElementById('vcCardA').innerHTML.includes('55 × 50 mm'));
+  assert.ok(rcDoc.getElementById('vcCardB').innerHTML.includes('Corte (TrimBox)'));
 });

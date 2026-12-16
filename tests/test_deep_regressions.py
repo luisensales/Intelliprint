@@ -937,6 +937,19 @@ class DeepRegressionTests(unittest.TestCase):
             self.assertTrue(exp['why'], rule_id)
             self.assertTrue(exp['solution'], rule_id)
 
+    def test_version_history_reports_real_trim_dimensions_mm(self):
+        import version_history
+
+        mm = 72.0 / 25.4
+        pdf_path = self.root / 'trim_with_marks.pdf'
+        with pymupdf.open() as doc:
+            pg = doc.new_page(width=74 * mm, height=73 * mm)
+            pg.set_trimbox(pymupdf.Rect(9.5 * mm, 11.5 * mm, 64.5 * mm, 61.5 * mm))
+            doc.save(pdf_path)
+
+        with pymupdf.open(pdf_path) as doc:
+            self.assertEqual(version_history._page_trim_mm(doc[0]), [55.0, 50.0])
+
 
 if __name__ == '__main__':
     unittest.main()

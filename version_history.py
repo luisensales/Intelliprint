@@ -263,6 +263,30 @@ def public_history(job_data, jobs_dir):
     }
 
 
+def _page_trim_mm(page):
+    """Return [width_mm, height_mm] of the visual TrimBox (accounting for UserUnit and rotation)."""
+    if page is None:
+        return None
+    trim = page.trimbox if (page.trimbox.width > 0 and page.trimbox.height > 0) else page.mediabox
+    crop = page.cropbox if (page.cropbox.width > 0 and page.cropbox.height > 0) else page.mediabox
+    unit = 1.0
+    try:
+        if page.parent is not None:
+            k_type, k_val = page.parent.xref_get_key(page.xref, "UserUnit")
+            if k_type in ("real", "int"):
+                val = float(k_val)
+                if val > 0:
+                    unit = val
+    except Exception:
+        pass
+    w_pt, h_pt = trim.width * unit, trim.height * unit
+    if (page.rotation or 0) % 180 == 90:
+        w_pt, h_pt = h_pt, w_pt
+    if w_pt <= 0 or h_pt <= 0:
+        w_pt, h_pt = page.rect.width, page.rect.height
+    return [round(w_pt * 25.4 / 72.0, 1), round(h_pt * 25.4 / 72.0, 1)]
+
+
 def compare_versions(job_data, jobs_dir, version_id_a, version_id_b, page_num=1):
     """Compara metadatos, páginas y dimensiones de dos versiones del historial."""
     history = _history(job_data)
@@ -282,6 +306,8 @@ def compare_versions(job_data, jobs_dir, version_id_a, version_id_b, page_num=1)
 
         dim_a = [round(p_a.rect.width * 25.4 / 72.0, 1), round(p_a.rect.height * 25.4 / 72.0, 1)] if p_a else None
         dim_b = [round(p_b.rect.width * 25.4 / 72.0, 1), round(p_b.rect.height * 25.4 / 72.0, 1)] if p_b else None
+        trim_a = _page_trim_mm(p_a)
+        trim_b = _page_trim_mm(p_b)
 
     identical_bytes = (entry_a["sha256"] == entry_b["sha256"])
 
@@ -294,6 +320,7 @@ def compare_versions(job_data, jobs_dir, version_id_a, version_id_b, page_num=1)
             "sha256": entry_a["sha256"],
             "page_count": count_a,
             "dimensions_mm": dim_a,
+            "trim_dimensions_mm": trim_a,
             "is_approved": entry_a.get("is_approved", False),
         },
         "version_b": {
@@ -304,6 +331,7 @@ def compare_versions(job_data, jobs_dir, version_id_a, version_id_b, page_num=1)
             "sha256": entry_b["sha256"],
             "page_count": count_b,
             "dimensions_mm": dim_b,
+            "trim_dimensions_mm": trim_b,
             "is_approved": entry_b.get("is_approved", False),
         },
         "page": safe_page,
