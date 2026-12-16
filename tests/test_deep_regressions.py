@@ -893,6 +893,50 @@ class DeepRegressionTests(unittest.TestCase):
             self.assertTrue(left_exts)
             self.assertLess(max(left_exts), 2.5)
 
+    def test_issue_viewer_bleed_boxes_point_outward_and_explain_all_rules(self):
+        import issue_locations
+        import issue_viewer
+
+        mm = 72.0 / 25.4
+        pdf_path = self.root / 'outward_bleed_viewer.pdf'
+        with pymupdf.open() as doc:
+            pg = doc.new_page(width=74 * mm, height=73 * mm)
+            trim = pymupdf.Rect(9.4 * mm, 13.6 * mm, 64.4 * mm, 63.6 * mm)
+            pg.set_trimbox(trim)
+            pg.set_bleedbox(pymupdf.Rect(7.4 * mm, 11.6 * mm, 66.4 * mm, 65.6 * mm))
+            pg.draw_rect(pg.bleedbox, color=None, fill=(0.0, 0.5, 0.8))
+            doc.save(pdf_path)
+
+        with pymupdf.open(pdf_path) as doc:
+            pg = doc[0]
+            finding = {
+                'page': 1,
+                'rule_id': 'BLEED_GEOMETRY_3MM',
+                'title': 'Sangrado insuficiente en pág 1',
+                'message': 'Falta sangrado en borde: izquierdo (2.0 mm), superior (2.0 mm), derecho (2.0 mm), inferior (2.0 mm).',
+            }
+            boxes = issue_locations.locate_finding(pg, finding, {})
+            self.assertEqual(len(boxes), 4)
+            trim = pg.trimbox
+            # Left box must sit OUTSIDE trim.x0 ([trim.x0 - 3mm, trim.x0])
+            left_box = boxes[0]
+            self.assertLess(left_box[0], trim.x0)
+            self.assertAlmostEqual(left_box[2], trim.x0, places=2)
+            # Top box must sit OUTSIDE trim.y0 ([trim.y0 - 3mm, trim.y0])
+            top_box = boxes[1]
+            self.assertLess(top_box[1], trim.y0)
+            self.assertAlmostEqual(top_box[3], trim.y0, places=2)
+
+        for rule_id in (
+            'BLEED_GEOMETRY_3MM', 'PRINTER_MARKS_MISSING', 'SAFETY_MARGIN_TRIMBOX',
+            'DOCUMENT_OUTPUT_ICC', 'SOURCE_COLOR_DIAGNOSTIC', 'PRINT_IMAGE_EFFECTIVE_PPI',
+            'MAX_INK_COVERAGE', 'USED_FONTS_EMBEDDED', 'HAIRLINE_DETECTED',
+            'BLACK_TEXT_KNOCKOUT_100', 'WHITE_OVERPRINT', 'BARCODE_COLOR',
+        ):
+            exp = issue_viewer.explain_finding({'rule_id': rule_id})
+            self.assertTrue(exp['why'], rule_id)
+            self.assertTrue(exp['solution'], rule_id)
+
 
 if __name__ == '__main__':
     unittest.main()

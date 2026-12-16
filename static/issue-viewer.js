@@ -72,6 +72,14 @@ function renderIssueViewerDetails(data) {
   const finding = data.finding;
   document.getElementById('issueViewerTitle').textContent = finding.title || 'Incidencia técnica';
   document.getElementById('issueViewerDescription').textContent = finding.message || 'Consulta los requisitos del perfil de producción.';
+  const explainBox = document.getElementById('issueViewerExplainBox');
+  const whyText = data.explanation?.why || '';
+  const solText = data.explanation?.solution || '';
+  if (explainBox) {
+    explainBox.hidden = !(whyText || solText);
+    document.getElementById('issueViewerWhy').textContent = whyText;
+    document.getElementById('issueViewerSolution').textContent = solText;
+  }
   document.getElementById('issueViewerDocument').textContent = issueViewerState.report.job_meta.filename || 'Documento PDF';
   document.getElementById('issueViewerPageLabel').textContent = `Página ${data.page} de ${data.pages} · PDF actual`;
   const location = document.getElementById('issueViewerLocation');

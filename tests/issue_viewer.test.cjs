@@ -196,3 +196,13 @@ test('issue viewer defaults to fitting the full page height inside the viewport'
   state.context.setIssueViewerZoom(1, 'width');
   assert.equal(pageEl.style.width, '752px');
 });
+
+test('issue viewer renders workshop explanation and solution as plain text', async () => {
+  const state = setup(async () => response(metadata(0, {
+    explanation: { why: 'Explica <script>x</script>', solution: 'Soluciona en 1 clic' },
+  })));
+  await state.context.openIssueViewer(0);
+  assert.equal(state.document.getElementById('issueViewerExplainBox').hidden, false);
+  assert.equal(state.document.getElementById('issueViewerWhy').textContent, 'Explica <script>x</script>');
+  assert.equal(state.document.getElementById('issueViewerSolution').textContent, 'Soluciona en 1 clic');
+});

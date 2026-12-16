@@ -118,11 +118,13 @@ def _image_location(page, finding, summary):
 
 
 def _bleed_locations(page, finding):
-    """Show the relevant cut boundaries, not a guessed artwork object."""
+    """Show the 3 mm bleed band outward from TrimBox (falling back inward only if clipped at TrimBox)."""
     try:
         crop, trim = page.cropbox, page.trimbox
         width = page.rect.height if page.rotation in (90, 270) else page.rect.width
         unit = width / crop.width
+        crop_w = crop.width * unit
+        crop_h = crop.height * unit
         bounds = _box([(trim.x0 - crop.x0) * unit, (trim.y0 - crop.y0) * unit,
                        (trim.x1 - crop.x0) * unit, (trim.y1 - crop.y0) * unit])
     except (ValueError, RuntimeError, ZeroDivisionError):
@@ -130,11 +132,14 @@ def _bleed_locations(page, finding):
     if bounds is None:
         return []
     x0, y0, x1, y1 = bounds
-    band = min(3 * 72 / 25.4, (x1 - x0) / 2, (y1 - y0) / 2)
-    edges = {"izquierdo": [x0, y0, x0 + band, y1],
-             "superior": [x0, y0, x1, y0 + band],
-             "derecho": [x1 - band, y0, x1, y1],
-             "inferior": [x0, y1 - band, x1, y1]}
+    band_out = 3 * 72 / 25.4
+    band_in = min(band_out, (x1 - x0) / 2, (y1 - y0) / 2)
+    edges = {
+        "izquierdo": [max(0.0, x0 - band_out), y0, x0, y1] if x0 >= 1.0 else [x0, y0, x0 + band_in, y1],
+        "superior": [x0, max(0.0, y0 - band_out), x1, y0] if y0 >= 1.0 else [x0, y0, x1, y0 + band_in],
+        "derecho": [x1, y0, min(crop_w, x1 + band_out), y1] if (crop_w - x1) >= 1.0 else [x1 - band_in, y0, x1, y1],
+        "inferior": [x0, y1, x1, min(crop_h, y1 + band_out)] if (crop_h - y1) >= 1.0 else [x0, y1 - band_in, x1, y1],
+    }
     text = f"{finding.get('title', '')} {finding.get('message', '')}".casefold()
     selected = [name for name in edges if re.search(rf"\b{name}\b", text)]
     return [edges[name] for name in selected or edges]
