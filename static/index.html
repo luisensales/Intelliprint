@@ -743,7 +743,7 @@
 
           <div class="flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 p-3">
             <div class="text-xs text-blue-900"><strong>Revisión visual del PDF</strong><p class="mt-1">Localiza las imágenes y fuentes afectadas sin perder el contexto de la página.</p></div>
-            <button id="openIssueViewerBtn" type="button" onclick="openIssueViewer(0)" class="shrink-0 rounded-lg bg-blue-700 hover:bg-blue-800 text-white px-3 py-2 text-xs font-semibold disabled:opacity-40">Abrir visor</button>
+            <button id="openIssueViewerBtn" type="button" onclick="openIssueViewer(0)" class="shrink-0 rounded-lg bg-blue-700 hover:bg-blue-800 text-white px-3 py-2 text-xs font-semibold disabled:opacity-40" data-i18n="viewer.open_btn">Abrir visor</button>
           </div>
           <div id="tacCorrectionStatus" role="status" aria-live="polite" class="hidden"></div>
           <div id="findingsList" class="space-y-2.5">
@@ -988,10 +988,10 @@
             <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-100 pb-3">
               <div>
                 <h4 class="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
-                  <i class="fa-solid fa-layer-group text-blue-600"></i> Previsualizador de Separaciones de Color (Acrobat Output Preview)
+                  <i class="fa-solid fa-layer-group text-blue-600"></i> <span data-i18n="sep.title">Previsualizador de Separaciones de Color (Acrobat Output Preview)</span>
                 </h4>
-                <p class="text-[11px] text-slate-500 mt-0.5">
-                  Inspecciona planchas individuales o desactiva el <strong>Proceso Negro</strong> para comprobar si el texto sobreimprime o cala (knockout) sobre la imagen de fondo.
+                <p class="text-[11px] text-slate-500 mt-0.5" data-i18n="sep.subtitle">
+                  Inspecciona planchas individuales o desactiva el Proceso Negro para comprobar si el texto sobreimprime o cala (knockout) sobre la imagen de fondo.
                 </p>
               </div>
               <div class="flex items-center gap-2 flex-wrap">
@@ -1034,7 +1034,7 @@
                 <!-- Simulación de Salida (Perfil ICC) -->
                 <div>
                   <h5 class="text-xs font-bold text-slate-800 flex items-center justify-between mb-2">
-                    <span class="flex items-center gap-1.5"><i class="fa-solid fa-palette text-blue-600"></i> Perfil de Simulación</span>
+                    <span class="flex items-center gap-1.5"><i class="fa-solid fa-palette text-blue-600"></i> <span data-i18n="sep.sim_profile">Perfil de Simulación</span></span>
                     <span class="text-[10px] text-emerald-700 font-bold bg-emerald-100 px-1.5 py-0.5 rounded border border-emerald-300">ICC Activo</span>
                   </h5>
                   <div class="bg-white p-2.5 rounded-lg border border-slate-200 space-y-1.5 text-xs">
@@ -1052,7 +1052,7 @@
                 <!-- Placas de Proceso CMYK -->
                 <div>
                   <h5 class="text-xs font-bold text-slate-800 flex items-center gap-1.5 mb-2">
-                    <i class="fa-solid fa-sliders text-slate-600"></i> Placas de Proceso CMYK
+                    <i class="fa-solid fa-sliders text-slate-600"></i> <span data-i18n="sep.cmyk_plates">Placas de Proceso CMYK</span>
                   </h5>
                   <div class="space-y-2 bg-white p-3 rounded-lg border border-slate-200 text-xs">
                     <label class="flex items-center justify-between cursor-pointer select-none hover:bg-slate-50 p-1 rounded">
@@ -1089,7 +1089,7 @@
                 <!-- Placas de Tintas Planas (Spot Colors / Pantone) -->
                 <div>
                   <h5 class="text-xs font-bold text-slate-800 flex items-center justify-between mb-2">
-                    <span class="flex items-center gap-1.5"><i class="fa-solid fa-fill-drip text-slate-600"></i> Placas de tintas planas</span>
+                    <span class="flex items-center gap-1.5"><i class="fa-solid fa-fill-drip text-slate-600"></i> <span data-i18n="sep.spot_plates">Placas de tintas planas</span></span>
                     <span id="sepSpotCountBadge" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">0</span>
                   </h5>
                   <div id="sepSpotPlatesList" class="space-y-2 bg-white p-3 rounded-lg border border-slate-200 text-xs">
@@ -1106,7 +1106,7 @@
 
                 <!-- Quick Presets -->
                 <div>
-                  <h5 class="text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-2">Vistas Rápidas</h5>
+                  <h5 class="text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-2" data-i18n="sep.quick_views">Vistas Rápidas</h5>
                   <div class="grid grid-cols-2 gap-1.5 text-xs">
                     <button type="button" onclick="setSepPreset('all')" class="px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-700 font-semibold transition text-[11px] text-center">
                       <i class="fa-solid fa-palette text-blue-600 mr-1"></i> Todas (CMYK)
@@ -1183,7 +1183,7 @@
                 <div class="border border-slate-200 rounded-xl p-3 bg-white space-y-2.5">
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                      <i class="fa-solid fa-fire text-rose-600"></i> Mapa de Calor TAC (Exceso de Tinta)
+                      <i class="fa-solid fa-fire text-rose-600"></i> <span data-i18n="sep.tac_title">Mapa de Calor TAC (Exceso de Tinta)</span>
                     </span>
                     <label class="relative inline-flex items-center cursor-pointer">
                       <input type="checkbox" id="sepTacHeatmapChk" onchange="toggleTacHeatmap()" class="sr-only peer">
@@ -1215,7 +1215,7 @@
                 <div class="border border-slate-200 rounded-xl p-3 bg-white space-y-2">
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                      <i class="fa-solid fa-vector-square text-emerald-600"></i> Guías de Cajas PDF
+                      <i class="fa-solid fa-vector-square text-emerald-600"></i> <span data-i18n="sep.boxes_title">Guías de Cajas PDF</span>
                     </span>
                     <label class="relative inline-flex items-center cursor-pointer">
                       <input type="checkbox" id="sepShowBoxesChk" onchange="updateSeparationPreview()" class="sr-only peer">
@@ -2231,10 +2231,10 @@
         <!-- Navigation Tabs -->
         <div class="flex items-center gap-2 border-b border-white/15">
           <button id="tabBtnBatchQueue" onclick="switchBatchTab('queue')" class="px-4 py-2.5 text-xs font-bold border-b-2 border-amber-400 text-amber-300 transition flex items-center gap-2 cursor-pointer">
-            <i class="fa-solid fa-list-check"></i> Cola de Lotes (Multi-PDF)
+            <i class="fa-solid fa-list-check"></i> <span data-i18n="batch.tab_queue">Cola de Lotes (Multi-PDF)</span>
           </button>
           <button id="tabBtnHotfolder" onclick="switchBatchTab('hotfolder')" class="px-4 py-2.5 text-xs font-bold border-b-2 border-transparent text-white/70 hover:text-white transition flex items-center gap-2 cursor-pointer">
-            <i class="fa-solid fa-folder-tree"></i> Carpeta Caliente (Hot-Folder)
+            <i class="fa-solid fa-folder-tree"></i> <span data-i18n="batch.tab_hotfolder">Carpeta Caliente (Hot-Folder)</span>
           </button>
         </div>
       </div>
@@ -2268,10 +2268,10 @@
 
             <div class="flex items-center gap-2">
               <button id="btnBatchFixAll" onclick="executeBatchFixAll(this)" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-sm transition disabled:opacity-50 cursor-pointer" disabled>
-                <i class="fa-solid fa-wand-magic-sparkles text-amber-300"></i> Corregir Todo el Lote
+                <i class="fa-solid fa-wand-magic-sparkles text-amber-300"></i> <span data-i18n="batch.fix_all">Corregir Todo el Lote</span>
               </button>
               <button id="btnBatchZip" onclick="executeBatchDownloadZip(this)" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm transition disabled:opacity-50 cursor-pointer" disabled>
-                <i class="fa-solid fa-file-zipper"></i> Descargar Todo en ZIP
+                <i class="fa-solid fa-file-zipper"></i> <span data-i18n="batch.zip_all">Descargar Todo en ZIP</span>
               </button>
               <button onclick="clearBatchQueue()" class="px-2.5 py-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-200 rounded-lg text-xs transition" title="Limpiar lista">
                 <i class="fa-solid fa-trash-can"></i>
@@ -2811,8 +2811,8 @@
   <div id="issueViewerModal" class="issue-viewer-modal" hidden role="dialog" aria-modal="true" aria-labelledby="issueViewerDialogTitle" aria-busy="false">
     <div class="issue-viewer-dialog">
       <header class="issue-viewer-header">
-        <div><h2 id="issueViewerDialogTitle">Visor de incidencias</h2><p id="issueViewerDocument"></p></div>
-        <button id="issueViewerClose" type="button" onclick="closeIssueViewer()" aria-label="Cerrar visor de incidencias">Cerrar ✕</button>
+        <div><h2 id="issueViewerDialogTitle" data-i18n="viewer.title">Visor de incidencias</h2><p id="issueViewerDocument"></p></div>
+        <button id="issueViewerClose" type="button" onclick="closeIssueViewer()" aria-label="Cerrar visor de incidencias" data-i18n="viewer.close">Cerrar ✕</button>
       </header>
       <div class="issue-viewer-layout">
         <aside class="issue-viewer-sidebar" aria-label="Incidencias del documento">
@@ -2827,11 +2827,11 @@
             <p id="issueViewerDescription"></p>
             <div id="issueViewerExplainBox" class="mt-2.5 p-2.5 rounded-lg bg-amber-50/80 border border-amber-200/80 text-[11px] space-y-1.5" hidden>
               <div>
-                <strong class="block text-amber-900">Por qué importa en taller:</strong>
+                <strong class="block text-amber-900" data-i18n="viewer.why">Por qué importa en taller:</strong>
                 <p id="issueViewerWhy" class="text-slate-700"></p>
               </div>
               <div>
-                <strong class="block text-emerald-900">Cómo solucionarlo:</strong>
+                <strong class="block text-emerald-900" data-i18n="viewer.solution">Cómo solucionarlo:</strong>
                 <p id="issueViewerSolution" class="text-slate-700"></p>
               </div>
             </div>
@@ -2845,9 +2845,9 @@
             <button type="button" onclick="setIssueViewerZoom(issueViewerState.zoom - .25)" aria-label="Alejar página">−</button>
             <span id="issueViewerZoomLabel">100 %</span>
             <button type="button" onclick="setIssueViewerZoom(issueViewerState.zoom + .25)" aria-label="Acercar página">+</button>
-            <button type="button" onclick="setIssueViewerZoom(1, 'page')">Ver entera</button>
-            <button type="button" onclick="setIssueViewerZoom(1, 'width')">Ajustar al ancho</button>
-            <button id="issueViewerFocus" type="button" onclick="focusIssueViewerRegion()" disabled>Acercar al objeto</button>
+            <button type="button" onclick="setIssueViewerZoom(1, 'page')" data-i18n="viewer.fit_page">Ver entera</button>
+            <button type="button" onclick="setIssueViewerZoom(1, 'width')" data-i18n="viewer.fit_width">Ajustar ancho</button>
+            <button id="issueViewerFocus" type="button" onclick="focusIssueViewerRegion()" disabled data-i18n="viewer.focus_obj">Acercar objeto</button>
           </div>
           <div id="issueViewerViewport" class="issue-viewer-viewport" tabindex="0" aria-label="Página PDF, desplazable">
             <div id="issueViewerCanvas">
@@ -3064,10 +3064,10 @@
           </div>
           <div>
             <h3 id="vcModalTitle" class="text-sm font-bold flex items-center gap-2">
-              Comparador de Versiones de Producción
+              <span data-i18n="cmp.title">Comparador de Versiones de Producción</span>
               <span class="text-[10px] bg-indigo-500 text-white px-2 py-0.5 rounded-full font-bold">Línea Temporal</span>
             </h3>
-            <p class="text-xs text-slate-300 font-normal">Compara cualquier par de versiones: diferencias de píxeles, cajas de página y metadatos.</p>
+            <p class="text-xs text-slate-300 font-normal" data-i18n="cmp.subtitle">Compara cualquier par de versiones: diferencias de píxeles, cajas de página y metadatos.</p>
           </div>
         </div>
         <button onclick="closeVersionComparisonModal()" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center transition text-white/80 hover:text-white cursor-pointer">
@@ -3079,16 +3079,16 @@
       <div class="px-6 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3 flex-wrap text-xs">
         <div class="flex items-center gap-3 flex-wrap">
           <div class="flex items-center gap-1.5">
-            <span class="font-bold text-slate-700">Versión A (Base):</span>
+            <span class="font-bold text-slate-700" data-i18n="cmp.ver_a">Versión A (Base):</span>
             <select data-id="vcSelectA" onchange="updateVersionComparison()" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 focus:ring-1 focus:ring-indigo-500"></select>
           </div>
           <div class="text-slate-400 font-bold">vs</div>
           <div class="flex items-center gap-1.5">
-            <span class="font-bold text-slate-700">Versión B (Comparada):</span>
+            <span class="font-bold text-slate-700" data-i18n="cmp.ver_b">Versión B (Comparada):</span>
             <select data-id="vcSelectB" onchange="updateVersionComparison()" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 focus:ring-1 focus:ring-indigo-500"></select>
           </div>
           <div class="flex items-center gap-1.5 border-l border-slate-300 pl-3">
-            <span class="font-bold text-slate-700">Página:</span>
+            <span class="font-bold text-slate-700" data-i18n="cmp.page">Página:</span>
             <select data-id="vcPageSelect" onchange="updateVersionComparison()" class="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-mono text-slate-800"></select>
           </div>
         </div>
@@ -3150,13 +3150,13 @@
       <div class="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
         <div class="flex flex-wrap items-center gap-2">
           <button onclick="restoreSelectedVersionFromCompare('a')" id="vcBtnRestoreA" class="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition flex items-center gap-1.5 cursor-pointer">
-            <i class="fa-solid fa-rotate-left"></i> Restaurar Versión A (Base)
+            <i class="fa-solid fa-rotate-left"></i> <span data-i18n="cmp.restore_a">Restaurar Versión A (Base)</span>
           </button>
           <button onclick="restoreSelectedVersionFromCompare('b')" id="vcBtnRestoreB" class="px-3.5 py-1.5 bg-slate-700 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold shadow-xs transition flex items-center gap-1.5 cursor-pointer">
-            <i class="fa-solid fa-rotate-left"></i> Restaurar Versión B (Comparada)
+            <i class="fa-solid fa-rotate-left"></i> <span data-i18n="cmp.restore_b">Restaurar Versión B (Comparada)</span>
           </button>
         </div>
-        <button onclick="closeVersionComparisonModal()" class="px-4 py-1.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-semibold transition cursor-pointer">
+        <button onclick="closeVersionComparisonModal()" class="px-4 py-1.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-semibold transition cursor-pointer" data-i18n="cmp.close">
           Cerrar
         </button>
       </div>
@@ -4205,7 +4205,35 @@
         'gwg.checks_suffix': 'comprobaciones',
         'gwg.fixed_pdf': 'PDF Corregido',
         'gwg.orig_pdf': 'PDF Original',
-        'gwg.file_lbl': 'Fichero:'
+        'gwg.file_lbl': 'Fichero:',
+        'viewer.open_btn': 'Abrir visor',
+        'viewer.title': 'Visor de incidencias',
+        'viewer.close': 'Cerrar ✕',
+        'viewer.fit_page': 'Ver entera',
+        'viewer.fit_width': 'Ajustar ancho',
+        'viewer.focus_obj': 'Acercar objeto',
+        'viewer.why': 'Por qué importa en taller:',
+        'viewer.solution': 'Cómo solucionarlo:',
+        'sep.title': 'Previsualizador de Separaciones de Color (Acrobat Output Preview)',
+        'sep.subtitle': 'Inspecciona planchas individuales o desactiva el Proceso Negro para comprobar si el texto sobreimprime o cala (knockout) sobre la imagen de fondo.',
+        'sep.sim_profile': 'Perfil de Simulación',
+        'sep.cmyk_plates': 'Placas de Proceso CMYK',
+        'sep.spot_plates': 'Placas de tintas planas',
+        'sep.quick_views': 'Vistas Rápidas',
+        'sep.tac_title': 'Mapa de Calor TAC (Exceso de Tinta)',
+        'sep.boxes_title': 'Guías de Cajas PDF',
+        'batch.tab_queue': 'Cola de Lotes (Multi-PDF)',
+        'batch.tab_hotfolder': 'Carpeta Caliente (Hot-Folder)',
+        'batch.fix_all': 'Corregir Todo el Lote',
+        'batch.zip_all': 'Descargar Todo en ZIP',
+        'cmp.title': 'Comparador de Versiones de Producción',
+        'cmp.subtitle': 'Compara cualquier par de versiones: diferencias de píxeles, cajas de página y metadatos.',
+        'cmp.ver_a': 'Versión A (Base):',
+        'cmp.ver_b': 'Versión B (Comparada):',
+        'cmp.page': 'Página:',
+        'cmp.restore_a': 'Restaurar Versión A (Base)',
+        'cmp.restore_b': 'Restaurar Versión B (Comparada)',
+        'cmp.close': 'Cerrar'
       },
       eu: {
         'header.engine_active': 'Motorra Aktibo',
@@ -4319,7 +4347,35 @@
         'gwg.checks_suffix': 'egiaztapen',
         'gwg.fixed_pdf': 'PDF Zuzendua',
         'gwg.orig_pdf': 'Jatorrizko PDFa',
-        'gwg.file_lbl': 'Fitxategia:'
+        'gwg.file_lbl': 'Fitxategia:',
+        'viewer.open_btn': 'Ireki bisorea',
+        'viewer.title': 'Gorabeheren bisorea',
+        'viewer.close': 'Itxi ✕',
+        'viewer.fit_page': 'Osorik ikusi',
+        'viewer.fit_width': 'Zabalera egokitu',
+        'viewer.focus_obj': 'Hurbildu',
+        'viewer.why': 'Zergatik den garrantzitsua tailerrean:',
+        'viewer.solution': 'Nola konpondu:',
+        'sep.title': 'Kolore Bereizketen Aurrebista (Acrobat Output Preview)',
+        'sep.subtitle': 'Ikuskatu plantxa indibidualak edo desaktibatu Prozesu Beltza testuak gaininprimatzen duen edo zulatzen (knockout) duen egiaztatzeko.',
+        'sep.sim_profile': 'Simulazio Profila',
+        'sep.cmyk_plates': 'CMYK Prozesu Plantxak',
+        'sep.spot_plates': 'Tinta lauen plantxak',
+        'sep.quick_views': 'Ikuspegi Azkarrak',
+        'sep.tac_title': 'TAC Bero Mapa (Tinta Gehiegikeria)',
+        'sep.boxes_title': 'PDF Kutxen Gidak',
+        'batch.tab_queue': 'Loteen Ilara (Multi-PDF)',
+        'batch.tab_hotfolder': 'Karpeta Beroa (Hot-Folder)',
+        'batch.fix_all': 'Zuzendu Lote Osoa',
+        'batch.zip_all': 'Deskargatu Dena ZIP-ean',
+        'cmp.title': 'Produkzio Bertsioen Konparatzailea',
+        'cmp.subtitle': 'Konparatu edozein bertsio pare: pixel-desberdintasunak, orri-kutxak eta metadatuak.',
+        'cmp.ver_a': 'A Bertsioa (Oinarria):',
+        'cmp.ver_b': 'B Bertsioa (Konparatua):',
+        'cmp.page': 'Orria:',
+        'cmp.restore_a': 'Berrezarri A Bertsioa (Oinarria)',
+        'cmp.restore_b': 'Berrezarri B Bertsioa (Konparatua)',
+        'cmp.close': 'Itxi'
       },
       en: {
         'header.engine_active': 'Engine Active',
@@ -4433,7 +4489,35 @@
         'gwg.checks_suffix': 'checks',
         'gwg.fixed_pdf': 'Corrected PDF',
         'gwg.orig_pdf': 'Original PDF',
-        'gwg.file_lbl': 'File:'
+        'gwg.file_lbl': 'File:',
+        'viewer.open_btn': 'Open viewer',
+        'viewer.title': 'Issue inspector',
+        'viewer.close': 'Close ✕',
+        'viewer.fit_page': 'Fit page',
+        'viewer.fit_width': 'Fit width',
+        'viewer.focus_obj': 'Zoom to object',
+        'viewer.why': 'Why it matters on press:',
+        'viewer.solution': 'How to fix it:',
+        'sep.title': 'Color Separations Preview (Acrobat Output Preview)',
+        'sep.subtitle': 'Inspect individual plates or toggle Process Black to check whether text overprints or knocks out against background ink.',
+        'sep.sim_profile': 'Simulation Profile',
+        'sep.cmyk_plates': 'CMYK Process Plates',
+        'sep.spot_plates': 'Spot Ink Plates',
+        'sep.quick_views': 'Quick Views',
+        'sep.tac_title': 'TAC Heatmap (Ink Excess)',
+        'sep.boxes_title': 'PDF Box Guides',
+        'batch.tab_queue': 'Batch Queue (Multi-PDF)',
+        'batch.tab_hotfolder': 'Hot-Folder',
+        'batch.fix_all': 'Fix Entire Batch',
+        'batch.zip_all': 'Download All as ZIP',
+        'cmp.title': 'Production Version Comparator',
+        'cmp.subtitle': 'Compare any pair of versions: pixel differences, page boxes, and metadata.',
+        'cmp.ver_a': 'Version A (Base):',
+        'cmp.ver_b': 'Version B (Compared):',
+        'cmp.page': 'Page:',
+        'cmp.restore_a': 'Restore Version A (Base)',
+        'cmp.restore_b': 'Restore Version B (Compared)',
+        'cmp.close': 'Close'
       }
     };
 
@@ -7565,6 +7649,12 @@
               ? 'text-[11px] px-2 py-1 rounded bg-rose-50 border border-rose-200 text-rose-800 flex items-center justify-between'
               : 'text-[11px] px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-between';
             tacLiveEl.innerHTML = `<span>Pico: <strong>${isNaN(maxVal) ? '—' : maxVal.toFixed(1) + ' %'}</strong></span><span class="font-mono font-bold">${overArea > 0 ? overArea.toFixed(2) + '% área >' + tacLimit + '%' : 'OK ≤ ' + tacLimit + '%'}</span>`;
+            if (tacHeatmap && tacBadge && tacBadgeText && !isNaN(maxVal)) {
+              tacBadgeText.textContent = `Mapa TAC > ${tacLimit}% · Pico ${maxVal.toFixed(1)}%`;
+              tacBadge.className = isOver
+                ? 'absolute bottom-2 right-2 bg-rose-600/95 text-white font-bold text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-md shadow-md backdrop-blur-xs flex items-center gap-1.5 border border-rose-300'
+                : 'absolute bottom-2 right-2 bg-emerald-600/95 text-white font-bold text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-md shadow-md backdrop-blur-xs flex items-center gap-1.5 border border-emerald-300';
+            }
           }
 
           const blob = await res.blob();

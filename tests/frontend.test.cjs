@@ -1414,4 +1414,19 @@ test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-e
   });
   assert.ok(rcDoc.getElementById('vcCardA').innerHTML.includes('55 × 50 mm'));
   assert.ok(rcDoc.getElementById('vcCardB').innerHTML.includes('Corte (TrimBox)'));
+
+  // Section 2 UX: compact issue viewer toolbar CSS, TAC peak badge text, and full ES/EU/EN data-i18n coverage
+  assert.ok(viewerCss.includes('.issue-viewer-toolbar button { padding: 4px 8px; white-space: nowrap; }'));
+  assert.ok(html.includes('Mapa TAC > ${tacLimit}% · Pico ${maxVal.toFixed(1)}%'));
+  const scriptStart = html.indexOf('<script>');
+  const bodyHtml = html.slice(0, scriptStart);
+  const jsText = html.slice(scriptStart);
+  const usedI18n = [...new Set([...bodyHtml.matchAll(/data-i18n="([^"]+)"/g)].map(m => m[1]))];
+  for (const lang of ['es', 'eu', 'en']) {
+    const m = jsText.match(new RegExp(`\\b${lang}:\\s*\\{([\\s\\S]*?)\\n\\s*\\}`));
+    assert.ok(m, `Missing I18N_UI pack for ${lang}`);
+    for (const k of usedI18n) {
+      assert.ok(m[1].includes(`'${k}'`), `Missing i18n key '${k}' in '${lang}'`);
+    }
+  }
 });
