@@ -10541,7 +10541,10 @@
         `;
 
         node.addEventListener('click', () => {
-          openVersionComparisonModal(ver.id, history.active_id);
+          const baseVerId = (ver.id === history.active_id && history.versions.length > 1)
+            ? history.versions[0].id
+            : ver.id;
+          openVersionComparisonModal(baseVerId, history.active_id);
         });
 
         container.appendChild(node);
@@ -10645,17 +10648,28 @@
         selB.appendChild(optB);
       });
 
-      // Default selection
-      if (selectA && currentVersionHistory.versions.some(v => v.id === selectA)) {
+      // Default selection: older version on left (A), newer/active version on right (B)
+      const vers = currentVersionHistory.versions;
+      if (selectA && vers.some(v => v.id === selectA)) {
         selA.value = selectA;
       } else {
-        selA.value = currentVersionHistory.versions[0].id;
+        selA.value = vers[0].id;
       }
 
-      if (selectB && currentVersionHistory.versions.some(v => v.id === selectB)) {
+      if (selectB && vers.some(v => v.id === selectB)) {
         selB.value = selectB;
       } else {
-        selB.value = currentVersionHistory.active_id || currentVersionHistory.versions[currentVersionHistory.versions.length - 1].id;
+        selB.value = currentVersionHistory.active_id || vers[vers.length - 1].id;
+      }
+
+      if (vers.length > 1 && selA.value === selB.value) {
+        const idxB = vers.findIndex(v => v.id === selB.value);
+        if (idxB > 0) {
+          selA.value = vers[idxB - 1].id;
+        } else {
+          selA.value = vers[0].id;
+          selB.value = vers[vers.length - 1].id;
+        }
       }
 
       // Populate pages

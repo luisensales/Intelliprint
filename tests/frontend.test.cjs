@@ -1377,4 +1377,27 @@ test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-e
   assert.ok(viewerCss.includes('body.theme-kiosk-d50 .issue-viewer-entry:hover'), 'D50 hover style must override light hover background');
   assert.ok(!html.includes('impGapSelect'), 'stale impGapSelect fallback must not exist');
   assert.ok(!/href="\$\{data\.download_url\}"/.test(html), 'download_url inside innerHTML attributes must be escaped');
+
+  // Version comparison defaults to older (A) on left and newer/active (B) on right even when called with same id
+  const cmpDoc = fakeDocument();
+  const selA = cmpDoc.createElement('select');
+  const selB = cmpDoc.createElement('select');
+  const pageSel = cmpDoc.createElement('select');
+  cmpDoc.querySelector = (s) => s === '[data-id="vcSelectA"]' ? selA : s === '[data-id="vcSelectB"]' ? selB : s === '[data-id="vcPageSelect"]' ? pageSel : null;
+  const cmpCtx = {
+    document: cmpDoc,
+    currentReport: { job_summary: { pages: 2 } },
+    currentVersionHistory: {
+      active_id: 'v0002',
+      versions: [
+        { id: 'v0001', label: 'Original' },
+        { id: 'v0002', label: 'Mirror Bleed' },
+      ],
+    },
+    updateVersionComparison() {},
+  };
+  loadFunctions(cmpCtx, ['openVersionComparisonModal']);
+  cmpCtx.openVersionComparisonModal('v0002', 'v0002');
+  assert.equal(selA.value, 'v0001');
+  assert.equal(selB.value, 'v0002');
 });
