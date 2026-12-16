@@ -776,7 +776,14 @@ def check_trim_edges_ink(page, trim=None, dpi=72, threshold=250, margin_mm=1.5):
             trim_unrot = fitz.Rect(trim)
             trim_rendered = _unrot_to_rendered(trim_unrot, page, unit)
 
-        clip_rect = trim_rendered & page.rect
+        clip_pad_pt = 0.5 * 72.0 / 25.4
+        padded_trim_ren = fitz.Rect(
+            trim_rendered.x0 - clip_pad_pt,
+            trim_rendered.y0 - clip_pad_pt,
+            trim_rendered.x1 + clip_pad_pt,
+            trim_rendered.y1 + clip_pad_pt,
+        )
+        clip_rect = padded_trim_ren & page.rect
         if clip_rect.is_empty or clip_rect.width <= 0 or clip_rect.height <= 0:
             return {'left': True, 'top': True, 'right': True, 'bottom': True}
 
@@ -791,10 +798,10 @@ def check_trim_edges_ink(page, trim=None, dpi=72, threshold=250, margin_mm=1.5):
         sy = ph / clip_rect.height
 
         strips = {
-            'top': fitz.Rect(trim_unrot.x0, trim_unrot.y0, trim_unrot.x1, min(trim_unrot.y1, trim_unrot.y0 + band_pt)),
-            'bottom': fitz.Rect(trim_unrot.x0, max(trim_unrot.y0, trim_unrot.y1 - band_pt), trim_unrot.x1, trim_unrot.y1),
-            'left': fitz.Rect(trim_unrot.x0, trim_unrot.y0, min(trim_unrot.x1, trim_unrot.x0 + band_pt), trim_unrot.y1),
-            'right': fitz.Rect(max(trim_unrot.x0, trim_unrot.x1 - band_pt), trim_unrot.y0, trim_unrot.x1, trim_unrot.y1),
+            'top': fitz.Rect(trim_unrot.x0 - clip_pad_pt, trim_unrot.y0 - clip_pad_pt, trim_unrot.x1 + clip_pad_pt, min(trim_unrot.y1, trim_unrot.y0 + band_pt)),
+            'bottom': fitz.Rect(trim_unrot.x0 - clip_pad_pt, max(trim_unrot.y0, trim_unrot.y1 - band_pt), trim_unrot.x1 + clip_pad_pt, trim_unrot.y1 + clip_pad_pt),
+            'left': fitz.Rect(trim_unrot.x0 - clip_pad_pt, trim_unrot.y0 - clip_pad_pt, min(trim_unrot.x1, trim_unrot.x0 + band_pt), trim_unrot.y1 + clip_pad_pt),
+            'right': fitz.Rect(max(trim_unrot.x0, trim_unrot.x1 - band_pt), trim_unrot.y0 - clip_pad_pt, trim_unrot.x1 + clip_pad_pt, trim_unrot.y1 + clip_pad_pt),
         }
         result = {}
         for edge, unrot_strip in strips.items():
@@ -877,10 +884,11 @@ def detect_page_edge_elements(page, tol_pt=2.83, cached_image_rects=None, cached
             drawings = []
 
     def _record_edge_rect(elem_type, color_val, r):
-        touches_left = (r.x0 <= trim.x0 + tol_pt and r.x1 > trim.x0)
-        touches_top = (r.y0 <= trim.y0 + tol_pt and r.y1 > trim.y0)
-        touches_right = (r.x1 >= trim.x1 - tol_pt and r.x0 < trim.x1)
-        touches_bottom = (r.y1 >= trim.y1 - tol_pt and r.y0 < trim.y1)
+        outer_tol = 0.5
+        touches_left = (r.x0 <= trim.x0 + tol_pt and r.x1 >= trim.x0 - outer_tol)
+        touches_top = (r.y0 <= trim.y0 + tol_pt and r.y1 >= trim.y0 - outer_tol)
+        touches_right = (r.x1 >= trim.x1 - tol_pt and r.x0 <= trim.x1 + outer_tol)
+        touches_bottom = (r.y1 >= trim.y1 - tol_pt and r.y0 <= trim.y1 + outer_tol)
         if touches_left or touches_top or touches_right or touches_bottom:
             ext_l = (trim.x0 - r.x0) * 25.4 / 72.0 if touches_left else None
             ext_t = (trim.y0 - r.y0) * 25.4 / 72.0 if touches_top else None
@@ -928,9 +936,10 @@ def detect_page_edge_elements(page, tol_pt=2.83, cached_image_rects=None, cached
 
         # Filetes y trazos no blancos cerca o sobre el TrimBox (excluyendo marcas puramente exteriores)
         stroke_color = d.get("color")
-        stroke_w = float(d.get("width") or 0.0)
-        if stroke_color is not None and not is_color_white(stroke_color) and stroke_w > 0:
-            half_w = stroke_w / 2.0
+        raw_w = d.get("width")
+        stroke_w = float(raw_w) if raw_w is not None else -1.0
+        if stroke_color is not None and not is_color_white(stroke_color) and stroke_w >= 0.0:
+            half_w = max(0.25, stroke_w / 2.0)
             for item in d.get("items") or ():
                 sr = _stroke_item_rect(item, half_w)
                 if sr is None or max(sr.width, sr.height) < 5:

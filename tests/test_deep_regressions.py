@@ -858,6 +858,22 @@ class DeepRegressionTests(unittest.TestCase):
             self.assertTrue(any(e['touches'].get('top') for e in elems), 'Top trim border must be detected')
             self.assertTrue(any(e['touches'].get('bottom') for e in elems), 'Bottom trim border must be detected')
 
+        # Also verify 0-width stroked frame on TrimBox triggers all 4 edges
+        stroke_pdf = self.root / 'zero_stroke_frame.pdf'
+        with pymupdf.open() as doc:
+            mm = 72.0 / 25.4
+            pg = doc.new_page(width=105 * mm, height=75 * mm)
+            trim = pymupdf.Rect(10 * mm, 10 * mm, 95 * mm, 65 * mm)
+            pg.set_trimbox(trim)
+            pg.set_bleedbox(pymupdf.Rect(7 * mm, 7 * mm, 98 * mm, 68 * mm))
+            pg.draw_rect(trim, color=(0, 0, 0), width=0.0)
+            doc.save(stroke_pdf)
+
+        with pymupdf.open(stroke_pdf) as doc:
+            elems = preflight_engine.detect_page_edge_elements(doc[0])
+            for side in ('left', 'right', 'top', 'bottom'):
+                self.assertTrue(any(e['touches'].get(side) for e in elems), f'0w stroked frame must trigger {side}')
+
 
 if __name__ == '__main__':
     unittest.main()
