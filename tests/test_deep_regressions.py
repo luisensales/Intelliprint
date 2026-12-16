@@ -833,6 +833,31 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertFalse(res['success'])
         self.assertFalse(out_pdf.exists(), 'Partial output PDF must not be written when errors occur')
 
+    def test_thin_vertical_trim_border_detected_as_bleed_error(self):
+        import preflight_engine
+
+        card_pdf = self.root / 'thin_frame_bleed.pdf'
+        with pymupdf.open() as doc:
+            # 105x75mm media, 85x55mm trim centered (10mm margins)
+            mm = 72.0 / 25.4
+            pg = doc.new_page(width=105 * mm, height=75 * mm)
+            trim = pymupdf.Rect(10 * mm, 10 * mm, 95 * mm, 65 * mm)
+            pg.set_trimbox(trim)
+            pg.set_bleedbox(pymupdf.Rect(7 * mm, 7 * mm, 98 * mm, 68 * mm))
+            # Thin 0.5pt black filled border along left/right/top/bottom trim edges on white background
+            pg.draw_rect(pymupdf.Rect(trim.x0, trim.y0, trim.x0 + 0.5, trim.y1), color=None, fill=(0, 0, 0))
+            pg.draw_rect(pymupdf.Rect(trim.x1 - 0.5, trim.y0, trim.x1, trim.y1), color=None, fill=(0, 0, 0))
+            pg.draw_rect(pymupdf.Rect(trim.x0, trim.y0, trim.x1, trim.y0 + 0.5), color=None, fill=(0, 0, 0))
+            pg.draw_rect(pymupdf.Rect(trim.x0, trim.y1 - 0.5, trim.x1, trim.y1), color=None, fill=(0, 0, 0))
+            doc.save(card_pdf)
+
+        with pymupdf.open(card_pdf) as doc:
+            elems = preflight_engine.detect_page_edge_elements(doc[0])
+            self.assertTrue(any(e['touches'].get('left') for e in elems), 'Left vertical trim border must be detected')
+            self.assertTrue(any(e['touches'].get('right') for e in elems), 'Right vertical trim border must be detected')
+            self.assertTrue(any(e['touches'].get('top') for e in elems), 'Top trim border must be detected')
+            self.assertTrue(any(e['touches'].get('bottom') for e in elems), 'Bottom trim border must be detected')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,6 +1,6 @@
 /* Current-PDF issue inspector. PDF bytes and geometry come from the same SHA. */
 let issueViewerState = { jobId: null, report: null, requestId: 0, index: 0,
-  objectUrl: null, zoom: 1, lastFocus: null, controller: null, data: null, overflow: '' };
+  objectUrl: null, zoom: 1, fitMode: 'page', lastFocus: null, controller: null, data: null, overflow: '' };
 
 function issueViewerIsCurrent(token) {
   return token === issueViewerState.requestId && issueViewerState.jobId === currentJobId &&
@@ -149,12 +149,12 @@ async function loadIssueViewer(index) {
     if (!issueViewerIsCurrent(token)) return;
     state.objectUrl = URL.createObjectURL(blob);
     const image = document.getElementById('issueViewerImage');
-    image.onload = () => { if (issueViewerIsCurrent(token)) setIssueViewerZoom(1); };
+    image.onload = () => { if (issueViewerIsCurrent(token)) setIssueViewerZoom(1, 'page'); };
     image.onerror = () => { if (issueViewerIsCurrent(token)) { status.textContent = 'No se pudo visualizar la página. Reintenta la carga.'; document.getElementById('issueViewerRetry').hidden = false; } };
     image.src = state.objectUrl;
     image.hidden = false;
     status.textContent = data.location_status === 'exact' ? 'Objeto localizado. Puedes acercar la zona resaltada.' : 'Página disponible para revisión visual.';
-    setIssueViewerZoom(1);
+    setIssueViewerZoom(1, 'page');
   } catch (error) {
     if (error.name === 'AbortError' || !issueViewerIsCurrent(token)) return;
     clearIssueViewerImage();
@@ -166,19 +166,30 @@ async function loadIssueViewer(index) {
   }
 }
 
-function setIssueViewerZoom(value) {
+function setIssueViewerZoom(value, mode) {
   if (!Number.isFinite(value)) return;
+  if (mode === 'page' || mode === 'width') issueViewerState.fitMode = mode;
   issueViewerState.zoom = Math.max(.25, Math.min(4, value));
   const viewport = document.getElementById('issueViewerViewport');
-  const fit = Math.max(100, (viewport.clientWidth || 850) - 48);
-  document.getElementById('issueViewerPage').style.width = `${Math.round(fit * issueViewerState.zoom)}px`;
+  const fitW = Math.max(100, (viewport.clientWidth || 850) - 48);
+  let baseWidth = fitW;
+  if (issueViewerState.fitMode === 'page') {
+    const image = document.getElementById('issueViewerImage');
+    const natW = image?.naturalWidth || issueViewerState.data?.width || 0;
+    const natH = image?.naturalHeight || issueViewerState.data?.height || 0;
+    const availH = Math.max(100, (viewport.clientHeight || 600) - 48);
+    if (natW > 0 && natH > 0) {
+      baseWidth = Math.min(fitW, availH * (natW / natH));
+    }
+  }
+  document.getElementById('issueViewerPage').style.width = `${Math.round(baseWidth * issueViewerState.zoom)}px`;
   document.getElementById('issueViewerZoomLabel').textContent = `${Math.round(issueViewerState.zoom * 100)} %`;
 }
 
 function focusIssueViewerRegion() {
   const region = issueViewerState.data?.regions?.[0];
   if (!region || ![region.width, region.height].every(Number.isFinite) || region.width <= 0 || region.height <= 0) return;
-  setIssueViewerZoom(Math.min(4, Math.max(1, .7 / Math.max(region.width, region.height))));
+  setIssueViewerZoom(Math.min(4, Math.max(1, .7 / Math.max(region.width, region.height))), 'width');
   const box = document.getElementById('issueViewerRegions').firstElementChild;
   box?.scrollIntoView({block: 'center', inline: 'center', behavior: 'smooth'});
 }

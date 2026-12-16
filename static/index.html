@@ -2835,7 +2835,8 @@
             <button type="button" onclick="setIssueViewerZoom(issueViewerState.zoom - .25)" aria-label="Alejar página">−</button>
             <span id="issueViewerZoomLabel">100 %</span>
             <button type="button" onclick="setIssueViewerZoom(issueViewerState.zoom + .25)" aria-label="Acercar página">+</button>
-            <button type="button" onclick="setIssueViewerZoom(1)">Ajustar al ancho</button>
+            <button type="button" onclick="setIssueViewerZoom(1, 'page')">Ver entera</button>
+            <button type="button" onclick="setIssueViewerZoom(1, 'width')">Ajustar al ancho</button>
             <button id="issueViewerFocus" type="button" onclick="focusIssueViewerRegion()" disabled>Acercar al objeto</button>
           </div>
           <div id="issueViewerViewport" class="issue-viewer-viewport" tabindex="0" aria-label="Página PDF, desplazable">

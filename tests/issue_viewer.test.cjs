@@ -186,3 +186,13 @@ test('page-only findings remain explicit and render no invented object region', 
   assert.equal(state.document.getElementById('issueViewerRegions').children.length, 0);
   assert.match(state.document.getElementById('issueViewerLocation').textContent, /p[aá]gina|ubicaci[oó]n/i);
 });
+
+test('issue viewer defaults to fitting the full page height inside the viewport', async () => {
+  const state = setup();
+  await state.context.openIssueViewer(0);
+  const pageEl = state.document.getElementById('issueViewerPage');
+  // viewport: 800x600, image natural 1200x1600 -> fitH = (600-48)*(1200/1600) = 414px < fitW (752px)
+  assert.equal(pageEl.style.width, '414px');
+  state.context.setIssueViewerZoom(1, 'width');
+  assert.equal(pageEl.style.width, '752px');
+});

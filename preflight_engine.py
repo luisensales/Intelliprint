@@ -760,7 +760,7 @@ def _page_trim_rects(page, raw_trim=None):
     return trim_unrot, trim_rendered
 
 
-def check_trim_edges_ink(page, trim=None, dpi=36, threshold=246, margin_mm=1.5):
+def check_trim_edges_ink(page, trim=None, dpi=72, threshold=250, margin_mm=1.5):
     """
     Renders a fast low-resolution preview of the page inside its TrimBox
     and inspects the perimeter strip (approx. 1.5 mm).
@@ -923,7 +923,7 @@ def detect_page_edge_elements(page, tol_pt=2.83, cached_image_rects=None, cached
         fill_color = d.get("fill")
         if fill_color is not None and not is_color_white(fill_color):
             r = d.get("rect")
-            if r and r.width >= 5 and r.height >= 5:
+            if r and max(r.width, r.height) >= 5 and min(r.width, r.height) > 0:
                 _record_edge_rect("vector_fill", fill_color, r)
 
         # Filetes y trazos no blancos cerca o sobre el TrimBox (excluyendo marcas puramente exteriores)
