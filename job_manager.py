@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import zipfile
 
 from client_report_generator import generate_client_educational_report_pdf
+from db_store import list_cloud_job_snapshots
 from report_generator import generate_preflight_certificate_pdf
 from security_limits import contained_job_path, validate_job_id
 from version_history import public_history, version_path
@@ -105,40 +106,72 @@ def list_managed_jobs(
     status_filter: Optional[str] = None,
     limit: int = 50,
     ttl_hours: int = JOB_TTL_HOURS,
+    owner_username: Optional[str] = None,
+    cloud_snapshots: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Lista los trabajos almacenados con búsqueda y filtros multifunción."""
+    """Lista los trabajos almacenados (locales + nube 24h) con búsqueda y filtros multifunción."""
     jobs_root = Path(jobs_dir).resolve()
-    if not jobs_root.exists() or not jobs_root.is_dir():
-        return {"total": 0, "jobs": []}
-
     q = (query or "").strip().lower()
     sf = (status_filter or "all").strip().lower()
+    owner_filter = (owner_username or "").strip().lower()
 
-    manifest_files = []
-    try:
-        manifest_files = [p for p in jobs_root.iterdir() if p.suffix == ".json" and p.is_file()]
-    except OSError:
-        pass
+    entries_by_id: Dict[str, Dict[str, Any]] = {}
 
-    results = []
-    for manifest in manifest_files:
+    if jobs_root.exists() and jobs_root.is_dir():
         try:
-            job_id = validate_job_id(manifest.stem)
+            manifest_files = [p for p in jobs_root.iterdir() if p.suffix == ".json" and p.is_file()]
+        except OSError:
+            manifest_files = []
+        for manifest in manifest_files:
+            try:
+                job_id = validate_job_id(manifest.stem)
+                with open(manifest, "r", encoding="utf-8") as f:
+                    job_data = json.load(f)
+                entries_by_id[job_id] = {
+                    "job_data": job_data,
+                    "manifest_path": manifest,
+                    "storage_source": "local",
+                }
+            except Exception:
+                continue
+
+    snapshots = cloud_snapshots if cloud_snapshots is not None else list_cloud_job_snapshots(jobs_root, limit=max(limit, 100))
+    for snap in snapshots or []:
+        raw_id = snap.get("job_id")
+        if not raw_id:
+            continue
+        try:
+            job_id = validate_job_id(str(raw_id))
         except ValueError:
             continue
-
-        try:
-            with open(manifest, "r", encoding="utf-8") as f:
-                job_data = json.load(f)
-        except Exception:
+        if job_id in entries_by_id:
             continue
+        job_data = snap.get("job_data")
+        if not isinstance(job_data, dict):
+            continue
+        snap_updated = snap.get("updated_at")
+        if snap_updated is not None:
+            meta_copy = dict(job_data.get("job_meta") or {})
+            if not any(meta_copy.get(k) for k in ("timestamp", "created_at", "updated_at", "registered_at")):
+                meta_copy["updated_at"] = snap_updated
+                job_data = {**job_data, "job_meta": meta_copy}
+        entries_by_id[job_id] = {
+            "job_data": job_data,
+            "manifest_path": None,
+            "storage_source": "cloud",
+        }
+
+    results = []
+    for job_id, entry in entries_by_id.items():
+        job_data = entry["job_data"]
+        manifest = entry["manifest_path"]
+        storage_source = entry["storage_source"]
 
         meta = job_data.get("job_meta") or {}
         summary = job_data.get("job_summary") or {}
         tr = job_data.get("triple_result") or {}
         rel = tr.get("release") or {}
         tech = tr.get("technical") or {}
-        prod = tr.get("production") or {}
 
         filename = meta.get("filename") or "documento.pdf"
         profile_name = (
@@ -150,7 +183,9 @@ def list_managed_jobs(
         )
         profile_id = meta.get("profile_id") or summary.get("profile_id") or (job_data.get("perfil_seleccionado") or {}).get("id") or ""
         release_status = rel.get("status") or "PENDING"
-        operator = rel.get("operator") or rel.get("operator_name") or ""
+        uploaded_by = str(meta.get("uploaded_by") or "").strip()
+        uploaded_by_name = str(meta.get("uploaded_by_name") or uploaded_by).strip()
+        operator = str(rel.get("operator") or rel.get("operator_name") or uploaded_by_name or "").strip()
         is_approved = release_status == "AUTHORIZED"
 
         tech_summary = tech.get("summary") or {}
@@ -166,9 +201,21 @@ def list_managed_jobs(
         if exp["is_expired"]:
             continue
 
-        # Filtro de texto (q): busca en job_id, filename, profile_name, operator
+        # Filtro opcional por usuario propietario ("Solo mis trabajos")
+        if owner_filter:
+            candidates = {
+                uploaded_by.lower(),
+                uploaded_by_name.lower(),
+                str(rel.get("operator") or "").strip().lower(),
+                str(rel.get("operator_name") or "").strip().lower(),
+            }
+            candidates.discard("")
+            if owner_filter not in candidates:
+                continue
+
+        # Filtro de texto (q): busca en job_id, filename, profile_name, operator, uploaded_by
         if q:
-            searchable = f"{job_id} {filename} {profile_name} {profile_id} {operator}".lower()
+            searchable = f"{job_id} {filename} {profile_name} {profile_id} {operator} {uploaded_by} {uploaded_by_name}".lower()
             if q not in searchable:
                 continue
 
@@ -189,7 +236,7 @@ def list_managed_jobs(
         history = job_data.get("version_history") or job_data.get("version_history_summary") or {}
         versions_count = len(history.get("versions", []))
         has_imposed_pdf = bool(meta.get("imposed_pdf_path"))
-        has_ppf = bool(contained_job_path(jobs_root, f"{job_id}").exists() and list(contained_job_path(jobs_root, f"{job_id}").glob("*.ppf"))) if (jobs_root / job_id).exists() else False
+        has_ppf = bool(contained_job_path(jobs_root, f"{job_id}").exists() and list(contained_job_path(jobs_root, f"{job_id}").glob("*.ppf"))) if (jobs_root.exists() and (jobs_root / job_id).exists()) else False
 
         item = {
             "job_id": job_id,
@@ -199,6 +246,9 @@ def list_managed_jobs(
             "release_status": release_status,
             "is_approved": is_approved,
             "operator": operator,
+            "uploaded_by": uploaded_by,
+            "uploaded_by_name": uploaded_by_name,
+            "storage_source": storage_source,
             "errors_count": errors_count,
             "warnings_count": warnings_count,
             "page_count": page_count,

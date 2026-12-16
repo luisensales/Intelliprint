@@ -640,7 +640,7 @@ def inspect_pdf(request: Request, file: UploadFile = File(...)):
     Lightweight instant inspection of uploaded PDF:
     Returns page count, file size, dimensions, and embedded OutputIntent / ICC profile.
     """
-    _require_optional_permission(request, "upload_pdf")
+    auth_user = _require_optional_permission(request, "upload_pdf")
     try:
         validate_pdf_filename(file.filename)
     except ValueError as e:
@@ -693,7 +693,7 @@ def check_pdf(
     selected_icc: Optional[str] = Form(None),
     reuse_job_id: Optional[str] = Form(None),
 ):
-    _require_optional_permission(request, "upload_pdf")
+    auth_user = _require_optional_permission(request, "upload_pdf")
     try:
         validate_pdf_filename(file.filename)
     except ValueError as e:
@@ -737,7 +737,9 @@ def check_pdf(
         "profile_id": profile_id,
         "icc_option": icc_option,
         "selected_icc": selected_icc,
-        "pdf_path": str(file_path)
+        "pdf_path": str(file_path),
+        "uploaded_by": auth_user.get("username", "") if auth_user else "",
+        "uploaded_by_name": (auth_user.get("full_name") or auth_user.get("username") or "") if auth_user else "",
     }
     update_pdf_identity(report, file_path, original_sha256=pdf_sha256)
     capture_original_analysis(report)
@@ -1019,11 +1021,22 @@ def list_jobs_endpoint(
     request: Request,
     q: Optional[str] = Query(None, description="Búsqueda por texto (nombre, ID, perfil, operador)"),
     status: Optional[str] = Query("all", description="Filtro de estado: all, approved, rejected, pending, errors"),
+    mine_only: bool = Query(False, description="Filtrar solo los trabajos subidos por el usuario actual"),
     limit: int = Query(50, ge=1, le=200, description="Límite de resultados"),
 ):
     """Búsqueda y listado filtrado de trabajos almacenados con estado de caducidad."""
-    _require_optional_permission(request, "view_job")
-    return list_managed_jobs(JOBS_DIR, query=q, status_filter=status, limit=limit, ttl_hours=JOB_TTL_HOURS)
+    auth_user = _require_optional_permission(request, "view_job")
+    if mine_only and not auth_user:
+        return {"total": 0, "limit": limit, "query": (q or "").strip().lower(), "status_filter": (status or "all").strip().lower(), "mine_only": True, "jobs": []}
+    owner_username = auth_user.get("username") if (mine_only and auth_user) else None
+    return list_managed_jobs(
+        JOBS_DIR,
+        query=q,
+        status_filter=status,
+        limit=limit,
+        ttl_hours=JOB_TTL_HOURS,
+        owner_username=owner_username,
+    )
 
 
 @app.get("/api/jobs/{job_id}/expiration")
@@ -1032,6 +1045,8 @@ def get_job_expiration_endpoint(request: Request, job_id: str):
     _require_optional_permission(request, "view_job")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
+    if not job_json_path.exists():
+        restore_cloud_job_snapshot(safe_id, JOBS_DIR, UPLOAD_DIR)
     if not job_json_path.exists():
         raise HTTPException(status_code=404, detail="Trabajo no encontrado.")
     with open(job_json_path, "r", encoding="utf-8") as f:
@@ -1044,6 +1059,9 @@ def load_job_endpoint(request: Request, job_id: str):
     """Recupera y rehidrata completamente un trabajo para su carga inmediata en la interfaz."""
     _require_optional_permission(request, "view_job")
     safe_id = safe_job_id(job_id)
+    job_json_path = get_job_json_path(safe_id)
+    if not job_json_path.exists():
+        restore_cloud_job_snapshot(safe_id, JOBS_DIR, UPLOAD_DIR)
     try:
         return get_job_data_for_recovery(safe_id, JOBS_DIR, ttl_hours=JOB_TTL_HOURS)
     except JobManagerError as exc:
@@ -1056,6 +1074,9 @@ def download_production_package_endpoint(request: Request, job_id: str):
     """Descarga el paquete completo de producción (.zip) con PDF final, certificados, informes, CIP3 e historial."""
     _require_optional_permission(request, "view_job")
     safe_id = safe_job_id(job_id)
+    job_json_path = get_job_json_path(safe_id)
+    if not job_json_path.exists():
+        restore_cloud_job_snapshot(safe_id, JOBS_DIR, UPLOAD_DIR)
     try:
         zip_bytes, zip_filename = build_production_package(safe_id, JOBS_DIR, upload_dir=UPLOAD_DIR, engine=engine)
         safe_zip_name = sanitize_download_filename(zip_filename, f"IntelliPrint_Package_{safe_id}.zip")
@@ -5525,7 +5546,7 @@ def batch_upload_endpoint(
     selected_icc: Optional[str] = Form(None)
 ):
     """Valida el lote completo y procesa un PDF cada vez con memoria acotada."""
-    _require_optional_permission(request, "upload_pdf")
+    auth_user = _require_optional_permission(request, "upload_pdf")
     if not files:
         raise HTTPException(status_code=400, detail="No se enviaron archivos.")
 
@@ -5783,7 +5804,7 @@ def load_didactic_scenario_endpoint(
     Carga el PDF real del reto didáctico seleccionado (catálogo o reto propio del docente),
     lo procesa con el motor de preflight y devuelve el reporte completo para análisis en clase.
     """
-    _require_optional_permission(request, "upload_pdf")
+    auth_user = _require_optional_permission(request, "upload_pdf")
     scenario = _find_any_scenario(scenario_id)
     if not scenario:
         raise HTTPException(status_code=404, detail="Reto didáctico no encontrado.")

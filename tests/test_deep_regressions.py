@@ -970,6 +970,58 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertEqual(info_after['bleed_mm'], [56.0, 51.0])
         self.assertEqual(info_after['suggested_bleed_mm'], 3.0)
 
+    def test_list_managed_jobs_includes_cloud_snapshots_and_owner_filter(self):
+        import time
+        import job_manager
+
+        empty_jobs_dir = self.root / 'empty_jobs'
+        empty_jobs_dir.mkdir(parents=True, exist_ok=True)
+        now_ts = int(time.time())
+        snapshots = [
+            {
+                'job_id': 'a1b2c3d4',
+                'filename': 'tarjeta_ana.pdf',
+                'updated_at': now_ts,
+                'job_data': {
+                    'job_meta': {
+                        'job_id': 'a1b2c3d4',
+                        'filename': 'tarjeta_ana.pdf',
+                        'uploaded_by': 'ana01',
+                        'uploaded_by_name': 'Ana López',
+                        'last_activity_timestamp': now_ts,
+                    },
+                    'job_summary': {'pages': 2, 'profile_name': 'Offset 300'},
+                    'triple_result': {'release': {'status': 'PENDING'}, 'technical': {'errors_count': 0}},
+                },
+            },
+            {
+                'job_id': 'e5f6a7b8',
+                'filename': 'poster_luis.pdf',
+                'updated_at': now_ts - 60,
+                'job_data': {
+                    'job_meta': {
+                        'job_id': 'e5f6a7b8',
+                        'filename': 'poster_luis.pdf',
+                        'uploaded_by': 'luis02',
+                        'uploaded_by_name': 'Luis Pérez',
+                        'last_activity_timestamp': now_ts - 60,
+                    },
+                    'job_summary': {'pages': 1, 'profile_name': 'Digital'},
+                    'triple_result': {'release': {'status': 'AUTHORIZED'}, 'technical': {'errors_count': 0}},
+                },
+            },
+        ]
+
+        all_res = job_manager.list_managed_jobs(empty_jobs_dir, cloud_snapshots=snapshots)
+        self.assertEqual(all_res['total'], 2)
+        self.assertEqual(all_res['jobs'][0]['job_id'], 'a1b2c3d4')
+        self.assertEqual(all_res['jobs'][0]['storage_source'], 'cloud')
+        self.assertEqual(all_res['jobs'][0]['uploaded_by_name'], 'Ana López')
+
+        ana_res = job_manager.list_managed_jobs(empty_jobs_dir, owner_username='ana01', cloud_snapshots=snapshots)
+        self.assertEqual(ana_res['total'], 1)
+        self.assertEqual(ana_res['jobs'][0]['job_id'], 'a1b2c3d4')
+
 
 if __name__ == '__main__':
     unittest.main()

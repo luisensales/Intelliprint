@@ -1435,4 +1435,6 @@ test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-e
   assert.ok(html.includes('data-id="boxTrimWidthMm"'));
   assert.ok(html.includes('Certificar ISO / PDF-X'));
   assert.ok(html.includes('Certificación ISO'));
+  assert.ok(html.includes('data-id="jobMineOnlyFilter"'));
+  assert.ok(html.includes('mine_only=${mineOnly'));
 });

@@ -382,7 +382,7 @@ def save_cloud_job_snapshot(
             conn.execute("""
                 DELETE FROM cloud_job_snapshots
                 WHERE job_id NOT IN (
-                    SELECT job_id FROM cloud_job_snapshots ORDER BY updated_at DESC LIMIT 20
+                    SELECT job_id FROM cloud_job_snapshots ORDER BY updated_at DESC LIMIT 100
                 )
             """)
             conn.commit()
@@ -443,4 +443,44 @@ def restore_cloud_job_snapshot(
     except Exception as exc:
         print(f"[db_store] Aviso restaurando snapshot de job {job_id}: {exc}")
         return False
+
+
+def list_cloud_job_snapshots(
+    jobs_dir: Optional[Path] = None,
+    limit: int = 100,
+) -> List[Dict[str, Any]]:
+    """List active (last 24h) job manifests persisted in Neon PostgreSQL."""
+    if not _should_use_cloud_job_snapshots(jobs_dir):
+        return []
+    try:
+        cutoff_ts = int(time.time()) - 86400
+        safe_limit = max(1, min(int(limit), 200))
+        with get_connection() as conn:
+            _ensure_cloud_job_table(conn)
+            rows = conn.execute(
+                """
+                SELECT job_id, filename, report_json, updated_at
+                FROM cloud_job_snapshots
+                WHERE updated_at >= ?
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (cutoff_ts, safe_limit),
+            ).fetchall()
+        items: List[Dict[str, Any]] = []
+        for row in rows:
+            try:
+                job_data = json.loads(row["report_json"])
+            except Exception:
+                continue
+            items.append({
+                "job_id": row["job_id"],
+                "filename": row.get("filename"),
+                "updated_at": row.get("updated_at"),
+                "job_data": job_data,
+            })
+        return items
+    except Exception as exc:
+        print(f"[db_store] Aviso listando snapshots de jobs: {exc}")
+        return []
 
