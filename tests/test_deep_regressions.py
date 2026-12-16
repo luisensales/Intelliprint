@@ -874,6 +874,25 @@ class DeepRegressionTests(unittest.TestCase):
             for side in ('left', 'right', 'top', 'bottom'):
                 self.assertTrue(any(e['touches'].get(side) for e in elems), f'0w stroked frame must trigger {side}')
 
+        # Exterior color-bar swatches above TrimBox must NOT spoof left/right bleed extensions
+        bar_pdf = self.root / 'colorbar_spoof.pdf'
+        with pymupdf.open() as doc:
+            mm = 72.0 / 25.4
+            pg = doc.new_page(width=74 * mm, height=73 * mm)
+            trim = pymupdf.Rect(9.4 * mm, 13.6 * mm, 64.4 * mm, 63.6 * mm)
+            pg.set_trimbox(trim)
+            pg.set_bleedbox(pymupdf.Rect(7.4 * mm, 11.6 * mm, 66.4 * mm, 65.6 * mm))
+            # 2mm blue background filling BleedBox + exterior color-bar patch crossing trim.x0 at y=0..4mm
+            pg.draw_rect(pg.bleedbox, color=None, fill=(0.0, 0.5, 0.8))
+            pg.draw_rect(pymupdf.Rect(6.0 * mm, 0.5 * mm, 11.0 * mm, 4.5 * mm), color=None, fill=(0.2, 0.2, 0.2))
+            doc.save(bar_pdf)
+
+        with pymupdf.open(bar_pdf) as doc:
+            elems = preflight_engine.detect_page_edge_elements(doc[0])
+            left_exts = [e['exts']['left'] for e in elems if e['exts']['left'] is not None]
+            self.assertTrue(left_exts)
+            self.assertLess(max(left_exts), 2.5)
+
 
 if __name__ == '__main__':
     unittest.main()

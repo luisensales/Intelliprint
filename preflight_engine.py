@@ -844,10 +844,12 @@ def detect_page_edge_elements(page, tol_pt=2.83, cached_image_rects=None, cached
     for xref, r in image_rects:
         if r.width < 5 or r.height < 5:
             continue
-        touches_left = (r.x0 <= trim.x0 + tol_pt and r.x1 > trim.x0)
-        touches_top = (r.y0 <= trim.y0 + tol_pt and r.y1 > trim.y0)
-        touches_right = (r.x1 >= trim.x1 - tol_pt and r.x0 < trim.x1)
-        touches_bottom = (r.y1 >= trim.y1 - tol_pt and r.y0 < trim.y1)
+        in_y_span = (r.y1 > trim.y0 - tol_pt and r.y0 < trim.y1 + tol_pt)
+        in_x_span = (r.x1 > trim.x0 - tol_pt and r.x0 < trim.x1 + tol_pt)
+        touches_left = in_y_span and (r.x0 <= trim.x0 + tol_pt and r.x1 > trim.x0)
+        touches_top = in_x_span and (r.y0 <= trim.y0 + tol_pt and r.y1 > trim.y0)
+        touches_right = in_y_span and (r.x1 >= trim.x1 - tol_pt and r.x0 < trim.x1)
+        touches_bottom = in_x_span and (r.y1 >= trim.y1 - tol_pt and r.y0 < trim.y1)
         if touches_left or touches_top or touches_right or touches_bottom:
             ext_l = (trim.x0 - r.x0) * 25.4 / 72.0 if touches_left else None
             ext_t = (trim.y0 - r.y0) * 25.4 / 72.0 if touches_top else None
@@ -885,10 +887,12 @@ def detect_page_edge_elements(page, tol_pt=2.83, cached_image_rects=None, cached
 
     def _record_edge_rect(elem_type, color_val, r):
         outer_tol = 0.5
-        touches_left = (r.x0 <= trim.x0 + tol_pt and r.x1 >= trim.x0 - outer_tol)
-        touches_top = (r.y0 <= trim.y0 + tol_pt and r.y1 >= trim.y0 - outer_tol)
-        touches_right = (r.x1 >= trim.x1 - tol_pt and r.x0 <= trim.x1 + outer_tol)
-        touches_bottom = (r.y1 >= trim.y1 - tol_pt and r.y0 <= trim.y1 + outer_tol)
+        in_y_span = (r.y1 > trim.y0 - tol_pt and r.y0 < trim.y1 + tol_pt)
+        in_x_span = (r.x1 > trim.x0 - tol_pt and r.x0 < trim.x1 + tol_pt)
+        touches_left = in_y_span and (r.x0 <= trim.x0 + tol_pt and r.x1 >= trim.x0 - outer_tol)
+        touches_top = in_x_span and (r.y0 <= trim.y0 + tol_pt and r.y1 >= trim.y0 - outer_tol)
+        touches_right = in_y_span and (r.x1 >= trim.x1 - tol_pt and r.x0 <= trim.x1 + outer_tol)
+        touches_bottom = in_x_span and (r.y1 >= trim.y1 - tol_pt and r.y0 <= trim.y1 + outer_tol)
         if touches_left or touches_top or touches_right or touches_bottom:
             ext_l = (trim.x0 - r.x0) * 25.4 / 72.0 if touches_left else None
             ext_t = (trim.y0 - r.y0) * 25.4 / 72.0 if touches_top else None
