@@ -1437,4 +1437,12 @@ test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-e
   assert.ok(html.includes('Certificación ISO'));
   assert.ok(html.includes('data-id="jobMineOnlyFilter"'));
   assert.ok(html.includes('mine_only=${mineOnly'));
+
+  // Side-by-side comparison & synchronized magnifier on Separations + Comparison tabs
+  assert.ok(!html.includes('id="compSliderInput"'));
+  assert.ok(html.includes('id="sepMagnifierToggleBtn"'));
+  assert.ok(html.includes('id="sepMagnifierLens"'));
+  assert.ok(html.includes('id="compMagnifierToggleBtn"'));
+  assert.ok(html.includes('id="compMagnifierBefore"'));
+  assert.ok(html.includes('id="compMagnifierAfter"'));
 });

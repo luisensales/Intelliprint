@@ -1027,6 +1027,23 @@
                     <i class="fa-solid fa-chevron-right text-[11px]"></i>
                   </button>
                 </div>
+
+                <!-- Lupa de inspección -->
+                <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs">
+                  <button id="sepMagnifierToggleBtn" type="button" onclick="toggleSepMagnifier()"
+                    class="px-2.5 py-1 rounded-md bg-white hover:bg-slate-200 text-slate-700 font-semibold border border-slate-200 transition flex items-center gap-1.5 cursor-pointer"
+                    title="Activar o desactivar la lupa de detalle">
+                    <i class="fa-solid fa-magnifying-glass-plus text-blue-600"></i>
+                    <span>Lupa</span>
+                  </button>
+                  <select data-id="sepMagnifierZoom" onchange="setSepMagnifierZoom(this.value)"
+                    class="bg-white border border-slate-200 rounded-md px-1.5 py-1 text-[11px] font-bold text-slate-800 outline-none cursor-pointer"
+                    title="Nivel de aumento de la lupa">
+                    <option value="2">2x</option>
+                    <option value="3" selected>3x</option>
+                    <option value="4">4x</option>
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -1264,8 +1281,9 @@
                 </div>
 
                 <!-- Separation image container -->
-                <div class="relative flex items-center justify-center w-full h-full min-h-0">
+                <div id="sepPreviewContainer" class="relative flex items-center justify-center w-full h-full min-h-0">
                   <img id="sepPreviewImg" src="" alt="Previsualización de separación" class="w-full h-full object-contain rounded shadow-lg transition-opacity duration-200 hidden">
+                  <div id="sepMagnifierLens" class="hidden pointer-events-none absolute w-44 h-44 rounded-full border-2 border-blue-400 ring-2 ring-slate-950/60 z-30 bg-no-repeat" style="box-shadow: 0 12px 28px rgba(0,0,0,0.65), inset 0 0 0 1px rgba(255,255,255,0.45);"></div>
                   <div id="sepSoftProofBadge" class="hidden absolute top-2 right-2 bg-amber-500/95 text-slate-950 font-bold text-[10px] uppercase tracking-wider px-2.5 py-1 rounded-md shadow-md backdrop-blur-xs flex items-center gap-1.5 border border-amber-300">
                     <i class="fa-solid fa-scroll text-slate-900"></i> <span id="sepSoftProofBadgeText">Soft Proof: Offset natural</span>
                   </div>
@@ -1346,10 +1364,10 @@
             <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-slate-100 pb-3">
               <div>
                 <h4 class="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
-                  <i class="fa-solid fa-code-compare text-blue-600"></i> Comparador Visual con Cortinilla (Split View Antes / Después)
+                  <i class="fa-solid fa-code-compare text-blue-600"></i> Comparador Visual Lado a Lado (Antes / Después)
                 </h4>
                 <p class="text-[11px] text-slate-500 mt-0.5">
-                  Desplaza el divisor interactivo para contrastar en tiempo real el <strong>PDF original subido (Antes)</strong> con el <strong>PDF con correcciones del taller (Después)</strong>.
+                  Contrasta en paralelo la <strong>versión A inicial (izquierda)</strong> con la <strong>versión B actual con cambios (derecha)</strong>.
                 </p>
               </div>
               <div class="flex items-center gap-2 flex-wrap">
@@ -1360,6 +1378,23 @@
                     <option value="100">100 DPI (Rápido)</option>
                     <option value="130" selected>130 DPI (Estándar)</option>
                     <option value="160">160 DPI (Alta nitidez)</option>
+                  </select>
+                </div>
+
+                <!-- Lupa sincronizada -->
+                <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs">
+                  <button id="compMagnifierToggleBtn" type="button" onclick="toggleCompMagnifier()"
+                    class="px-2.5 py-1 rounded-md bg-white hover:bg-slate-200 text-slate-700 font-semibold border border-slate-200 transition flex items-center gap-1.5 cursor-pointer"
+                    title="Activar o desactivar la lupa sincronizada en ambas versiones">
+                    <i class="fa-solid fa-magnifying-glass-plus text-blue-600"></i>
+                    <span>Lupa sincronizada</span>
+                  </button>
+                  <select data-id="compMagnifierZoom" onchange="setCompMagnifierZoom(this.value)"
+                    class="bg-white border border-slate-200 rounded-md px-1.5 py-1 text-[11px] font-bold text-slate-800 outline-none cursor-pointer"
+                    title="Nivel de aumento de la lupa">
+                    <option value="2">2x</option>
+                    <option value="3" selected>3x</option>
+                    <option value="4">4x</option>
                   </select>
                 </div>
 
@@ -1439,41 +1474,36 @@
                 <p>Carga y procesa un PDF para activar el comparador visual.</p>
               </div>
 
-              <!-- Comparison Image Frame -->
-              <div id="compFrameWrapper" class="relative max-w-full max-h-[750px] shadow-2xl rounded overflow-hidden leading-none inline-block">
-                <!-- Base Image: Before (Original) -->
-                <img id="compImgBefore" src="" alt="PDF Original (Antes)" class="block max-h-[720px] max-w-full object-contain pointer-events-none">
-
-                <!-- Overlay Image: After (Corregido) clipped from split pos to 100% -->
-                <img id="compImgAfter" src="" alt="PDF Corregido (Después)" class="absolute inset-0 w-full h-full object-contain pointer-events-none" style="clip-path: polygon(50% 0, 100% 0, 100% 100%, 50% 100%);">
-
-                <!-- Divider Line -->
-                <div id="compDividerLine" class="absolute top-0 bottom-0 pointer-events-none z-20" style="left: 50%; transform: translateX(-50%); width: 2px; background: #3b82f6; box-shadow: 0 0 10px rgba(59,130,246,0.8), 0 0 4px rgba(0,0,0,0.8);">
-                  <!-- Circular Grab Handle -->
-                  <div class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 left-1/2 w-8 h-8 rounded-full bg-blue-600 text-white shadow-xl flex items-center justify-center text-xs border-2 border-white pointer-events-none transition-transform hover:scale-110">
-                    <i class="fa-solid fa-arrows-left-right text-[11px]"></i>
+              <!-- Comparison Image Frame (Side by Side) -->
+              <div id="compFrameWrapper" class="w-full grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+                <!-- Left: Version A (Original) -->
+                <div class="flex flex-col bg-slate-900 rounded-lg border border-slate-800 overflow-hidden">
+                  <div class="px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between text-[11px] font-bold text-slate-200">
+                    <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-blue-500"></span> Versión A · Original (Antes)</span>
+                  </div>
+                  <div id="compBeforeStage" class="relative flex-1 flex items-center justify-center p-2 min-h-[380px] overflow-hidden">
+                    <img id="compImgBefore" src="" alt="PDF Original (Antes)" class="block max-h-[680px] max-w-full object-contain select-none">
+                    <div id="compMagnifierBefore" class="hidden pointer-events-none absolute w-44 h-44 rounded-full border-2 border-blue-400 ring-2 ring-slate-950/60 z-30 bg-no-repeat" style="box-shadow: 0 12px 28px rgba(0,0,0,0.65), inset 0 0 0 1px rgba(255,255,255,0.45);"></div>
                   </div>
                 </div>
 
-                <!-- Floating Labels on Image Corners -->
-                <div class="absolute top-2 left-2 px-2 py-0.5 rounded bg-slate-900/80 backdrop-blur-xs text-white text-[10px] font-bold tracking-wide uppercase border border-slate-700 pointer-events-none z-10">
-                  Original (Antes)
+                <!-- Right: Version B (Actual / Corregido) -->
+                <div class="flex flex-col bg-slate-900 rounded-lg border border-slate-800 overflow-hidden">
+                  <div class="px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between text-[11px] font-bold text-emerald-300">
+                    <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-500"></span> Versión B · Actual (Después)</span>
+                  </div>
+                  <div id="compAfterStage" class="relative flex-1 flex items-center justify-center p-2 min-h-[380px] overflow-hidden">
+                    <img id="compImgAfter" src="" alt="PDF Corregido (Después)" class="block max-h-[680px] max-w-full object-contain select-none">
+                    <div id="compMagnifierAfter" class="hidden pointer-events-none absolute w-44 h-44 rounded-full border-2 border-emerald-400 ring-2 ring-slate-950/60 z-30 bg-no-repeat" style="box-shadow: 0 12px 28px rgba(0,0,0,0.65), inset 0 0 0 1px rgba(255,255,255,0.45);"></div>
+                  </div>
                 </div>
-                <div class="absolute top-2 right-2 px-2 py-0.5 rounded bg-emerald-950/80 backdrop-blur-xs text-emerald-300 text-[10px] font-bold tracking-wide uppercase border border-emerald-700 pointer-events-none z-10">
-                  Corregido (Después)
-                </div>
-
-                <!-- Range Slider Control overlay for effortless drag -->
-                <input type="range" id="compSliderInput" min="0" max="100" value="50" step="0.1"
-                  class="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-30 m-0"
-                  title="Arrastra para deslizar la cortinilla entre el Original y el Corregido">
               </div>
             </div>
 
             <!-- Ayuda rápida -->
             <p class="text-[11px] text-slate-500 text-center">
               <i class="fa-solid fa-lightbulb text-amber-500 mr-1"></i>
-              <strong>Consejo:</strong> Haz clic o arrastra el ratón horizontalmente sobre la imagen para mover la cortinilla. También puedes usar las flechas del teclado cuando el comparador está seleccionado.
+              <strong>Consejo:</strong> Activa la <strong>Lupa sincronizada</strong> y pasa el ratón por cualquier zona de la Versión A o la Versión B para ampliar exactamente el mismo punto en ambas a la vez.
             </p>
           </div>
         </div>
@@ -7755,6 +7785,164 @@
     // COMPARADOR VISUAL ANTES / DESPUES - Split View Slider (Fase 3 Item 4)
     // =========================================================================
 
+    let sepMagnifierEnabled = false;
+    let sepMagnifierZoom = 3;
+    let compMagnifierEnabled = false;
+    let compMagnifierZoom = 3;
+
+    function getRenderedImageBox(img) {
+      if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+      const rect = img.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      const imgRatio = img.naturalWidth / img.naturalHeight;
+      const boxRatio = rect.width / rect.height;
+      let width = rect.width;
+      let height = rect.height;
+      let offsetX = 0;
+      let offsetY = 0;
+      if (imgRatio > boxRatio) {
+        height = rect.width / imgRatio;
+        offsetY = (rect.height - height) / 2;
+      } else {
+        width = rect.height * imgRatio;
+        offsetX = (rect.width - width) / 2;
+      }
+      return {
+        left: rect.left + offsetX,
+        top: rect.top + offsetY,
+        width,
+        height,
+      };
+    }
+
+    function updateLensAtNormalizedPos(img, stage, lens, rx, ry, zoom) {
+      if (!img || !stage || !lens || !img.src || img.classList.contains('hidden')) {
+        if (lens) lens.classList.add('hidden');
+        return;
+      }
+      const box = getRenderedImageBox(img);
+      if (!box) {
+        lens.classList.add('hidden');
+        return;
+      }
+      const stageRect = stage.getBoundingClientRect();
+      const clampedX = Math.max(0, Math.min(1, rx));
+      const clampedY = Math.max(0, Math.min(1, ry));
+      const lensSize = lens.offsetWidth || 176;
+      const half = lensSize / 2;
+      const centerX = box.left - stageRect.left + clampedX * box.width;
+      const centerY = box.top - stageRect.top + clampedY * box.height;
+
+      lens.style.left = `${centerX - half}px`;
+      lens.style.top = `${centerY - half}px`;
+      lens.style.backgroundImage = `url("${img.src}")`;
+      lens.style.backgroundSize = `${box.width * zoom}px ${box.height * zoom}px`;
+      lens.style.backgroundPosition = `${-(clampedX * box.width * zoom - half)}px ${-(clampedY * box.height * zoom - half)}px`;
+      lens.classList.remove('hidden');
+    }
+
+    function updateMagnifierButtonState(btnId, enabled, activeLabel, inactiveLabel) {
+      const btn = document.getElementById(btnId);
+      if (!btn) return;
+      if (enabled) {
+        btn.classList.remove('bg-white', 'text-slate-700', 'hover:bg-slate-200', 'border-slate-200');
+        btn.classList.add('bg-blue-600', 'text-white', 'hover:bg-blue-700', 'border-blue-600');
+      } else {
+        btn.classList.remove('bg-blue-600', 'text-white', 'hover:bg-blue-700', 'border-blue-600');
+        btn.classList.add('bg-white', 'text-slate-700', 'hover:bg-slate-200', 'border-slate-200');
+      }
+      const span = btn.querySelector('span');
+      if (span) span.textContent = enabled ? activeLabel : inactiveLabel;
+    }
+
+    function toggleSepMagnifier(forceState) {
+      sepMagnifierEnabled = typeof forceState === 'boolean' ? forceState : !sepMagnifierEnabled;
+      updateMagnifierButtonState('sepMagnifierToggleBtn', sepMagnifierEnabled, 'Lupa activa', 'Lupa');
+      const img = document.getElementById('sepPreviewImg');
+      const lens = document.getElementById('sepMagnifierLens');
+      if (img) img.style.cursor = sepMagnifierEnabled ? 'crosshair' : '';
+      if (!sepMagnifierEnabled && lens) lens.classList.add('hidden');
+    }
+
+    function setSepMagnifierZoom(val) {
+      const parsed = parseFloat(val);
+      if (!isNaN(parsed) && parsed >= 1.5) sepMagnifierZoom = parsed;
+    }
+
+    function toggleCompMagnifier(forceState) {
+      compMagnifierEnabled = typeof forceState === 'boolean' ? forceState : !compMagnifierEnabled;
+      updateMagnifierButtonState('compMagnifierToggleBtn', compMagnifierEnabled, 'Lupa activa', 'Lupa sincronizada');
+      const imgB = document.getElementById('compImgBefore');
+      const imgA = document.getElementById('compImgAfter');
+      if (imgB) imgB.style.cursor = compMagnifierEnabled ? 'crosshair' : '';
+      if (imgA) imgA.style.cursor = compMagnifierEnabled ? 'crosshair' : '';
+      if (!compMagnifierEnabled) hideCompMagnifierLenses();
+    }
+
+    function setCompMagnifierZoom(val) {
+      const parsed = parseFloat(val);
+      if (!isNaN(parsed) && parsed >= 1.5) compMagnifierZoom = parsed;
+    }
+
+    function hideCompMagnifierLenses() {
+      const lensB = document.getElementById('compMagnifierBefore');
+      const lensA = document.getElementById('compMagnifierAfter');
+      if (lensB) lensB.classList.add('hidden');
+      if (lensA) lensA.classList.add('hidden');
+    }
+
+    function bindPreviewMagnifiers() {
+      const sepStage = document.getElementById('sepPreviewContainer');
+      const sepImg = document.getElementById('sepPreviewImg');
+      const sepLens = document.getElementById('sepMagnifierLens');
+      if (sepStage && sepImg && sepLens && !sepStage.dataset.magnifierBound) {
+        sepStage.dataset.magnifierBound = '1';
+        sepStage.addEventListener('mousemove', (e) => {
+          if (!sepMagnifierEnabled) return;
+          const box = getRenderedImageBox(sepImg);
+          if (!box || e.clientX < box.left || e.clientX > box.left + box.width || e.clientY < box.top || e.clientY > box.top + box.height) {
+            sepLens.classList.add('hidden');
+            return;
+          }
+          const rx = (e.clientX - box.left) / box.width;
+          const ry = (e.clientY - box.top) / box.height;
+          updateLensAtNormalizedPos(sepImg, sepStage, sepLens, rx, ry, sepMagnifierZoom);
+        });
+        sepStage.addEventListener('mouseleave', () => sepLens.classList.add('hidden'));
+      }
+
+      const stageB = document.getElementById('compBeforeStage');
+      const stageA = document.getElementById('compAfterStage');
+      const imgB = document.getElementById('compImgBefore');
+      const imgA = document.getElementById('compImgAfter');
+      const lensB = document.getElementById('compMagnifierBefore');
+      const lensA = document.getElementById('compMagnifierAfter');
+
+      const handleCompMove = (sourceImg, e) => {
+        if (!compMagnifierEnabled) return;
+        const box = getRenderedImageBox(sourceImg);
+        if (!box || e.clientX < box.left || e.clientX > box.left + box.width || e.clientY < box.top || e.clientY > box.top + box.height) {
+          hideCompMagnifierLenses();
+          return;
+        }
+        const rx = (e.clientX - box.left) / box.width;
+        const ry = (e.clientY - box.top) / box.height;
+        updateLensAtNormalizedPos(imgB, stageB, lensB, rx, ry, compMagnifierZoom);
+        updateLensAtNormalizedPos(imgA, stageA, lensA, rx, ry, compMagnifierZoom);
+      };
+
+      if (stageB && imgB && !stageB.dataset.magnifierBound) {
+        stageB.dataset.magnifierBound = '1';
+        stageB.addEventListener('mousemove', (e) => handleCompMove(imgB, e));
+        stageB.addEventListener('mouseleave', hideCompMagnifierLenses);
+      }
+      if (stageA && imgA && !stageA.dataset.magnifierBound) {
+        stageA.dataset.magnifierBound = '1';
+        stageA.addEventListener('mousemove', (e) => handleCompMove(imgA, e));
+        stageA.addEventListener('mouseleave', hideCompMagnifierLenses);
+      }
+    }
+
     function initComparison(pageCount) {
       compTotalPageCount = Math.max(1, pageCount || 1);
       compCurrentPage = 1;
@@ -7762,8 +7950,7 @@
       if (totalSpan) totalSpan.textContent = compTotalPageCount;
       const pageInput = document.getElementById('compPageInput');
       if (pageInput) { pageInput.min = 1; pageInput.max = compTotalPageCount; pageInput.value = 1; }
-      const slider = document.getElementById('compSliderInput');
-      if (slider) { slider.value = 50; compSliderPct = 50; applyCompSliderPos(50); }
+      hideCompMagnifierLenses();
       updateCompNavButtons();
     }
 
@@ -7792,26 +7979,10 @@
       updateComparisonView();
     }
 
-    function applyCompSliderPos(pct) {
-      pct = Math.max(0, Math.min(100, pct));
-      compSliderPct = pct;
-      const afterImg = document.getElementById('compImgAfter');
-      const divLine  = document.getElementById('compDividerLine');
-      if (afterImg) afterImg.style.clipPath = `polygon(${pct}% 0, 100% 0, 100% 100%, ${pct}% 100%)`;
-      if (divLine)  divLine.style.left = `${pct}%`;
-    }
+    function applyCompSliderPos() {}
 
     document.addEventListener('DOMContentLoaded', () => {
-      const slider = document.getElementById('compSliderInput');
-      if (slider) {
-        slider.addEventListener('input', (e) => { applyCompSliderPos(parseFloat(e.target.value)); });
-        slider.addEventListener('keydown', (e) => {
-          if (e.key === 'ArrowLeft')  applyCompSliderPos(compSliderPct - 2);
-          if (e.key === 'ArrowRight') applyCompSliderPos(compSliderPct + 2);
-          const s = document.getElementById('compSliderInput');
-          if (s) s.value = compSliderPct;
-        });
-      }
+      bindPreviewMagnifiers();
       const compTabBtn = document.getElementById('tabComparisonBtn');
       if (compTabBtn) {
         compTabBtn.addEventListener('click', () => { if (currentJobId) updateComparisonView(); });
