@@ -1464,4 +1464,6 @@ test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-e
   assert.ok(html.includes('id="cip3SpotCardsRow"'));
   assert.ok(html.includes('id="cip3SpotFilterPills"'));
   assert.ok(html.includes('id="cip3TableHeadRow"'));
+  assert.ok(html.includes('id="cip3PaperType" onchange="fetchCip3Data()"'));
+  assert.ok(html.includes('paper_film_weight_g_m2'));
 });

@@ -1288,6 +1288,43 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertEqual(dl_att.status_code, 200)
         self.assertTrue(dl_att.headers.get('content-disposition', '').startswith('attachment;'))
 
+    def test_cip3_paper_type_changes_consumption_and_caches_sheet_download(self):
+        import app
+        from fastapi.testclient import TestClient
+
+        src = self.root / 'cip3_paper_test.pdf'
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=200, height=200)
+            page.draw_rect(pymupdf.Rect(20, 20, 180, 180), color=(0, 0, 0), fill=(0, 0, 0))
+            doc.save(src)
+
+        client = TestClient(app.app)
+        with open(src, 'rb') as fh:
+            check_res = client.post('/api/check', files={'file': ('cip3_paper_test.pdf', fh, 'application/pdf')})
+        self.assertEqual(check_res.status_code, 200)
+        job_id = check_res.json()['job_meta']['job_id']
+
+        coated_res = client.post(
+            f'/api/cip3/calculate/{job_id}',
+            json={'num_zones': 16, 'run_length': 500, 'paper_type': 'coated', 'source': 'auto'},
+        )
+        self.assertEqual(coated_res.status_code, 200)
+        coated_data = coated_res.json()
+        self.assertEqual(coated_data['paper_film_weight_g_m2'], 1.2)
+
+        news_res = client.post(
+            f'/api/cip3/calculate/{job_id}',
+            json={'num_zones': 16, 'run_length': 500, 'paper_type': 'newspaper', 'source': 'auto'},
+        )
+        self.assertEqual(news_res.status_code, 200)
+        news_data = news_res.json()
+        self.assertEqual(news_data['paper_film_weight_g_m2'], 0.85)
+        self.assertLess(news_data['ink_consumption']['total_g'], coated_data['ink_consumption']['total_g'])
+
+        pdf_res = client.get(f'/api/cip3/download/pdf/{job_id}?num_zones=16&run_length=500&paper_type=newspaper')
+        self.assertEqual(pdf_res.status_code, 200)
+        self.assertEqual(pdf_res.headers.get('content-type'), 'application/pdf')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -5293,27 +5293,7 @@ def calculate_cip3_endpoint(job_id: str, request: Request, body: dict = Body(def
             paper_type=paper_type
         )
         
-        # Guardar archivo .ppf (incluyendo CMYK + tintas planas / Pantone conservadas)
-        ppf_filename = f"CIP3_{safe_id}_{num_zones}Z.ppf"
-        ppf_path = job_dir / ppf_filename
-        ppf_path_str: Optional[str] = str(ppf_path)
-        ppf_skipped_reason: Optional[str] = None
-        generate_cip3_ppf(
-            cip3_data=cip3_result,
-            output_ppf_path=ppf_path_str,
-            job_id=safe_id,
-            job_title=f"IntelliPrint_Job_{safe_id[:8]}",
-            pdf_path=target_pdf,
-            include_spots=True,
-        )
-        spot_list = cip3_result.get("spot_inks") or []
-        if spot_list:
-            spot_names_str = ", ".join(str(s.get("name") or "") for s in spot_list)
-            ppf_skipped_reason = (
-                f"Tintas planas conservadas e incluidas en el archivo CIP3 (.ppf) y en la Ficha PDF: {spot_names_str}."
-            )
-
-        # Guardar Ficha PDF para el maquinista
+        # Guardar Ficha PDF para el maquinista (ligera e inmediata)
         sheet_pdf_filename = f"Ficha_Tinteros_CIP3_{safe_id}.pdf"
         sheet_pdf_path = job_dir / sheet_pdf_filename
         generate_cip3_pdf_sheet(
@@ -5323,17 +5303,29 @@ def calculate_cip3_endpoint(job_id: str, request: Request, body: dict = Body(def
             job_title=f"IntelliPrint_Job_{safe_id[:8]}"
         )
 
+        # El archivo .ppf (rasterizado a >300 DPI) se genera bajo demanda en /api/cip3/download/ppf/{job_id}
+        # para que cambiar papel/tirada/zonas sea rápido y no sature Render.
+        ppf_filename = f"CIP3_{safe_id}_{num_zones}Z.ppf"
+        ppf_path = job_dir / ppf_filename
+        ppf_skipped_reason: Optional[str] = None
+        spot_list = cip3_result.get("spot_inks") or []
+        if spot_list:
+            spot_names_str = ", ".join(str(s.get("name") or "") for s in spot_list)
+            ppf_skipped_reason = (
+                f"Tintas planas conservadas e incluidas en el archivo CIP3 (.ppf) y en la Ficha PDF: {spot_names_str}."
+            )
+
         cip3_result["source_used"] = sheet_label
         cip3_result["download_ppf_url"] = f"/api/cip3/download/ppf/{safe_id}?num_zones={num_zones}&run_length={run_length}&paper_type={paper_type}"
         cip3_result["ppf_skipped_reason"] = ppf_skipped_reason
         cip3_result["download_pdf_url"] = f"/api/cip3/download/pdf/{safe_id}?num_zones={num_zones}&run_length={run_length}&paper_type={paper_type}"
 
-        # Guardar en metadata de trabajo para consulta posterior
+        # Guardar en metadata de trabajo para consulta posterior y caché instantánea de descargas
         job_meta["last_cip3_calculation"] = {
             "num_zones": num_zones,
             "run_length": run_length,
             "paper_type": paper_type,
-            "ppf_path": ppf_path_str,
+            "ppf_path": str(ppf_path) if ppf_path.exists() else None,
             "sheet_pdf_path": str(sheet_pdf_path),
             "source_pdf_path": str(target_pdf),
             "updated_at": datetime.now().isoformat()
@@ -5378,11 +5370,20 @@ def download_cip3_ppf_endpoint(
     if not target_pdf or not Path(target_pdf).exists():
         raise HTTPException(status_code=404, detail="PDF no disponible.")
     job_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        cip3_res = calculate_ink_zone_coverage(target_pdf, num_zones=num_zones, run_length=run_length, paper_type=paper_type)
-        generate_cip3_ppf(cip3_res, str(ppf_path), safe_id, pdf_path=target_pdf, include_spots=True)
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
+    last_calc = job_meta.get("last_cip3_calculation") or {}
+    if not (
+        ppf_path.exists()
+        and is_current_ppf(ppf_path)
+        and last_calc.get("num_zones") == num_zones
+        and last_calc.get("run_length") == run_length
+        and last_calc.get("paper_type") == paper_type
+        and last_calc.get("source_pdf_path") == str(target_pdf)
+    ):
+        try:
+            cip3_res = calculate_ink_zone_coverage(target_pdf, num_zones=num_zones, run_length=run_length, paper_type=paper_type)
+            generate_cip3_ppf(cip3_res, str(ppf_path), safe_id, pdf_path=target_pdf, include_spots=True)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
 
     return FileResponse(
         path=str(ppf_path),
@@ -5421,11 +5422,19 @@ def download_cip3_pdf_endpoint(
     if not target_pdf or not Path(target_pdf).exists():
         raise HTTPException(status_code=404, detail="PDF no disponible.")
     job_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        cip3_res = calculate_ink_zone_coverage(target_pdf, num_zones=num_zones, run_length=run_length, paper_type=paper_type)
-        generate_cip3_pdf_sheet(cip3_res, str(sheet_pdf_path), safe_id)
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
+    last_calc = job_meta.get("last_cip3_calculation") or {}
+    if not (
+        sheet_pdf_path.exists()
+        and last_calc.get("num_zones") == num_zones
+        and last_calc.get("run_length") == run_length
+        and last_calc.get("paper_type") == paper_type
+        and last_calc.get("source_pdf_path") == str(target_pdf)
+    ):
+        try:
+            cip3_res = calculate_ink_zone_coverage(target_pdf, num_zones=num_zones, run_length=run_length, paper_type=paper_type)
+            generate_cip3_pdf_sheet(cip3_res, str(sheet_pdf_path), safe_id)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
 
     return FileResponse(
         path=str(sheet_pdf_path),

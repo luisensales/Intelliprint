@@ -1985,7 +1985,7 @@
         <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">Número de Zonas / Llaves:</label>
-            <select id="cip3NumZones" class="w-full text-xs font-medium border border-slate-300 rounded-lg p-2 bg-white text-slate-800 focus:ring-2 focus:ring-cyan-500">
+            <select id="cip3NumZones" onchange="fetchCip3Data()" class="w-full text-xs font-medium border border-slate-300 rounded-lg p-2 bg-white text-slate-800 focus:ring-2 focus:ring-cyan-500">
               <option value="32" selected>32 Zonas (Estándar 70/100 cm)</option>
               <option value="24">24 Zonas (Prensa 50/70 cm)</option>
               <option value="16">16 Zonas (Prensa 35/50 cm)</option>
@@ -1995,14 +1995,14 @@
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">Tirada (Pliegos):</label>
             <div class="flex items-center gap-2">
-              <input type="number" id="cip3RunLength" value="1000" min="100" max="1000000" step="500" class="w-full text-xs font-medium border border-slate-300 rounded-lg p-2 bg-white text-slate-800 focus:ring-2 focus:ring-cyan-500">
+              <input type="number" id="cip3RunLength" onchange="fetchCip3Data()" value="1000" min="100" max="1000000" step="500" class="w-full text-xs font-medium border border-slate-300 rounded-lg p-2 bg-white text-slate-800 focus:ring-2 focus:ring-cyan-500">
               <span class="text-[11px] text-slate-400 font-semibold shrink-0">pliegos</span>
             </div>
           </div>
 
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">Tipo de Papel / Soporte:</label>
-            <select id="cip3PaperType" class="w-full text-xs font-medium border border-slate-300 rounded-lg p-2 bg-white text-slate-800 focus:ring-2 focus:ring-cyan-500">
+            <select id="cip3PaperType" onchange="fetchCip3Data()" class="w-full text-xs font-medium border border-slate-300 rounded-lg p-2 bg-white text-slate-800 focus:ring-2 focus:ring-cyan-500">
               <option value="coated" selected>Estucado Comercial (1.20 g/m²)</option>
               <option value="uncoated">Offset / No Estucado (0.95 g/m²)</option>
               <option value="carton">Cartoncillo Packaging (1.30 g/m²)</option>
@@ -10694,6 +10694,7 @@
       try {
         const res = await fetch(`/api/cip3/calculate/${currentJobId}`, {
           method: 'POST',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             num_zones: numZones,
@@ -10786,7 +10787,10 @@
       const totalKgEl = document.getElementById('cip3TotalKg');
       if (totalKgEl) totalKgEl.textContent = ink.total_kg?.toFixed(3) || '0.000';
       const totalGEl = document.getElementById('cip3TotalG');
-      if (totalGEl) totalGEl.textContent = `${ink.total_g?.toFixed(1) || '0.0'} g para ${ink.run_length?.toLocaleString()} pliegos`;
+      if (totalGEl) {
+        const gPerM2 = data.paper_film_weight_g_m2 ? ` · ${data.paper_film_weight_g_m2} g/m²` : '';
+        totalGEl.textContent = `${ink.total_g?.toFixed(1) || '0.0'} g para ${ink.run_length?.toLocaleString()} pliegos${gPerM2}`;
+      }
 
       const setCard = (prefix, covVal, kgVal, gVal) => {
         const cCov = document.getElementById(`cip3${prefix}Cov`);
