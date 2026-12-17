@@ -197,59 +197,45 @@ def draw_standard_report_header(
                 hi = mid - 1
         return (txt[:lo] + '...') if lo > 0 else ''
 
-    cap_x1 = page_w - 28.0
-    cap_x0 = cap_x1 - 227.0
-    max_text_w = max(140.0, cap_x0 - text_x - 10.0)
+    cap_x1 = page_w - 24.0
+    cap_x0 = cap_x1 - 210.0
+    max_text_w = max(140.0, cap_x0 - text_x - 8.0)
+
+    def _fit_fs(val, max_w, fontname, sizes):
+        txt = _safe(val)
+        fs = sizes[-1]
+        for cand in sizes:
+            fs = cand
+            if pymupdf.get_text_length(txt, fontname=fontname, fontsize=cand) <= max_w:
+                break
+        return _fit(txt, max_w, fontname, fs), fs
 
     page.insert_text(pymupdf.Point(text_x, 28), 'Intelli', fontsize=12.5, color=(1, 1, 1), fontname='helv')
     w_intelli = pymupdf.get_text_length('Intelli', fontname='helv', fontsize=12.5)
     page.insert_text(pymupdf.Point(text_x + w_intelli, 28), 'Print', fontsize=12.5, color=(0.0, 0.64, 1.0), fontname='hebo')
     w_print = pymupdf.get_text_length('Print', fontname='hebo', fontsize=12.5)
     title_x = text_x + w_intelli + w_print + 6
-    title_max_w = max(60.0, cap_x0 - title_x - 10.0)
+    title_max_w = max(60.0, cap_x0 - title_x - 8.0)
     if title:
-        safe_title = _safe(title)
-        title_fs = 9.5
-        for cand_fs in (9.5, 8.5, 7.8, 7.2, 6.8):
-            title_fs = cand_fs
-            if pymupdf.get_text_length(safe_title, fontname='helv', fontsize=cand_fs) <= title_max_w:
-                break
-        page.insert_text(
-            pymupdf.Point(title_x, 28),
-            _fit(safe_title, title_max_w, 'helv', title_fs),
-            fontsize=title_fs,
-            color=(0.85, 0.90, 0.95),
-            fontname='helv',
-        )
+        t_txt, t_fs = _fit_fs(title, title_max_w, 'helv', (9.5, 8.5, 7.8, 7.2, 6.8))
+        page.insert_text(pymupdf.Point(title_x, 28), t_txt, fontsize=t_fs, color=(0.85, 0.90, 0.95), fontname='helv')
     if subtitle_1:
-        page.insert_text(
-            pymupdf.Point(text_x, 41),
-            _fit(subtitle_1, max_text_w, 'helv', 7.6),
-            fontsize=7.6,
-            color=(0.78, 0.85, 0.92),
-            fontname='helv',
-        )
+        s1_txt, s1_fs = _fit_fs(subtitle_1, max_text_w, 'helv', (7.6, 7.0, 6.4, 5.9))
+        page.insert_text(pymupdf.Point(text_x, 41), s1_txt, fontsize=s1_fs, color=(0.78, 0.85, 0.92), fontname='helv')
     if subtitle_2:
-        page.insert_text(
-            pymupdf.Point(text_x, 52),
-            _fit(subtitle_2, max_text_w, 'helv', 7.2),
-            fontsize=7.2,
-            color=(0.65, 0.74, 0.84),
-            fontname='helv',
-        )
+        s2_txt, s2_fs = _fit_fs(subtitle_2, max_text_w, 'helv', (7.2, 6.6, 6.1, 5.6))
+        page.insert_text(pymupdf.Point(text_x, 52), s2_txt, fontsize=s2_fs, color=(0.65, 0.74, 0.84), fontname='helv')
 
     p_sales = assets_dir / 'logo-salesianos.png'
     p_mendi = assets_dir / 'logo-mendizabala.png'
     p_edu = assets_dir / 'logo-dept-educacion-1.png'
 
     if p_sales.exists() and p_mendi.exists() and p_edu.exists():
-        cap_x1 = page_w - 28.0
-        cap_x0 = cap_x1 - 227.0
         capsule = pymupdf.Rect(cap_x0, 12, cap_x1, 58)
         page.draw_rect(capsule, fill=(1, 1, 1), radius=0.08)
 
         x0 = cap_x0 + 6.0
-        slot_w = 68.0
+        slot_w = 62.0
         r_sales = pymupdf.Rect(x0, 16, x0 + slot_w, 54)
         page.insert_image(r_sales, filename=str(p_sales), keep_proportion=True)
         div1_x = x0 + slot_w + 3.0

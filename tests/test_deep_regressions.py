@@ -1567,6 +1567,8 @@ class DeepRegressionTests(unittest.TestCase):
                 links = [lnk.get('uri', '') for lnk in doc[0].get_links()]
             self.assertIn('IntelliPrint', txt.replace('\n', ''))
             self.assertIn(expected_title, txt, f'{expected_title!r} missing in {pdf_file.name}')
+            header_lines = [ln for ln in txt.splitlines()[:4] if ln.strip()]
+            self.assertFalse(any(ln.endswith('...') for ln in header_lines), f'Header truncated in {pdf_file.name}: {header_lines}')
             self.assertGreaterEqual(len(imgs), 4, f'Expected 4 header logos in {pdf_file.name}, got {len(imgs)}')
             self.assertIn('https://salesianosurnieta.com/', links)
 
