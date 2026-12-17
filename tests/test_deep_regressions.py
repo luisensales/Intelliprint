@@ -1354,6 +1354,17 @@ class DeepRegressionTests(unittest.TestCase):
             page.Contents = pdf.make_stream(stream)
             pdf.save(src)
 
+        # Also verify faint 1% CMY noise (e.g. ICC rounding) does not trigger false 4C plates
+        noisy_src = self.root / 'k_plus_pantone_faint_noise.pdf'
+        with pikepdf.open(src) as pdf:
+            page = pdf.pages[0]
+            old_stream = page.Contents.read_bytes()
+            page.Contents = pdf.make_stream(old_stream + b'0.01 0.01 0.01 0 k 10 10 2 2 re f\n')
+            pdf.save(noisy_src)
+        noisy_plates = detect_active_ink_plates(noisy_src)
+        self.assertEqual(noisy_plates['process_plates'], ['K'])
+        self.assertEqual(noisy_plates['spot_plates'], ['PANTONE 1797 PC'])
+
         plates = detect_active_ink_plates(src)
         self.assertEqual(plates['process_plates'], ['K'])
         self.assertEqual(plates['spot_plates'], ['PANTONE 1797 PC'])

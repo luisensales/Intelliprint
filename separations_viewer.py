@@ -655,18 +655,22 @@ def detect_active_ink_plates(pdf_path: str | Path, dpi: int = 72) -> dict[str, A
         with pymupdf.open(str(pdf_path)) as doc:
             page_count = len(doc)
 
-    max_vals = [0, 0, 0, 0]
+    active = [False, False, False, False]
     src = mem_no_spots if mem_no_spots is not None else pdf_path
     for page_idx in range(page_count):
         arr, _ = _render_cmyk_pixmap_array(src, page_idx, dpi=dpi, show_boxes=False)
         for ch_idx in range(4):
-            ch_max = int(arr[:, :, ch_idx].max()) if arr.size else 0
-            if ch_max > max_vals[ch_idx]:
-                max_vals[ch_idx] = ch_max
+            if active[ch_idx] or not arr.size:
+                continue
+            ch = arr[:, :, ch_idx]
+            # Exigir presencia real de tinta (>= ~4% en al menos 8 px o cobertura media >= 0.06%)
+            # para evitar falsos positivos por redondeo ICC o antialiasing de 1-2 píxeles.
+            if int(np.count_nonzero(ch >= 10)) >= 8 or float(ch.mean()) >= 0.15:
+                active[ch_idx] = True
         del arr
 
     process_plates = [
-        ch_name for ch_name, ch_max in zip(("C", "M", "Y", "K"), max_vals) if ch_max >= 2
+        ch_name for ch_name, is_active in zip(("C", "M", "Y", "K"), active) if is_active
     ]
     return {
         "process_plates": process_plates,
