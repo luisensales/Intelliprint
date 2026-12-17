@@ -238,42 +238,42 @@
       </div>
 
       <!-- Bottom Row: Structured Industrial Cockpit Bar (Grouped by Domain) -->
-      <div class="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-800/80">
-        <div class="flex flex-wrap items-center gap-1.5 min-w-0 py-0.5">
+      <div class="flex flex-wrap xl:flex-nowrap items-center justify-between gap-1 pt-2 border-t border-slate-800/80">
+        <div class="flex flex-wrap xl:flex-nowrap items-center gap-1 min-w-0 py-0.5">
 
           <!-- Bloque 1: Flujo & Archivos -->
-          <div class="inline-flex items-center gap-1 bg-slate-950/70 border border-slate-800 rounded-xl px-1.5 py-1 shrink-0">
-            <span class="text-[9px] font-extrabold uppercase tracking-widest text-slate-500 px-1 select-none hidden xl:inline" data-i18n="nav.group_flow">Flujo</span>
-            <button id="headerNewPdfBtn" onclick="resetToNewAnalysis()" class="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg transition cursor-pointer whitespace-nowrap" title="Comenzar desde el principio con otro PDF">
+          <div class="inline-flex items-center gap-0.5 bg-slate-950/70 border border-slate-800 rounded-xl px-1 py-1 shrink-0">
+            <span class="text-[9px] font-extrabold uppercase tracking-widest text-slate-500 px-1 select-none hidden 2xl:inline" data-i18n="nav.group_flow">Flujo</span>
+            <button id="headerNewPdfBtn" onclick="resetToNewAnalysis()" class="hidden sm:inline-flex items-center gap-1 px-2 py-1 bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold rounded-lg transition cursor-pointer whitespace-nowrap" title="Comenzar desde el principio con otro PDF">
               <i class="fa-solid fa-plus-circle"></i> <span data-i18n="nav.new_pdf">Nuevo PDF</span>
             </button>
-            <button onclick="openJobsManagementModal()" class="inline-flex items-center gap-1.5 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-xs font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Gestión de Trabajos (Búsqueda, Filtros, Caducidad 24h y Paquetes de Producción)">
+            <button onclick="openJobsManagementModal()" class="inline-flex items-center gap-1 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-[11px] font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Gestión de Trabajos (Búsqueda, Filtros, Caducidad 24h y Paquetes de Producción)">
               <i class="fa-solid fa-folder-open text-cyan-400"></i> <span data-i18n="nav.jobs">Trabajos</span>
               <span id="jobsCountBadge" class="hidden px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">0</span>
             </button>
-            <button onclick="openProfileManagerModal()" class="inline-flex items-center gap-1.5 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-xs font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Editor de Perfiles de Preflight Personalizados (Crear, Editar, Exportar JSON)">
+            <button onclick="openProfileManagerModal()" class="inline-flex items-center gap-1 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-[11px] font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Editor de Perfiles de Preflight Personalizados (Crear, Editar, Exportar JSON)">
               <i class="fa-solid fa-sliders text-indigo-400"></i> <span data-i18n="nav.profiles">Perfiles</span>
             </button>
           </div>
 
           <!-- Bloque 2: Producción & Calidad -->
-          <div class="inline-flex items-center gap-1 bg-slate-950/70 border border-slate-800 rounded-xl px-1.5 py-1 shrink-0">
-            <span class="text-[9px] font-extrabold uppercase tracking-widest text-slate-500 px-1 select-none hidden xl:inline" data-i18n="nav.group_shop">Taller</span>
-            <button onclick="openProductionOrderModal()" class="inline-flex items-center gap-1.5 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-xs font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Orden de Producción: Conectar producto, máquina, papel y acabados con preflight e imposición">
+          <div class="inline-flex items-center gap-0.5 bg-slate-950/70 border border-slate-800 rounded-xl px-1 py-1 shrink-0">
+            <span class="text-[9px] font-extrabold uppercase tracking-widest text-slate-500 px-1 select-none hidden 2xl:inline" data-i18n="nav.group_shop">Taller</span>
+            <button onclick="openProductionOrderModal()" class="inline-flex items-center gap-1 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-[11px] font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Orden de Producción: Conectar producto, máquina, papel y acabados con preflight e imposición">
               <i class="fa-solid fa-clipboard-list text-amber-400"></i> <span data-i18n="nav.production_order">Orden Producción</span>
             </button>
-            <button onclick="openGwgValidationModal()" class="inline-flex items-center gap-1.5 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-xs font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Certificación ISO / PDF-X: Validación pericial con evidencia técnica e impacto en taller">
+            <button onclick="openGwgValidationModal()" class="inline-flex items-center gap-1 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-[11px] font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Certificación ISO / PDF-X: Validación pericial con evidencia técnica e impacto en taller">
               <i class="fa-solid fa-certificate text-emerald-400"></i> <span data-i18n="nav.gwg">Certificación ISO</span>
             </button>
           </div>
 
           <!-- Bloque 3: Aula & Formación FP -->
-          <div class="inline-flex items-center gap-1 bg-slate-950/70 border border-slate-800 rounded-xl px-1.5 py-1 shrink-0">
-            <span class="text-[9px] font-extrabold uppercase tracking-widest text-slate-500 px-1 select-none hidden xl:inline" data-i18n="nav.group_fp">Aula FP</span>
-            <button onclick="openDidacticModal()" class="inline-flex items-center gap-1.5 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-xs font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Modo Didáctico y Simulador de Taller para Alumnos FP">
+          <div class="inline-flex items-center gap-0.5 bg-slate-950/70 border border-slate-800 rounded-xl px-1 py-1 shrink-0">
+            <span class="text-[9px] font-extrabold uppercase tracking-widest text-slate-500 px-1 select-none hidden 2xl:inline" data-i18n="nav.group_fp">Aula FP</span>
+            <button onclick="openDidacticModal()" class="inline-flex items-center gap-1 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-[11px] font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Modo Didáctico y Simulador de Taller para Alumnos FP">
               <i class="fa-solid fa-graduation-cap text-amber-300"></i> <span data-i18n="nav.simulator">Simulador FP</span>
             </button>
-            <button onclick="openFpClassroomModal()" class="inline-flex items-center gap-1.5 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-xs font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Panel Docente FP (Grupos, Entregas, Rúbricas y Evolución) y Tareas del Alumnado">
+            <button onclick="openFpClassroomModal()" class="inline-flex items-center gap-1 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-[11px] font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Panel Docente FP (Grupos, Entregas, Rúbricas y Evolución) y Tareas del Alumnado">
               <i class="fa-solid fa-chalkboard-user text-violet-400"></i> <span data-i18n="nav.teacher_panel">Panel Docente</span>
             </button>
           </div>
@@ -281,12 +281,12 @@
         </div>
 
         <!-- Bloque 4: Entorno, Cabina & Ayuda (Siempre anclado a la derecha sin saltar de línea) -->
-        <div class="inline-flex items-center gap-1 bg-slate-950/70 border border-slate-800 rounded-xl px-1.5 py-1 shrink-0 ml-auto">
-          <button onclick="openManualModal()" class="inline-flex items-center gap-1.5 px-2 py-1 hover:bg-slate-800 text-slate-300 hover:text-white text-xs font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Manual Oficial de Usuario y Guía de Operación (PDF)">
+        <div class="inline-flex items-center gap-0.5 bg-slate-950/70 border border-slate-800 rounded-xl px-1 py-1 shrink-0 ml-auto">
+          <button onclick="openManualModal()" class="inline-flex items-center gap-1 px-2 py-1 hover:bg-slate-800 text-slate-300 hover:text-white text-[11px] font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Manual Oficial de Usuario y Guía de Operación (PDF)">
             <i class="fa-solid fa-file-pdf text-red-400"></i> <span data-i18n="nav.manual">Manual (PDF)</span>
           </button>
           <div class="h-3.5 w-px bg-slate-800"></div>
-          <button id="themeToggleBtn" onclick="toggleKioskTheme()" class="inline-flex items-center gap-1.5 px-2 py-1 hover:bg-slate-800 text-slate-300 hover:text-white text-xs font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Conmutar Modo Cabina de Máquina D50 (Fondo oscuro antirreflejo para pupitres de prensa ISO 3664 · Alt+K)">
+          <button id="themeToggleBtn" onclick="toggleKioskTheme()" class="inline-flex items-center gap-1 px-2 py-1 hover:bg-slate-800 text-slate-300 hover:text-white text-[11px] font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Conmutar Modo Cabina de Máquina D50 (Fondo oscuro antirreflejo para pupitres de prensa ISO 3664 · Alt+K)">
             <i class="fa-solid fa-moon text-amber-300"></i> <span id="themeToggleLabel">Cabina D50</span>
           </button>
           <button onclick="toggleFullScreen()" class="hidden md:inline-flex items-center gap-1 px-1.5 py-1 hover:bg-slate-800 text-slate-400 hover:text-white text-xs font-medium rounded-lg transition cursor-pointer" title="Pantalla Completa / Kiosko Táctil para Pupitre de Máquina">
