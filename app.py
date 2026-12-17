@@ -152,6 +152,7 @@ from auth_manager import (
     generate_client_approval_link,
     get_client_approval_by_token,
     list_client_approvals_for_job,
+    list_recent_client_responses,
     submit_client_decision,
     get_db_status,
     is_demo_mode_enabled,
@@ -1992,6 +1993,28 @@ def _collect_client_approval_summary(job_data: dict, job_id: str, base_url: str)
         "latest_response": responses[0] if responses else None,
         "responses": responses,
     }
+
+
+@app.get("/api/client-approval/recent")
+def get_recent_client_approvals_endpoint(request: Request, limit: int = Query(15, ge=1, le=50)):
+    """Devuelve las respuestas recientes de clientes para la bandeja de avisos en cabecera."""
+    _require_optional_permission(request, "share_client_approval")
+    rows = list_recent_client_responses(limit=limit)
+    enriched = []
+    for r in rows:
+        jid = r.get("job_id")
+        fname = "documento.pdf"
+        if jid:
+            try:
+                jp = get_job_json_path(safe_job_id(jid))
+                if jp.exists():
+                    with open(jp, "r", encoding="utf-8") as fh:
+                        jdata = json.load(fh)
+                    fname = (jdata.get("job_meta") or {}).get("filename") or fname
+            except Exception:
+                pass
+        enriched.append({**r, "filename": fname})
+    return {"responses": enriched, "total": len(enriched)}
 
 
 @app.get("/api/client-approval/status/{job_id}")

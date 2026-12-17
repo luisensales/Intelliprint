@@ -1607,6 +1607,22 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertEqual(reopen_res.json()['latest_response']['status'], 'REJECTED')
         self.assertIn('943 000 111', reopen_res.json()['latest_response']['notes'])
 
+        # Option 2: jobs list exposes client_approval_status + notes
+        jobs_res = client.get('/api/jobs?limit=20')
+        self.assertEqual(jobs_res.status_code, 200)
+        job_row = next((j for j in jobs_res.json()['jobs'] if j['job_id'] == job_id), None)
+        self.assertIsNotNone(job_row)
+        self.assertEqual(job_row['client_approval_status'], 'REJECTED')
+        self.assertIn('943 000 111', job_row['client_approval_notes'])
+
+        # Option 3: recent client responses inbox endpoint
+        recent_res = client.get('/api/client-approval/recent')
+        self.assertEqual(recent_res.status_code, 200)
+        recent_row = next((r for r in recent_res.json()['responses'] if r['job_id'] == job_id), None)
+        self.assertIsNotNone(recent_row)
+        self.assertEqual(recent_row['filename'], 'client_notes_test.pdf')
+        self.assertIn('943 000 111', recent_row['notes'])
+
     def test_cip3_coverage_and_pdf_sheet_omit_inactive_cmy_plates_for_k_plus_spot(self):
         import cip3_engine
         import pikepdf

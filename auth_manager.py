@@ -811,6 +811,44 @@ def list_client_approvals_for_job(job_id: str, db_path: Optional[Path] = None) -
         return [dict(row) for row in cursor.fetchall()]
 
 
+def list_recent_client_responses(limit: int = 20, db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Lista las respuestas más recientes de clientes (APPROVED o REJECTED) para la bandeja de avisos."""
+    init_auth_db(db_path)
+    safe_limit = max(1, min(int(limit), 100))
+    with get_db_connection(db_path) as conn:
+        cursor = conn.execute(
+            """
+            SELECT token, job_id, status, client_name, client_email, decision, notes, created_at, decided_at
+            FROM client_approvals
+            WHERE UPPER(COALESCE(status, '')) IN ('APPROVED', 'REJECTED')
+            ORDER BY COALESCE(decided_at, created_at) DESC, created_at DESC
+            LIMIT ?
+            """,
+            (safe_limit,),
+        )
+        return [dict(row) for row in cursor.fetchall()]
+
+
+def list_latest_client_approvals_map(db_path: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
+    """Devuelve un mapa job_id -> última solicitud/respuesta de VºBº de cliente."""
+    init_auth_db(db_path)
+    with get_db_connection(db_path) as conn:
+        cursor = conn.execute(
+            """
+            SELECT token, job_id, status, client_name, client_email, decision, notes, created_at, decided_at
+            FROM client_approvals
+            ORDER BY COALESCE(decided_at, created_at) DESC, created_at DESC
+            """
+        )
+        latest: Dict[str, Dict[str, Any]] = {}
+        for row in cursor.fetchall():
+            d = dict(row)
+            jid = d.get("job_id")
+            if jid and jid not in latest:
+                latest[jid] = d
+        return latest
+
+
 # Inicialización automática local al cargar el módulo (evitar bloqueo en arranque si Postgres remoto tarda)
 if not is_postgres_configured():
     try:

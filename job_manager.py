@@ -161,6 +161,12 @@ def list_managed_jobs(
             "storage_source": "cloud",
         }
 
+    try:
+        from auth_manager import list_latest_client_approvals_map
+        approvals_map = list_latest_client_approvals_map()
+    except Exception:
+        approvals_map = {}
+
     results = []
     for job_id, entry in entries_by_id.items():
         job_data = entry["job_data"]
@@ -238,6 +244,15 @@ def list_managed_jobs(
         has_imposed_pdf = bool(meta.get("imposed_pdf_path"))
         has_ppf = bool(contained_job_path(jobs_root, f"{job_id}").exists() and list(contained_job_path(jobs_root, f"{job_id}").glob("*.ppf"))) if (jobs_root.exists() and (jobs_root / job_id).exists()) else False
 
+        db_appr = approvals_map.get(job_id)
+        rec_appr = job_data.get("client_approval_record") if isinstance(job_data.get("client_approval_record"), dict) else None
+        pend_appr = job_data.get("client_approval") if isinstance(job_data.get("client_approval"), dict) else None
+        eff_appr = db_appr or rec_appr or pend_appr
+        client_approval_status = str(eff_appr.get("status") or "").upper() or None if eff_appr else None
+        client_approval_client = (eff_appr.get("client_name") or None) if eff_appr else None
+        client_approval_notes = str(eff_appr.get("notes") or "").strip()[:160] if eff_appr else ""
+        client_approval_decided_at = eff_appr.get("decided_at") if eff_appr else None
+
         item = {
             "job_id": job_id,
             "filename": filename,
@@ -256,6 +271,10 @@ def list_managed_jobs(
             "has_imposed_pdf": has_imposed_pdf,
             "has_ppf": has_ppf,
             "versions_count": versions_count,
+            "client_approval_status": client_approval_status,
+            "client_approval_client": client_approval_client,
+            "client_approval_notes": client_approval_notes,
+            "client_approval_decided_at": client_approval_decided_at,
             "expiration": exp,
             "last_activity_timestamp": exp["last_activity_timestamp"],
         }

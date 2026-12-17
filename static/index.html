@@ -211,6 +211,23 @@
             <button type="button" data-lang-btn="en" onclick="setAppLanguage('en')" class="px-2 py-1 rounded-lg text-slate-300 hover:text-white transition cursor-pointer" title="English">EN</button>
           </div>
 
+          <!-- Bandeja de Respuestas de Clientes (VºBº) -->
+          <div id="clientInboxWrapper" class="relative shrink-0">
+            <button id="clientInboxBtn" type="button" onclick="toggleClientInbox()" class="relative inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 hover:text-white transition cursor-pointer" title="Respuestas recientes de clientes (Visto Bueno)">
+              <i class="fa-solid fa-bell text-sm"></i>
+              <span id="clientInboxCount" class="hidden absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center shadow-sm">0</span>
+            </button>
+            <div id="clientInboxDropdown" class="hidden absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200 text-slate-800 z-50 overflow-hidden">
+              <div class="px-4 py-2.5 bg-slate-900 text-white flex items-center justify-between">
+                <span class="text-xs font-bold flex items-center gap-1.5"><i class="fa-solid fa-inbox text-sky-400"></i> Respuestas de Clientes (VºBº)</span>
+                <button type="button" onclick="refreshClientInbox()" class="text-[11px] text-sky-300 hover:text-white font-semibold cursor-pointer" title="Actualizar bandeja"><i class="fa-solid fa-rotate"></i></button>
+              </div>
+              <div id="clientInboxList" class="max-h-80 overflow-y-auto divide-y divide-slate-100 text-xs">
+                <div class="p-4 text-center text-slate-400">Cargando respuestas...</div>
+              </div>
+            </div>
+          </div>
+
           <!-- Sección de Usuario / Sesión RBAC -->
           <div id="authUserBadge" class="shrink-0 flex items-center">
             <button onclick="openAuthModal()" class="inline-flex items-center gap-1.5 px-3 py-2 bg-gradient-to-r from-blue-700 to-indigo-700 hover:from-blue-600 hover:to-indigo-600 text-white text-xs font-bold rounded-xl shadow-xs border border-blue-500/30 transition cursor-pointer" title="Iniciar sesión con tu cuenta de taller (Diseñador, CTP, Responsable o Docente)">
@@ -584,6 +601,9 @@
           </div>
 
         </div>
+
+        <!-- Banner destacado de respuesta del cliente (VºBº / Cambios solicitados) -->
+        <div id="clientApprovalBanner" class="hidden rounded-xl border p-4 shadow-sm"></div>
 
         <!-- Version History & Timeline Bar (Mejora 2: Historial, Deshacer, Restaurar y Comparar) -->
         <div id="versionTimelinePanel" class="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-xl p-3.5 shadow-sm border border-slate-800">
@@ -5279,6 +5299,8 @@
       currentJobId = data.job_meta.job_id;
       currentReport = data;
       if (typeof updateClientApprovalBtnBadge === 'function') updateClientApprovalBtnBadge(data?.client_approval_record);
+      if (typeof renderClientApprovalBanner === 'function') renderClientApprovalBanner(data?.client_approval_record);
+      if (typeof syncClientApprovalForJob === 'function') syncClientApprovalForJob(currentJobId, data);
       if (typeof syncActiveFpPracticeUi === 'function') syncActiveFpPracticeUi();
       if (typeof loadJobHistory === 'function') loadJobHistory();
       const release = data.triple_result?.release || {};
@@ -11575,6 +11597,18 @@
               ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-200"><i class="fa-solid fa-ban mr-1"></i>RECHAZADO</span>'
               : '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700 border border-slate-300"><i class="fa-solid fa-clock mr-1"></i>PENDIENTE</span>');
 
+          const caSt = String(job.client_approval_status || '').toUpperCase();
+          const clientApprBadge = caSt === 'REJECTED'
+            ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300"><i class="fa-solid fa-comment-dots mr-1"></i>VºBº: Cambios</span>'
+            : (caSt === 'APPROVED'
+              ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300"><i class="fa-solid fa-check mr-1"></i>VºBº: OK</span>'
+              : (caSt === 'PENDING'
+                ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300"><i class="fa-solid fa-paper-plane mr-1"></i>VºBº: Pendiente</span>'
+                : ''));
+          const clientNotesSnippet = job.client_approval_notes
+            ? `<p class="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1 mt-1 truncate" title="${escapeHtml(job.client_approval_notes)}"><strong>${escapeHtml(job.client_approval_client || 'Cliente')}:</strong> ${escapeHtml(job.client_approval_notes)}</p>`
+            : '';
+
           const isCurrentActive = job.job_id === currentJobId;
 
           const safeJobId = escapeHtml(String(job.job_id ?? ''));
@@ -11586,8 +11620,10 @@
                 <div class="flex items-center gap-2 flex-wrap">
                   <h4 class="font-bold text-slate-900 text-sm truncate" title="${escapeHtml(job.filename)}">${escapeHtml(job.filename)}</h4>
                   ${statusBadge}
+                  ${clientApprBadge}
                   ${isCurrentActive ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-300"><i class="fa-solid fa-arrow-pointer mr-1"></i>ACTUAL</span>' : ''}
                 </div>
+                ${clientNotesSnippet}
                 <div class="flex items-center gap-2 text-xs text-slate-500 font-mono flex-wrap">
                   <span>ID: <strong class="text-slate-800">${safeJobId}</strong></span>
                   <button onclick="copyJobIdToClipboard('${safeJobId}')" class="text-indigo-600 hover:text-indigo-800 text-[11px] font-sans" title="Copiar ID"><i class="fa-regular fa-copy"></i></button>
@@ -13495,6 +13531,211 @@
       }
     }
 
+    let clientApprovalPollTimer = null;
+    const seenClientApprovalTokens = new Set();
+
+    function stopClientApprovalPolling() {
+      if (clientApprovalPollTimer) {
+        clearInterval(clientApprovalPollTimer);
+        clientApprovalPollTimer = null;
+      }
+    }
+
+    function renderClientApprovalBanner(record) {
+      const banner = document.getElementById('clientApprovalBanner');
+      if (!banner) return;
+      const st = String(record?.status || '').toUpperCase();
+      if (!record || (st !== 'REJECTED' && st !== 'APPROVED')) {
+        banner.classList.add('hidden');
+        banner.innerHTML = '';
+        return;
+      }
+      const isRejected = st === 'REJECTED';
+      const wrapCls = isRejected
+        ? 'bg-rose-50 border-rose-300 text-rose-950'
+        : 'bg-emerald-50 border-emerald-300 text-emerald-950';
+      const badgeCls = isRejected
+        ? 'bg-rose-600 text-white'
+        : 'bg-emerald-600 text-white';
+      const titleTxt = isRejected ? 'CAMBIOS SOLICITADOS POR EL CLIENTE' : 'VISTO BUENO APROBADO POR EL CLIENTE';
+      const clientName = escapeHtml(record.client_name || 'Cliente');
+      const clientEmail = record.client_email ? ` (${escapeHtml(record.client_email)})` : '';
+      const decidedAt = record.decided_at ? escapeHtml(String(record.decided_at).slice(0, 19).replace('T', ' ') + ' UTC') : '';
+      const notes = String(record.notes || '').trim();
+      const notesBlock = notes
+        ? `<div class="mt-2 p-2.5 rounded-lg bg-white border ${isRejected ? 'border-rose-200' : 'border-emerald-200'} text-slate-800 text-xs whitespace-pre-wrap leading-relaxed">${escapeHtml(notes)}</div>`
+        : '';
+
+      banner.className = `rounded-xl border p-4 shadow-sm ${wrapCls}`;
+      banner.innerHTML = `
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="space-y-1 flex-1 min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${badgeCls}">${titleTxt}</span>
+              <span class="text-xs font-bold">${clientName}${clientEmail}</span>
+              ${decidedAt ? `<span class="text-[10px] font-mono opacity-75">${decidedAt}</span>` : ''}
+            </div>
+            ${notesBlock}
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" onclick="openClientApprovalModal()" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 shadow-xs transition cursor-pointer">
+              <i class="fa-solid fa-paper-plane text-sky-600 mr-1"></i> Ver / Nuevo enlace
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    function applyClientApprovalPayload(data, announceIfNew = false) {
+      if (!data) return;
+      const latest = data.latest_response || null;
+      if (currentReport && latest) {
+        currentReport.client_approval_record = latest;
+      }
+      updateClientApprovalBtnBadge(latest);
+      renderClientApprovalBanner(latest);
+
+      const modal = document.getElementById('clientApprovalModal');
+      if (modal && !modal.classList.contains('hidden')) {
+        renderClientApprovalStatus(data);
+      }
+
+      if (latest && latest.token) {
+        const isNew = !seenClientApprovalTokens.has(latest.token);
+        seenClientApprovalTokens.add(latest.token);
+        if (announceIfNew && isNew) {
+          const st = String(latest.status || '').toUpperCase();
+          const msg = st === 'REJECTED'
+            ? `El cliente (${latest.client_name || 'Cliente'}) ha solicitado cambios.`
+            : `El cliente (${latest.client_name || 'Cliente'}) ha dado el Visto Bueno.`;
+          notifyUser(msg, st === 'REJECTED' ? 'warning' : 'success');
+          refreshClientInbox();
+        }
+      }
+
+      if (data.pending_approval && (!latest || (data.pending_approval.created_at && latest.decided_at && data.pending_approval.created_at > latest.decided_at))) {
+        startClientApprovalPolling(data.job_id || currentJobId);
+      } else {
+        stopClientApprovalPolling();
+      }
+    }
+
+    async function pollClientApprovalOnce(jobId, announceIfNew = true) {
+      if (!jobId || jobId !== currentJobId) return;
+      try {
+        const resp = await fetch(`/api/client-approval/status/${encodeURIComponent(jobId)}`, { cache: 'no-store' });
+        if (!resp.ok || jobId !== currentJobId) return;
+        const data = await resp.json();
+        applyClientApprovalPayload(data, announceIfNew);
+      } catch (_err) {
+        // Silencioso en polling en segundo plano
+      }
+    }
+
+    function startClientApprovalPolling(jobId) {
+      stopClientApprovalPolling();
+      if (!jobId) return;
+      clientApprovalPollTimer = setInterval(() => {
+        if (currentJobId === jobId && document.visibilityState !== 'hidden') {
+          pollClientApprovalOnce(jobId, true);
+        }
+      }, 15000);
+    }
+
+    async function syncClientApprovalForJob(jobId, reportData) {
+      stopClientApprovalPolling();
+      const existing = reportData?.client_approval_record;
+      if (existing?.token) {
+        seenClientApprovalTokens.add(existing.token);
+      }
+      await pollClientApprovalOnce(jobId, false);
+    }
+
+    function toggleClientInbox() {
+      const dd = document.getElementById('clientInboxDropdown');
+      if (!dd) return;
+      const willOpen = dd.classList.contains('hidden');
+      dd.classList.toggle('hidden');
+      if (willOpen) refreshClientInbox();
+    }
+
+    async function refreshClientInbox() {
+      const badge = document.getElementById('clientInboxCount');
+      const listEl = document.getElementById('clientInboxList');
+      try {
+        const resp = await fetch('/api/client-approval/recent?limit=15', { cache: 'no-store' });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const responses = Array.isArray(data.responses) ? data.responses : [];
+        const rejectedCount = responses.filter(r => String(r.status || '').toUpperCase() === 'REJECTED').length;
+        const displayCount = rejectedCount > 0 ? rejectedCount : responses.length;
+        if (badge) {
+          if (displayCount > 0) {
+            badge.textContent = displayCount > 9 ? '9+' : String(displayCount);
+            badge.classList.remove('hidden');
+            badge.classList.toggle('bg-rose-600', rejectedCount > 0);
+            badge.classList.toggle('bg-emerald-600', rejectedCount === 0);
+          } else {
+            badge.classList.add('hidden');
+          }
+        }
+        if (listEl) {
+          if (responses.length === 0) {
+            listEl.innerHTML = '<div class="p-4 text-center text-slate-400">No hay respuestas recientes de clientes.</div>';
+          } else {
+            listEl.innerHTML = responses.map(r => {
+              const isRej = String(r.status || '').toUpperCase() === 'REJECTED';
+              const pill = isRej
+                ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold text-[10px]">Cambios</span>'
+                : '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">OK</span>';
+              const jid = escapeHtml(String(r.job_id || ''));
+              const fname = escapeHtml(String(r.filename || 'documento.pdf'));
+              const cname = escapeHtml(String(r.client_name || 'Cliente'));
+              const notes = escapeHtml(String(r.notes || '').trim());
+              const dt = escapeHtml(String(r.decided_at || '').slice(0, 16).replace('T', ' '));
+              return `
+                <button type="button" onclick="document.getElementById('clientInboxDropdown')?.classList.add('hidden'); recoverJobById('${jid}');" class="w-full text-left p-3 hover:bg-slate-50 transition cursor-pointer block">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-bold text-slate-900 truncate">${fname}</span>
+                    ${pill}
+                  </div>
+                  <div class="flex items-center justify-between text-[11px] text-slate-500 mt-0.5">
+                    <span class="truncate">${cname}</span>
+                    <span class="font-mono text-[10px] shrink-0">${dt}</span>
+                  </div>
+                  ${notes ? `<p class="mt-1 text-[11px] text-slate-700 line-clamp-2">${notes}</p>` : ''}
+                </button>
+              `;
+            }).join('');
+          }
+        }
+      } catch (_err) {
+        // Ignorar fallo transitorio de red
+      }
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        if (currentJobId && clientApprovalPollTimer) {
+          pollClientApprovalOnce(currentJobId, true);
+        }
+        refreshClientInbox();
+      }
+    });
+
+    document.addEventListener('click', (e) => {
+      const wrap = document.getElementById('clientInboxWrapper');
+      const dd = document.getElementById('clientInboxDropdown');
+      if (wrap && dd && !dd.classList.contains('hidden') && !wrap.contains(e.target)) {
+        dd.classList.add('hidden');
+      }
+    });
+
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      refreshClientInbox();
+      setInterval(refreshClientInbox, 30000);
+    }
+
     function updateClientApprovalBtnBadge(record) {
       const badge = document.getElementById('clientApprovalBtnBadge');
       if (!badge) return;
@@ -13620,6 +13861,7 @@
         if (urlInput) urlInput.value = data.approval_url;
         if (openBtn) openBtn.href = data.approval_url;
         renderClientApprovalStatus(data);
+        if (typeof startClientApprovalPolling === 'function') startClientApprovalPolling(currentJobId);
       } catch (err) {
         if (urlInput) urlInput.value = 'Error generando enlace';
         if (statusBox) statusBox.textContent = `Error: ${err.message}`;

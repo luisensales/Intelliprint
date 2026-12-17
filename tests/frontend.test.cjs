@@ -1475,4 +1475,8 @@ test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-e
   assert.ok(html.includes('id="clientApprovalBtnBadge"'));
   assert.ok(html.includes('id="cip3CardC"'));
   assert.ok(html.includes('function getActiveCip3ProcessPlates()'));
+  assert.ok(html.includes('id="clientApprovalBanner"'));
+  assert.ok(html.includes('id="clientInboxBtn"'));
+  assert.ok(html.includes('function startClientApprovalPolling('));
+  assert.ok(html.includes('function refreshClientInbox('));
 });
