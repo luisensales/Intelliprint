@@ -307,7 +307,7 @@ El TAC se calcula como estimación y queda registrado en el informe; además, de
 ### Convertir imágenes, textos y vectores RGB desde las métricas
 
 <!-- ui-controls: cmykProfileChoice -->
-<!-- ui-values: cmykProfileChoice=embedded,ISOcoated_v2_300_bas.icc,ISOcoated_v2_eci.icc,PSOcoated_v3.icc,PSOuncoated_v3_FOGRA52.icc -->
+<!-- ui-values: cmykProfileChoice=embedded,ISOcoated_v2_300_bas.icc,ISOcoated_v2_eci.icc,PSOcoated_v3.icc,PSOuncoated_v3_FOGRA52.icc,UncoatedFOGRA29.icc -->
 
 Pulsa **Convertir a CMYK** para desplegar el panel cuando el PDF contiene imágenes, textos o trazados vectoriales RGB en un perfil de imprenta CMYK. **Perfil destino** ofrece el perfil embebido en el PDF y cuatro destinos concretos: ISO Coated v2 300 % FOGRA39, ISO Coated v2 ECI, PSO Coated v3 FOGRA51 y PSO Uncoated v3 FOGRA52. La selección inicial es el embebido. Si no se encuentra un destino embebido utilizable, la operación aplica su alternativa disponible y debe revisarse el perfil informado en el resultado.
 
@@ -317,7 +317,7 @@ Pulsa **Convertir a CMYK** para desplegar el panel cuando el PDF contiene imáge
 ### Pestaña Previsualización de Separaciones
 
 <!-- ui-controls: sepPageInput sepSimProfileSelect sepChanC sepChanM sepChanY sepChanK sepSimulatePaperChk sepPaperTypeSelect sepSimulateBlackInkChk sepTacHeatmapChk sepTacLimitSelect sepShowBoxesChk sepViewMode -->
-<!-- ui-values: sepSimProfileSelect=default,PSOuncoated_v3_FOGRA52.icc,PSOcoated_v3.icc,ISOcoated_v2_300_bas.icc,ISOcoated_v2_eci.icc -->
+<!-- ui-values: sepSimProfileSelect=default,PSOuncoated_v3_FOGRA52.icc,PSOcoated_v3.icc,ISOcoated_v2_300_bas.icc,ISOcoated_v2_eci.icc,UncoatedFOGRA29.icc -->
 <!-- ui-values: sepPaperTypeSelect=uncoated,coated,newsprint,kraft -->
 <!-- ui-values: sepTacLimitSelect=240,280,300,320,340 -->
 <!-- ui-values: sepViewMode=color,grayscale -->

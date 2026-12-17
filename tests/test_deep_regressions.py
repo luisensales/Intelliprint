@@ -1633,6 +1633,22 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertEqual(recent_row['filename'], 'client_notes_test.pdf')
         self.assertIn('943 000 111', recent_row['notes'])
 
+    def test_fogra29_icc_profile_and_production_order_fogra_labels(self):
+        import icc_manager
+        import production_order
+
+        profiles = icc_manager.get_available_icc_profiles()
+        fogra29 = next((p for p in profiles if p['id'] == 'UncoatedFOGRA29.icc'), None)
+        self.assertIsNotNone(fogra29)
+        self.assertEqual(fogra29['family'], 'CMYK')
+        self.assertIn('FOGRA29', fogra29['name'])
+
+        coated = production_order.propose_production_recipe('flyer', 'offset_b2', 'estucado_mate')
+        self.assertEqual(coated['paper']['icc_standard'], 'FOGRA51 / PSO Coated v3 · FOGRA39')
+
+        uncoated = production_order.propose_production_recipe('flyer', 'offset_b2', 'offset_uncoated')
+        self.assertEqual(uncoated['paper']['icc_standard'], 'FOGRA52 / PSO Uncoated v3 · FOGRA29')
+
     def test_cip3_coverage_and_pdf_sheet_omit_inactive_cmy_plates_for_k_plus_spot(self):
         import cip3_engine
         import pikepdf

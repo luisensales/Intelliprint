@@ -952,6 +952,7 @@
                       <option value="ISOcoated_v2_eci.icc">ISO Coated v2 ECI</option>
                       <option value="PSOcoated_v3.icc">PSO Coated v3 (FOGRA51)</option>
                       <option value="PSOuncoated_v3_FOGRA52.icc">PSO Uncoated v3 (FOGRA52)</option>
+                      <option value="UncoatedFOGRA29.icc">Uncoated FOGRA29 (No estucado)</option>
                     </select>
                   </div>
                   <button id="btnConvertCmyk" onclick="convertImagesToCmyk()"
@@ -1082,6 +1083,7 @@
                     <select id="sepSimProfileSelect" onchange="onSepProfileChange()" class="w-full text-xs border border-slate-200 rounded-md p-1.5 bg-slate-50 text-slate-800 font-medium outline-none focus:ring-2 focus:ring-blue-500">
                       <option id="sepOptInitial" value="default">★ Según selección inicial (predeterminado)</option>
                       <option value="PSOuncoated_v3_FOGRA52.icc">PSO Uncoated v3 (FOGRA52 - No estucado)</option>
+                      <option value="UncoatedFOGRA29.icc">Uncoated FOGRA29 (No estucado)</option>
                       <option value="PSOcoated_v3.icc">PSO Coated v3 (FOGRA51 - Estucado)</option>
                       <option value="ISOcoated_v2_300_bas.icc">ISO Coated v2 300% (FOGRA39 - Estucado)</option>
                       <option value="ISOcoated_v2_eci.icc">ISO Coated v2 ECI (FOGRA39)</option>
@@ -3405,9 +3407,9 @@
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">Soporte / Papel:</label>
               <select data-id="poPaperSelect" onchange="calculateProductionOrderPreview()" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-amber-500 outline-none">
-                <option value="estucado_mate">Estucado Mate / Semimate (FOGRA51 · TAC 300%)</option>
-                <option value="estucado_brillo">Estucado Brillo (FOGRA51 · TAC 300%)</option>
-                <option value="offset_uncoated">Offset / No Estucado (FOGRA52 · TAC 280%)</option>
+                <option value="estucado_mate">Estucado Mate / Semimate (FOGRA51 / FOGRA39 · TAC 300%)</option>
+                <option value="estucado_brillo">Estucado Brillo (FOGRA51 / FOGRA39 · TAC 300%)</option>
+                <option value="offset_uncoated">Offset / No Estucado (FOGRA52 / FOGRA29 · TAC 280%)</option>
                 <option value="periodico_prensa">Papel Prensa (WAN-IFRA · TAC 240%)</option>
                 <option value="cartoncillo_folding">Cartoncillo Folding GC1/GC2 (Packaging · TAC 300%)</option>
               </select>
@@ -4903,6 +4905,7 @@
         { id: 'ISOcoated_v2_300_bas.icc', name: 'ISO Coated v2 300% (FOGRA39 - Estucado)', family: 'CMYK' },
         { id: 'PSOcoated_v3.icc', name: 'PSO Coated v3 (FOGRA51 - Estucado)', family: 'CMYK' },
         { id: 'PSOuncoated_v3_FOGRA52.icc', name: 'PSO Uncoated v3 (FOGRA52 - No estucado)', family: 'CMYK' },
+        { id: 'UncoatedFOGRA29.icc', name: 'Uncoated FOGRA29 (No estucado)', family: 'CMYK' },
         { id: 'ISOcoated_v2_eci.icc', name: 'ISO Coated v2 ECI (FOGRA39)', family: 'CMYK' },
         { id: 'AdobeRGB1998.icc', name: 'Adobe RGB 1998 (Fotografía/RGB amplio)', family: 'RGB' },
         { id: 'sRGB2014.icc', name: 'sRGB IEC61966-2.1', family: 'RGB' }
@@ -5768,6 +5771,7 @@
       const iccMap = {
         'PSOcoated_v3.icc': 'PSO Coated v3 (FOGRA51 - Estucado)',
         'PSOuncoated_v3_FOGRA52.icc': 'PSO Uncoated v3 (FOGRA52 - No estucado)',
+        'UncoatedFOGRA29.icc': 'Uncoated FOGRA29 (No estucado)',
         'ISOcoated_v2_300_bas.icc': 'ISO Coated v2 300% (FOGRA39 - Estucado)',
         'ISOcoated_v2_eci.icc': 'ISO Coated v2 ECI (FOGRA39)',
         'sRGB2014.icc': 'sRGB IEC61966-2.1',

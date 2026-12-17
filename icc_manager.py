@@ -84,6 +84,7 @@ def validate_icc_bytes(data):
 FRIENDLY_NAMES = {
     "PSOcoated_v3.icc": ("PSO Coated v3 (FOGRA51 - Estucado)", "CMYK"),
     "PSOuncoated_v3_FOGRA52.icc": ("PSO Uncoated v3 (FOGRA52 - No estucado)", "CMYK"),
+    "UncoatedFOGRA29.icc": ("Uncoated FOGRA29 (No estucado)", "CMYK"),
     "ISOcoated_v2_300_bas.icc": ("ISO Coated v2 300% (FOGRA39 - Estucado)", "CMYK"),
     "ISOcoated_v2_eci.icc": ("ISO Coated v2 ECI (FOGRA39)", "CMYK"),
     "sRGB2014.icc": ("sRGB IEC61966-2.1 (Pantalla/Web)", "RGB"),
