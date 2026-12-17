@@ -1231,6 +1231,40 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertIn('/CIP3PreviewImageComponents 5 def', ppf_text)
         self.assertIn('(Pantone2727C)', ppf_text)
 
+    def test_barcode_inspect_pure_k_with_output_intent_is_ok_and_rich_black_is_error(self):
+        import barcode_engine
+        import icc_manager
+
+        pure_pdf = self.root / 'pure_k_oi.pdf'
+        rich_pdf = self.root / 'rich_k_oi.pdf'
+        x0, y0 = 80.0, 120.0
+        for target_pdf, color_cmd in (
+            (pure_pdf, b'0 0 0 1 k'),
+            (rich_pdf, b'0.6 0.5 0.5 1 k'),
+        ):
+            cmds = [b'q', color_cmd]
+            for i in range(95):
+                if (i * 7 + 3) % 11 < 5:
+                    x = x0 + i * 0.95
+                    cmds.append(f'{x:.2f} {y0:.2f} 0.85 65.0 re f'.encode('ascii'))
+            cmds.append(b'Q')
+            with pikepdf.new() as pdf:
+                pg = pdf.add_blank_page(page_size=(300, 300))
+                pg.Contents = pdf.make_stream(b' '.join(cmds))
+                pdf.save(target_pdf)
+            icc_manager.apply_icc_to_pdf(target_pdf, 'ISOcoated_v2_300_bas.icc')
+
+        pure_res = barcode_engine.inspect_barcodes_in_pdf(pure_pdf)
+        self.assertEqual(pure_res['errors_count'], 0)
+        self.assertEqual(pure_res['findings'][0]['status'], 'OK')
+        self.assertTrue(pure_res['findings'][0]['color_analysis']['is_pure_k'])
+        self.assertEqual(pure_res['findings'][0]['color_analysis']['c_pct'], 0.0)
+
+        rich_res = barcode_engine.inspect_barcodes_in_pdf(rich_pdf)
+        self.assertEqual(rich_res['errors_count'], 1)
+        self.assertEqual(rich_res['findings'][0]['status'], 'ERROR')
+        self.assertTrue(rich_res['findings'][0]['color_analysis']['is_rich_black'])
+
 
 if __name__ == '__main__':
     unittest.main()

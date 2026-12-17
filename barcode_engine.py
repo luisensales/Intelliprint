@@ -383,6 +383,26 @@ def _detect_1d_barcodes_in_page(
     return results
 
 
+def _open_raw_cmyk_page(pdf_path: Path, page_idx: int):
+    """Return (temp_doc, page) with /OutputIntents stripped so MuPDF keeps native DeviceCMYK channels."""
+    try:
+        import pikepdf
+        with pikepdf.open(str(pdf_path)) as pk:
+            if "/OutputIntents" not in pk.Root:
+                return None, None
+            single = pikepdf.new()
+            single.pages.append(pk.pages[page_idx])
+            single.remove_unreferenced_resources()
+            buf = io.BytesIO()
+            single.save(buf)
+            raw_bytes = buf.getvalue()
+            buf.close()
+        raw_doc = pymupdf.open(stream=raw_bytes, filetype="pdf")
+        return raw_doc, raw_doc[0]
+    except Exception:
+        return None, None
+
+
 def inspect_barcodes_in_pdf(pdf_path: str | Path) -> Dict[str, Any]:
     """
     Inspecciona todas las páginas del PDF en busca de códigos de barras y códigos QR,
@@ -405,82 +425,91 @@ def inspect_barcodes_in_pdf(pdf_path: str | Path) -> Dict[str, Any]:
         bar_items = _detect_1d_barcodes_in_page(page)
 
         detected_on_page = qr_items + bar_items
+        if not detected_on_page:
+            continue
 
-        for item in detected_on_page:
-            total_barcodes += 1
-            rect_pt = pymupdf.Rect(item["rect_pt"])
-            rect_mm = [
-                round(rect_pt.x0 * MM_PER_PT, 1),
-                round(rect_pt.y0 * MM_PER_PT, 1),
-                round(rect_pt.x1 * MM_PER_PT, 1),
-                round(rect_pt.y1 * MM_PER_PT, 1),
-            ]
-            w_mm = round((rect_pt.x1 - rect_pt.x0) * MM_PER_PT, 1)
-            h_mm = round((rect_pt.y1 - rect_pt.y0) * MM_PER_PT, 1)
+        raw_doc, raw_page = _open_raw_cmyk_page(pdf_path, page_idx)
+        cmyk_page = raw_page if raw_page is not None else page
 
-            # Analizar composición de tintas CMYK de la región
-            color_data = _analyze_cmyk_region(page, rect_pt)
+        try:
+            for item in detected_on_page:
+                total_barcodes += 1
+                rect_pt = pymupdf.Rect(item["rect_pt"])
+                rect_mm = [
+                    round(rect_pt.x0 * MM_PER_PT, 1),
+                    round(rect_pt.y0 * MM_PER_PT, 1),
+                    round(rect_pt.x1 * MM_PER_PT, 1),
+                    round(rect_pt.y1 * MM_PER_PT, 1),
+                ]
+                w_mm = round((rect_pt.x1 - rect_pt.x0) * MM_PER_PT, 1)
+                h_mm = round((rect_pt.y1 - rect_pt.y0) * MM_PER_PT, 1)
 
-            # Clasificación de estado de preimpresión
-            status = "OK"
-            reasons = []
+                # Analizar composición de tintas CMYK de la región sin reconversión OutputIntent -> SWOP
+                color_data = _analyze_cmyk_region(cmyk_page, rect_pt)
 
-            if color_data["is_rich_black"]:
-                status = "ERROR"
-                total_errors += 1
-                reasons.append(
-                    f"Negro Enriquecido a 4 tintas (C:{color_data['c_pct']}% M:{color_data['m_pct']}% "
-                    f"Y:{color_data['y_pct']}% K:{color_data['k_pct']}%). "
-                    "Riesgo crítico de fallo en lector óptico por desajuste de registro en máquina."
-                )
-            elif not color_data["is_pure_k"]:
-                status = "WARNING"
-                total_warnings += 1
-                reasons.append(
-                    f"Composición de tinta compuesta (TAC: {color_data['tac_pct']}%). "
-                    "Se recomienda convertir a 100% K puro para máxima nitidez."
-                )
+                # Clasificación de estado de preimpresión
+                status = "OK"
+                reasons = []
 
-            if not color_data["has_quiet_zone"]:
-                if status != "ERROR":
+                if color_data["is_rich_black"]:
+                    status = "ERROR"
+                    total_errors += 1
+                    reasons.append(
+                        f"Negro Enriquecido a 4 tintas (C:{color_data['c_pct']}% M:{color_data['m_pct']}% "
+                        f"Y:{color_data['y_pct']}% K:{color_data['k_pct']}%). "
+                        "Riesgo crítico de fallo en lector óptico por desajuste de registro en máquina."
+                    )
+                elif not color_data["is_pure_k"]:
                     status = "WARNING"
                     total_warnings += 1
-                reasons.append(
-                    "Zona de silencio comprometida: el fondo perimetral contiene tinta "
-                    f"({color_data['edge_ink_pct']}%). Requiere reserva blanca para lectura limpia."
-                )
+                    reasons.append(
+                        f"Composición de tinta compuesta (TAC: {color_data['tac_pct']}%). "
+                        "Se recomienda convertir a 100% K puro para máxima nitidez."
+                    )
 
-            if item["checksum_valid"] is False:
-                status = "ERROR"
-                total_errors += 1
-                reasons.append("Dígito de control GS1 (Checksum) inválido: el código no podrá escanearse.")
+                if not color_data["has_quiet_zone"]:
+                    if status != "ERROR":
+                        status = "WARNING"
+                        total_warnings += 1
+                    reasons.append(
+                        "Zona de silencio comprometida: el fondo perimetral contiene tinta "
+                        f"({color_data['edge_ink_pct']}%). Requiere reserva blanca para lectura limpia."
+                    )
 
-            # Comprobar magnificación EAN (nominal 37.3 × 25.9 mm; mínimo 80% = 29.8 mm)
-            if item["type"] == "EAN-13" and w_mm < 28.0:
-                if status != "ERROR":
-                    status = "WARNING"
-                    total_warnings += 1
-                reasons.append(
-                    f"Ancho del código reducido ({w_mm} mm < 29.8 mm recomendado al 80%). "
-                    "Puede presentar dificultades en escáneres omnidireccionales de caja."
-                )
+                if item["checksum_valid"] is False:
+                    status = "ERROR"
+                    total_errors += 1
+                    reasons.append("Dígito de control GS1 (Checksum) inválido: el código no podrá escanearse.")
 
-            findings.append({
-                "id": f"barcode_p{page_idx+1}_{total_barcodes}",
-                "page_index": page_idx,
-                "page_number": page_idx + 1,
-                "type": item["type"],
-                "payload": item["payload"],
-                "checksum_valid": item["checksum_valid"],
-                "rect_pt": item["rect_pt"],
-                "rect_padded_pt": item["rect_padded_pt"],
-                "rect_mm": rect_mm,
-                "dimensions_mm": [w_mm, h_mm],
-                "color_analysis": color_data,
-                "status": status,
-                "reasons": reasons,
-                "fixable": (status != "OK"),
-            })
+                # Comprobar magnificación EAN (nominal 37.3 × 25.9 mm; mínimo 80% = 29.8 mm)
+                if item["type"] == "EAN-13" and w_mm < 28.0:
+                    if status != "ERROR":
+                        status = "WARNING"
+                        total_warnings += 1
+                    reasons.append(
+                        f"Ancho del código reducido ({w_mm} mm < 29.8 mm recomendado al 80%). "
+                        "Puede presentar dificultades en escáneres omnidireccionales de caja."
+                    )
+
+                findings.append({
+                    "id": f"barcode_p{page_idx+1}_{total_barcodes}",
+                    "page_index": page_idx,
+                    "page_number": page_idx + 1,
+                    "type": item["type"],
+                    "payload": item["payload"],
+                    "checksum_valid": item["checksum_valid"],
+                    "rect_pt": item["rect_pt"],
+                    "rect_padded_pt": item["rect_padded_pt"],
+                    "rect_mm": rect_mm,
+                    "dimensions_mm": [w_mm, h_mm],
+                    "color_analysis": color_data,
+                    "status": status,
+                    "reasons": reasons,
+                    "fixable": (status != "OK"),
+                })
+        finally:
+            if raw_doc is not None:
+                raw_doc.close()
 
     doc.close()
 
