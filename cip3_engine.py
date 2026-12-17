@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
 import pymupdf
-from security_limits import bounded_render_dpi
+from security_limits import bounded_render_dpi, release_pdf_memory
 import numpy as np
 from PIL import Image
 from pdf_utils import atomic_output, iter_resources
@@ -242,31 +242,59 @@ def calculate_ink_zone_coverage(
     else:
         import io
         all_spots = set(spot_names)
-        with pikepdf.open(pdf_path) as pk_base:
+        # Extract only the target page once so large multi-page PDFs don't duplicate in RAM.
+        with pikepdf.open(pdf_path) as pk_src:
+            if len(pk_src.pages) > 1:
+                pk_single = pikepdf.new()
+                pk_single.pages.append(pk_src.pages[page_number])
+                pk_single.remove_unreferenced_resources()
+                buf_single = io.BytesIO()
+                pk_single.save(buf_single)
+                single_bytes = buf_single.getvalue()
+                buf_single.close()
+                del pk_single, buf_single
+            else:
+                single_bytes = Path(pdf_path).read_bytes()
+
+        with pikepdf.open(io.BytesIO(single_bytes)) as pk_base:
             _rewrite_spots_for_isolation(pk_base, silence_names=all_spots, target_spot=None)
             buf_base = io.BytesIO()
             pk_base.save(buf_base)
-        with pymupdf.open(stream=buf_base.getvalue(), filetype="pdf") as d_base:
-            pix = d_base[page_number].get_pixmap(colorspace=pymupdf.csCMYK, dpi=render_dpi, alpha=False, annots=False)
+            base_bytes = buf_base.getvalue()
+            buf_base.close()
+            del buf_base
+        with pymupdf.open(stream=base_bytes, filetype="pdf") as d_base:
+            del base_bytes
+            pix = d_base[0].get_pixmap(colorspace=pymupdf.csCMYK, dpi=render_dpi, alpha=False, annots=False)
             img_h, img_w = pix.height, pix.width
             arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape((img_h, img_w, 4)).copy()
+            del pix
+        release_pdf_memory()
 
         for sn in spot_names:
             try:
-                with pikepdf.open(pdf_path) as pk_sp:
+                with pikepdf.open(io.BytesIO(single_bytes)) as pk_sp:
                     _rewrite_spots_for_isolation(pk_sp, silence_names=all_spots - {sn}, target_spot=sn)
                     buf_sp = io.BytesIO()
                     pk_sp.save(buf_sp)
-                with pymupdf.open(stream=buf_sp.getvalue(), filetype="pdf") as d_sp:
-                    sp_pix = d_sp[page_number].get_pixmap(colorspace=pymupdf.csCMYK, dpi=render_dpi, alpha=False, annots=False)
+                    sp_bytes = buf_sp.getvalue()
+                    buf_sp.close()
+                    del buf_sp
+                with pymupdf.open(stream=sp_bytes, filetype="pdf") as d_sp:
+                    del sp_bytes
+                    sp_pix = d_sp[0].get_pixmap(colorspace=pymupdf.csCMYK, dpi=render_dpi, alpha=False, annots=False)
                     sp_arr = np.frombuffer(sp_pix.samples, dtype=np.uint8).reshape((sp_pix.height, sp_pix.width, 4))
                     if sp_arr.shape[:2] == arr.shape[:2]:
                         diff_c = np.maximum(0, sp_arr[..., 0].astype(np.int16) - arr[..., 0].astype(np.int16))
                         diff_m = np.maximum(0, sp_arr[..., 1].astype(np.int16) - arr[..., 1].astype(np.int16))
                         diff_k = np.maximum(0, sp_arr[..., 3].astype(np.int16) - arr[..., 3].astype(np.int16))
                         spot_arrays[sn] = np.maximum(diff_c, np.maximum(diff_m, diff_k)).clip(0, 255).astype(np.uint8)
+                    del sp_pix, sp_arr
             except Exception:
                 continue
+            finally:
+                release_pdf_memory()
+        del single_bytes
 
     w_mm = round(w_pt * 25.4 / 72.0, 1)
     h_mm = round(h_pt * 25.4 / 72.0, 1)

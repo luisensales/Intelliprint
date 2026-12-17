@@ -10703,12 +10703,22 @@
           })
         });
 
-        if (!res.ok) {
-          const err = await res.json();
-          throw new Error(err.detail || 'Error calculando CIP3');
+        const rawBody = await res.text();
+        let parsedBody = {};
+        try {
+          parsedBody = rawBody ? JSON.parse(rawBody) : {};
+        } catch (_parseErr) {
+          parsedBody = {};
         }
 
-        cachedCip3Data = await res.json();
+        if (!res.ok) {
+          const msg = parsedBody.detail
+            || ((res.status === 502 || res.status === 504) ? 'El servidor agotó el tiempo o la memoria al calcular las tintas.' : null)
+            || (rawBody && rawBody.length < 300 ? rawBody : `Error calculando CIP3 (HTTP ${res.status})`);
+          throw new Error(msg);
+        }
+
+        cachedCip3Data = parsedBody;
         renderCip3Visuals(cachedCip3Data);
 
       } catch (err) {
