@@ -5292,17 +5292,28 @@ def calculate_cip3_endpoint(job_id: str, request: Request, body: dict = Body(def
             paper_type=paper_type
         )
         
-        # Guardar archivo .ppf
+        # Guardar archivo .ppf (solo cuando todas las tintas son de proceso CMYK; si hay planas conservadas, no falla la ficha ni el cálculo)
         ppf_filename = f"CIP3_{safe_id}_{num_zones}Z.ppf"
         ppf_path = job_dir / ppf_filename
-        generate_cip3_ppf(
-            cip3_data=cip3_result,
-            output_ppf_path=str(ppf_path),
-            job_id=safe_id,
-            job_title=f"IntelliPrint_Job_{safe_id[:8]}",
-            pdf_path=target_pdf,
-        )
-        
+        ppf_path_str: Optional[str] = str(ppf_path)
+        ppf_skipped_reason: Optional[str] = None
+        try:
+            generate_cip3_ppf(
+                cip3_data=cip3_result,
+                output_ppf_path=ppf_path_str,
+                job_id=safe_id,
+                job_title=f"IntelliPrint_Job_{safe_id[:8]}",
+                pdf_path=target_pdf,
+            )
+        except ValueError as ppf_err:
+            if "tintas planas" not in str(ppf_err).lower():
+                raise
+            ppf_path_str = None
+            ppf_skipped_reason = (
+                "Tintas planas conservadas: se muestra el cálculo de cobertura y la Ficha PDF; "
+                "el archivo .ppf CMYK (4 canales) solo se genera si conviertes las planas a CMYK."
+            )
+
         # Guardar Ficha PDF para el maquinista
         sheet_pdf_filename = f"Ficha_Tinteros_CIP3_{safe_id}.pdf"
         sheet_pdf_path = job_dir / sheet_pdf_filename
@@ -5312,9 +5323,13 @@ def calculate_cip3_endpoint(job_id: str, request: Request, body: dict = Body(def
             job_id=safe_id,
             job_title=f"IntelliPrint_Job_{safe_id[:8]}"
         )
-        
+
         cip3_result["source_used"] = sheet_label
-        cip3_result["download_ppf_url"] = f"/api/cip3/download/ppf/{safe_id}?num_zones={num_zones}&run_length={run_length}&paper_type={paper_type}"
+        cip3_result["download_ppf_url"] = (
+            f"/api/cip3/download/ppf/{safe_id}?num_zones={num_zones}&run_length={run_length}&paper_type={paper_type}"
+            if ppf_path_str else None
+        )
+        cip3_result["ppf_skipped_reason"] = ppf_skipped_reason
         cip3_result["download_pdf_url"] = f"/api/cip3/download/pdf/{safe_id}?num_zones={num_zones}&run_length={run_length}&paper_type={paper_type}"
 
         # Guardar en metadata de trabajo para consulta posterior
@@ -5322,7 +5337,7 @@ def calculate_cip3_endpoint(job_id: str, request: Request, body: dict = Body(def
             "num_zones": num_zones,
             "run_length": run_length,
             "paper_type": paper_type,
-            "ppf_path": str(ppf_path),
+            "ppf_path": ppf_path_str,
             "sheet_pdf_path": str(sheet_pdf_path),
             "source_pdf_path": str(target_pdf),
             "updated_at": datetime.now().isoformat()

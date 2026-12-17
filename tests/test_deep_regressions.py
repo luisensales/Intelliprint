@@ -1180,6 +1180,33 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertIn(0.15, w_vals)
         self.assertIn(0.3, w_vals)
 
+    def test_cip3_calculate_allows_preserved_spot_colors_without_failing(self):
+        import app
+        from fastapi.testclient import TestClient
+
+        src = self.root / 'spot_cip3.pdf'
+        with pikepdf.new() as pdf:
+            page = pdf.add_blank_page(page_size=(200, 200))
+            tint = pikepdf.Dictionary(FunctionType=2, Domain=[0, 1], C0=[0] * 4, C1=[1, 0, 0, 0], N=1)
+            page.Resources = pikepdf.Dictionary(ColorSpace=pikepdf.Dictionary(
+                Spot=pikepdf.Array([pikepdf.Name.Separation, pikepdf.Name('/Pantone2727C'), pikepdf.Name.DeviceCMYK, tint])
+            ))
+            page.Contents = pdf.make_stream(b'/Spot cs 1 scn 20 20 120 120 re f')
+            pdf.save(src)
+
+        client = TestClient(app.app)
+        with open(src, 'rb') as fh:
+            check_res = client.post('/api/check', files={'file': ('spot_cip3.pdf', fh, 'application/pdf')})
+        self.assertEqual(check_res.status_code, 200)
+        job_id = check_res.json()['job_meta']['job_id']
+
+        cip3_res = client.post(f'/api/cip3/calculate/{job_id}', json={'num_zones': 16, 'run_length': 500, 'paper_type': 'coated'})
+        self.assertEqual(cip3_res.status_code, 200)
+        payload = cip3_res.json()
+        self.assertIsNone(payload.get('download_ppf_url'))
+        self.assertTrue(payload.get('download_pdf_url'))
+        self.assertIn('Tintas planas conservadas', payload.get('ppf_skipped_reason') or '')
+
 
 if __name__ == '__main__':
     unittest.main()

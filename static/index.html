@@ -2017,6 +2017,12 @@
           </div>
         </div>
 
+        <!-- Aviso informativo cuando se conservan tintas planas (sin PPF CMYK de 4 canales) -->
+        <div id="cip3SpotNotice" class="hidden p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs flex items-start gap-2.5">
+          <i class="fa-solid fa-droplet text-sky-600 mt-0.5 shrink-0"></i>
+          <span id="cip3SpotNoticeText">Tintas planas conservadas: el cálculo de zonas y la Ficha de Tinteros (PDF) están disponibles.</span>
+        </div>
+
         <!-- Global Ink Consumption Summary Cards -->
         <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
           <!-- Total Card -->
@@ -10778,9 +10784,25 @@
       }
 
       // Enlaces de descarga
+      const spotNotice = document.getElementById('cip3SpotNotice');
+      const spotNoticeText = document.getElementById('cip3SpotNoticeText');
       const ppfBtn = document.getElementById('cip3DownloadPpfBtn');
-      if (ppfBtn && data.download_ppf_url) {
-        ppfBtn.href = data.download_ppf_url;
+      if (ppfBtn) {
+        if (data.download_ppf_url) {
+          ppfBtn.href = data.download_ppf_url;
+          ppfBtn.classList.remove('hidden');
+        } else {
+          ppfBtn.removeAttribute('href');
+          ppfBtn.classList.add('hidden');
+        }
+      }
+      if (spotNotice) {
+        if (data.ppf_skipped_reason) {
+          if (spotNoticeText) spotNoticeText.textContent = data.ppf_skipped_reason;
+          spotNotice.classList.remove('hidden');
+        } else {
+          spotNotice.classList.add('hidden');
+        }
       }
       const pdfBtn = document.getElementById('cip3DownloadPdfBtn');
       if (pdfBtn && data.download_pdf_url) {
