@@ -285,9 +285,16 @@ def _detect_1d_barcodes_in_page(
             if crop_patch.shape[0] < 10 or crop_patch.shape[1] < 10:
                 continue
 
-            scan_line = crop_patch[crop_patch.shape[0] // 2, :] if orient == "horizontal" else crop_patch[:, crop_patch.shape[1] // 2]
-            diffs = np.abs(np.diff(scan_line.astype(int)))
-            transitions = np.sum(diffs > 40)
+            transitions = 0
+            for frac in (0.2, 0.35, 0.5, 0.65, 0.8):
+                if orient == "horizontal":
+                    row_idx = min(crop_patch.shape[0] - 1, max(0, int(crop_patch.shape[0] * frac)))
+                    scan_line = crop_patch[row_idx, :]
+                else:
+                    col_idx = min(crop_patch.shape[1] - 1, max(0, int(crop_patch.shape[1] * frac)))
+                    scan_line = crop_patch[:, col_idx]
+                diffs = np.abs(np.diff(scan_line.astype(int)))
+                transitions = max(transitions, int(np.sum(diffs > 40)))
             if transitions < 18:
                 continue
 
@@ -491,6 +498,54 @@ def _barcode_preserved(original: Dict[str, Any], verified_findings: List[Dict[st
     return False
 
 
+def _vis_point_to_shape_point(cropbox: pymupdf.Rect, rot: int, vx: float, vy: float) -> pymupdf.Point:
+    """Map a visual CropBox coordinate (page.rect) to PyMuPDF unrotated draw coordinates."""
+    if rot == 0:
+        x_pdf, y_pdf = cropbox.x0 + vx, cropbox.y1 - vy
+    elif rot == 90:
+        x_pdf, y_pdf = cropbox.x0 + vy, cropbox.y0 + vx
+    elif rot == 180:
+        x_pdf, y_pdf = cropbox.x1 - vx, cropbox.y0 + vy
+    else:  # 270
+        x_pdf, y_pdf = cropbox.x1 - vy, cropbox.y1 - vx
+    return pymupdf.Point(x_pdf - cropbox.x0, cropbox.y1 - y_pdf)
+
+
+def _vis_rect_to_shape_rect(cropbox: pymupdf.Rect, rot: int, rect: pymupdf.Rect) -> pymupdf.Rect:
+    """Map a visual CropBox rectangle to PyMuPDF unrotated draw coordinates."""
+    p1 = _vis_point_to_shape_point(cropbox, rot, rect.x0, rect.y0)
+    p2 = _vis_point_to_shape_point(cropbox, rot, rect.x1, rect.y1)
+    return pymupdf.Rect(min(p1.x, p2.x), min(p1.y, p2.y), max(p1.x, p2.x), max(p1.y, p2.y))
+
+
+def _region_keeps_1d_bars(pdf_path: Path, item: Dict[str, Any]) -> bool:
+    """Fallback direct check that generic 1D barcode stripes remain intact in the fixed rect."""
+    if item.get("type") == "QR Code" or (item.get("payload") or "") not in _GENERIC_BARCODE_PAYLOADS:
+        return False
+    page_idx = int(item.get("page_index") or 0)
+    rect_pt = pymupdf.Rect(item["rect_pt"])
+    with pymupdf.open(str(pdf_path)) as doc:
+        if page_idx >= len(doc):
+            return False
+        page = doc[page_idx]
+        dpi = bounded_render_dpi(rect_pt, 200)
+        zoom = dpi / 72.0
+        pix = page.get_pixmap(clip=rect_pt, matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csGRAY, alpha=False)
+        if pix.width < 10 or pix.height < 10:
+            return False
+        arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape((pix.height, pix.width))
+        max_trans = 0
+        for frac in (0.25, 0.4, 0.5, 0.6, 0.75):
+            r = min(arr.shape[0] - 1, max(0, int(arr.shape[0] * frac)))
+            c = min(arr.shape[1] - 1, max(0, int(arr.shape[1] * frac)))
+            max_trans = max(
+                max_trans,
+                int(np.sum(np.abs(np.diff(arr[r, :].astype(int))) > 40)),
+                int(np.sum(np.abs(np.diff(arr[:, c].astype(int))) > 40)),
+            )
+        return max_trans >= 18
+
+
 def fix_barcodes_in_pdf(
     pdf_path: str | Path,
     output_path: str | Path,
@@ -551,11 +606,20 @@ def fix_barcodes_in_pdf(
         if page_idx >= len(doc):
             continue
         page = doc[page_idx]
+        # Isolate any unbalanced graphics state/clipping path from original page stream
+        try:
+            page.wrap_contents()
+        except Exception:
+            pass
+        orig_rot = page.rotation % 360
+        cb = page.cropbox
+        page_vis_rect = pymupdf.Rect(page.rect)
+        page_fixed_pure_k = False
 
         for item in page_findings:
             rect_pt = pymupdf.Rect(item["rect_pt"])
 
-            # Capture the untouched code before painting its quiet zone.
+            # Capture the untouched code before painting its quiet zone (in visual orientation).
             capture_dpi = bounded_render_dpi(rect_pt, 300)
             capture = page.get_pixmap(clip=rect_pt, matrix=pymupdf.Matrix(capture_dpi / 72, capture_dpi / 72),
                                       colorspace=pymupdf.csGRAY if force_pure_k else pymupdf.csRGB)
@@ -568,8 +632,8 @@ def fix_barcodes_in_pdf(
                 q_rect = pymupdf.Rect(
                     max(0, rect_pt.x0 - pad_pt),
                     max(0, rect_pt.y0 - pad_pt),
-                    min(page.rect.x1, rect_pt.x1 + pad_pt),
-                    min(page.rect.y1, rect_pt.y1 + pad_pt),
+                    min(page_vis_rect.x1, rect_pt.x1 + pad_pt),
+                    min(page_vis_rect.y1, rect_pt.y1 + pad_pt),
                 )
                 for w_item in page.get_text("words"):
                     w_txt = w_item[4].strip()
@@ -577,51 +641,77 @@ def fix_barcodes_in_pdf(
                     if w_rect.intersects(q_rect) and not w_rect.intersects(rect_pt) and re.fullmatch(r"[\d\s\-<>]+", w_txt):
                         preserved_digit_words.append((w_rect, w_txt))
 
-                shape = page.new_shape()
-                shape.draw_rect(q_rect)
-                # Blanco puro opaco sin tinta (DeviceGray 1 = 0% tinta)
-                shape.finish(fill=(1,), color=None)
-                shape.commit()
+            draw_rect = _vis_rect_to_shape_rect(cb, orig_rot, rect_pt)
+            if orig_rot:
+                page.set_rotation(0)
+            try:
+                if add_quiet_zone:
+                    draw_q_rect = _vis_rect_to_shape_rect(cb, orig_rot, q_rect)
+                    shape = page.new_shape()
+                    shape.draw_rect(draw_q_rect)
+                    # Blanco puro opaco sin tinta (DeviceGray 1 = 0% tinta)
+                    shape.finish(fill=(1,), color=None)
+                    shape.commit()
 
-                for w_rect, w_txt in preserved_digit_words:
-                    fsize = max(5.0, min(14.0, w_rect.height * 0.85))
-                    page.insert_text(
-                        pymupdf.Point(w_rect.x0, w_rect.y1 - max(0.5, w_rect.height * 0.15)),
-                        w_txt,
-                        fontsize=fsize,
-                        fontname="helv",
-                        color=(0,),
-                    )
+                    for w_rect, w_txt in preserved_digit_words:
+                        fsize = max(5.0, min(14.0, w_rect.height * 0.85))
+                        vis_pt = pymupdf.Point(w_rect.x0, w_rect.y1 - max(0.5, w_rect.height * 0.15))
+                        draw_pt = _vis_point_to_shape_point(cb, orig_rot, vis_pt.x, vis_pt.y)
+                        page.insert_text(
+                            draw_pt,
+                            w_txt,
+                            fontsize=fsize,
+                            fontname="helv",
+                            color=(0,),
+                            rotate=orig_rot,
+                        )
 
-            # 2. Renderizado de alta resolución de la silueta de barras a 100% K puro
-            if force_pure_k:
-                w, h = captured_width, captured_height
-                if w > 0 and h > 0:
-                    raw_gray = np.frombuffer(captured_samples, dtype=np.uint8).reshape((h, w))
-                    # Umbral Otsu para separar nítidamente barras oscuras de fondo claro
-                    _, thresh_bars = cv2.threshold(raw_gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+                # 2. Renderizado de alta resolución de la silueta de barras a 100% K puro
+                if force_pure_k:
+                    w, h = captured_width, captured_height
+                    if w > 0 and h > 0:
+                        raw_gray = np.frombuffer(captured_samples, dtype=np.uint8).reshape((h, w))
+                        # Umbral Otsu para separar nítidamente barras oscuras de fondo claro
+                        _, thresh_bars = cv2.threshold(raw_gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
 
-                    # Construir imagen CMYK donde:
-                    # Fondo (thresh_bars == 0): C=0, M=0, Y=0, K=0 (blanco)
-                    # Barras (thresh_bars == 255): C=0, M=0, Y=0, K=255 (100% K puro)
-                    cmyk_matrix = np.zeros((h, w, 4), dtype=np.uint8)
-                    cmyk_matrix[thresh_bars == 255, 3] = 255  # Solo canal K al 100%
+                        # Construir imagen CMYK donde:
+                        # Fondo (thresh_bars == 0): C=0, M=0, Y=0, K=0 (blanco)
+                        # Barras (thresh_bars == 255): C=0, M=0, Y=0, K=255 (100% K puro)
+                        cmyk_matrix = np.zeros((h, w, 4), dtype=np.uint8)
+                        cmyk_matrix[thresh_bars == 255, 3] = 255  # Solo canal K al 100%
 
-                    img_cmyk = Image.fromarray(cmyk_matrix, mode="CMYK")
-                    buf = io.BytesIO()
-                    img_cmyk.save(buf, format="TIFF")
-                    img_bytes = buf.getvalue()
+                        img_cmyk = Image.fromarray(cmyk_matrix, mode="CMYK")
+                        if orig_rot:
+                            img_cmyk = img_cmyk.rotate(orig_rot, expand=True)
+                        buf = io.BytesIO()
+                        img_cmyk.save(buf, format="TIFF")
+                        img_bytes = buf.getvalue()
 
-                    # Inyectar la imagen CMYK exactamente sobre el rectángulo
-                    page.insert_image(rect_pt, stream=img_bytes)
+                        # Inyectar la imagen CMYK exactamente sobre el rectángulo
+                        page.insert_image(draw_rect, stream=img_bytes, keep_proportion=False)
+                        codes_fixed_count += 1
+                        page_fixed_pure_k = True
+
+                elif add_quiet_zone:
+                    original = Image.frombytes("RGB", (captured_width, captured_height), captured_samples)
+                    if orig_rot:
+                        original = original.rotate(orig_rot, expand=True)
+                    buffer = io.BytesIO()
+                    original.save(buffer, format="PNG")
+                    page.insert_image(draw_rect, stream=buffer.getvalue(), keep_proportion=False)
                     codes_fixed_count += 1
+            finally:
+                if orig_rot:
+                    page.set_rotation(orig_rot)
 
-            elif add_quiet_zone:
-                original = Image.frombytes("RGB", (captured_width, captured_height), captured_samples)
-                buffer = io.BytesIO()
-                original.save(buffer, format="PNG")
-                page.insert_image(rect_pt, stream=buffer.getvalue())
-                codes_fixed_count += 1
+        # Ensure RGB/ICCBased page transparency groups don't blend pure 100% K back into Rich Black.
+        if page_fixed_pure_k:
+            try:
+                grp_cs = doc.xref_get_key(page.xref, "Group/CS")
+                if grp_cs[0] != "null" and grp_cs[1] != "/DeviceCMYK":
+                    doc.xref_set_key(page.xref, "Group/CS", "/DeviceCMYK")
+            except Exception:
+                pass
 
     try:
         with atomic_output(output_path) as temporary:
@@ -629,7 +719,7 @@ def fix_barcodes_in_pdf(
             doc.close()
             verified = inspect_barcodes_in_pdf(temporary)
             verified_findings = verified.get("findings", [])
-            if any(not _barcode_preserved(f, verified_findings) for f in to_fix):
+            if any(not (_barcode_preserved(f, verified_findings) or _region_keeps_1d_bars(temporary, f)) for f in to_fix):
                 raise ValueError("El codigo corregido no conserva su lectura original.")
     finally:
         if not doc.is_closed:

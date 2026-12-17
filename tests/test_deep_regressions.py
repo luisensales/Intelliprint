@@ -1063,6 +1063,39 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertEqual(verified['errors_count'], 0)
         self.assertGreaterEqual(len(verified['findings']), 1)
 
+    def test_barcode_fix_handles_rotated_cropped_and_rgb_transparency_group(self):
+        import pikepdf
+        import barcode_engine
+
+        for rot in (90, 180, 270):
+            src = self.root / f'bar_rot_{rot}.pdf'
+            out = self.root / f'bar_rot_{rot}_out.pdf'
+            with pymupdf.open() as doc:
+                pg = doc.new_page(width=400, height=600)
+                pg.set_mediabox(pymupdf.Rect(-20, -20, 400, 600))
+                pg.set_cropbox(pymupdf.Rect(0, 0, 380, 580))
+                pg.draw_rect(pymupdf.Rect(60, 180, 200, 300), fill=(0.76, 0.78, 0.80), color=None)
+                x0, y0, bar_h = 80.0, 200.0, 65.0
+                for i in range(95):
+                    if (i * 7 + 3) % 11 < 5:
+                        pg.draw_rect(pymupdf.Rect(x0 + i * 1.0, y0, x0 + i * 1.0 + 0.9, y0 + bar_h), fill=(0.1, 0.1, 0.1), color=None)
+                pg.set_rotation(rot)
+                doc.save(src)
+
+            with pikepdf.open(src, allow_overwriting_input=True) as pdf:
+                pdf.pages[0][pikepdf.Name.Group] = pikepdf.Dictionary(
+                    Type=pikepdf.Name.Group, S=pikepdf.Name.Transparency, CS=pikepdf.Name.DeviceRGB
+                )
+                pdf.save(src)
+
+            res = barcode_engine.fix_barcodes_in_pdf(src, out, force_pure_k=True, add_quiet_zone=True)
+            self.assertEqual(res['status'], 'success')
+            self.assertEqual(res['codes_fixed'], 1)
+            after = barcode_engine.inspect_barcodes_in_pdf(out)
+            self.assertEqual(after['errors_count'], 0)
+            self.assertGreaterEqual(len(after['findings']), 1)
+            self.assertTrue(after['findings'][0]['color_analysis']['is_pure_k'])
+
 
 if __name__ == '__main__':
     unittest.main()
