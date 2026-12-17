@@ -1957,10 +1957,10 @@
     <div class="absolute inset-0 bg-slate-950/75 backdrop-blur-sm" onclick="closeCip3Modal()"></div>
 
     <!-- Panel -->
-    <div class="relative bg-white rounded-2xl shadow-2xl max-w-5xl w-full border border-slate-200 overflow-hidden animate-fade-in flex flex-col max-h-[92vh]">
+    <div class="relative bg-white rounded-2xl shadow-2xl max-w-6xl w-full border border-slate-200 overflow-hidden animate-fade-in flex flex-col max-h-[94vh]">
 
       <!-- Header -->
-      <div class="flex items-center justify-between px-6 py-4 bg-gradient-to-r from-cyan-950 via-slate-900 to-indigo-950 text-white shrink-0">
+      <div class="flex items-center justify-between px-5 py-3 bg-gradient-to-r from-cyan-950 via-slate-900 to-indigo-950 text-white shrink-0">
         <div class="flex items-center gap-3">
           <div class="w-10 h-10 rounded-xl bg-cyan-600/30 border border-cyan-400/40 flex items-center justify-center text-amber-300 text-lg">
             <i class="fa-solid fa-faucet-drip"></i>
@@ -1979,10 +1979,18 @@
       </div>
 
       <!-- Body -->
-      <div class="p-6 overflow-y-auto flex-1 bg-slate-50 space-y-5">
+      <div class="relative p-4 overflow-y-auto flex-1 bg-slate-50 space-y-3">
+
+        <!-- Loading overlay visible across the whole CIP3 body -->
+        <div id="cip3LoadingOverlay" class="absolute inset-0 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center hidden z-20">
+          <div class="bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl border border-cyan-500/40 flex items-center gap-3 text-xs font-semibold">
+            <i class="fa-solid fa-spinner fa-spin text-cyan-400 text-lg"></i>
+            <span>Calculando coberturas zonales y consumo de tinta...</span>
+          </div>
+        </div>
 
         <!-- Controls Row -->
-        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+        <div class="bg-white p-3 rounded-xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">Número de Zonas / Llaves:</label>
             <select id="cip3NumZones" onchange="fetchCip3Data()" class="w-full text-xs font-medium border border-slate-300 rounded-lg p-2 bg-white text-slate-800 focus:ring-2 focus:ring-cyan-500">
@@ -2011,89 +2019,89 @@
           </div>
 
           <div class="flex items-center gap-2">
-            <button onclick="fetchCip3Data()" class="w-full py-2 bg-cyan-700 hover:bg-cyan-800 text-white text-xs font-bold rounded-lg shadow-sm transition flex items-center justify-center gap-1.5 cursor-pointer">
-              <i class="fa-solid fa-arrows-rotate"></i> <span>Calcular Zonas</span>
+            <button id="cip3CalcBtn" onclick="fetchCip3Data()" class="w-full py-2 bg-cyan-700 hover:bg-cyan-800 disabled:opacity-60 disabled:cursor-wait text-white text-xs font-bold rounded-lg shadow-sm transition flex items-center justify-center gap-1.5 cursor-pointer">
+              <i id="cip3CalcBtnIcon" class="fa-solid fa-arrows-rotate"></i> <span id="cip3CalcBtnText">Calcular Zonas</span>
             </button>
           </div>
         </div>
 
         <!-- Aviso informativo cuando se conservan tintas planas (sin PPF CMYK de 4 canales) -->
-        <div id="cip3SpotNotice" class="hidden p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs flex items-start gap-2.5">
+        <div id="cip3SpotNotice" class="hidden px-3 py-2 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 text-xs flex items-start gap-2">
           <i class="fa-solid fa-droplet text-sky-600 mt-0.5 shrink-0"></i>
           <span id="cip3SpotNoticeText">Tintas planas conservadas: el cálculo de zonas y la Ficha de Tinteros (PDF) están disponibles.</span>
         </div>
 
-        <!-- Global Ink Consumption Summary Cards -->
-        <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <!-- Global Ink Consumption Summary Cards (CMYK + up to 2 Pantones in one row on desktop) -->
+        <div id="cip3CardsGrid" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2.5">
           <!-- Total Card -->
-          <div class="col-span-2 lg:col-span-1 bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
+          <div class="col-span-2 sm:col-span-1 bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
             <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Tinta Total</span>
-            <div class="mt-1">
-              <span id="cip3TotalKg" class="text-xl font-black text-slate-900">0.000</span>
-              <span class="text-xs font-semibold text-slate-500 ml-1">kg</span>
+            <div class="mt-0.5">
+              <span id="cip3TotalKg" class="text-lg font-black text-slate-900">0.000</span>
+              <span class="text-[11px] font-semibold text-slate-500 ml-0.5">kg</span>
             </div>
-            <span id="cip3TotalG" class="text-[11px] text-slate-500 mt-1 font-mono">0.0 g total</span>
+            <span id="cip3TotalG" class="text-[10px] text-slate-500 mt-0.5 font-mono leading-tight">0.0 g total</span>
           </div>
 
           <!-- Cyan Card -->
-          <div class="bg-white p-3.5 rounded-xl border border-cyan-200 shadow-sm flex flex-col justify-between border-t-4 border-t-cyan-500">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-bold text-cyan-700">Cian (C)</span>
-              <span id="cip3CyanCov" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-700 font-mono">0%</span>
+          <div class="bg-white p-2.5 rounded-xl border border-cyan-200 shadow-sm flex flex-col justify-between border-t-4 border-t-cyan-500">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] font-bold text-cyan-700 truncate">Cian (C)</span>
+              <span id="cip3CyanCov" class="text-[10px] font-bold px-1 py-0.5 rounded bg-cyan-50 text-cyan-700 font-mono shrink-0">0%</span>
             </div>
-            <div class="mt-1">
-              <span id="cip3CyanKg" class="text-lg font-black text-slate-800">0.000</span>
-              <span class="text-[11px] text-slate-500 ml-1">kg</span>
+            <div class="mt-0.5">
+              <span id="cip3CyanKg" class="text-base font-black text-slate-800">0.000</span>
+              <span class="text-[11px] text-slate-500 ml-0.5">kg</span>
             </div>
-            <span id="cip3CyanG" class="text-[11px] text-slate-500 mt-0.5 font-mono">0.0 g</span>
+            <span id="cip3CyanG" class="text-[10px] text-slate-500 mt-0.5 font-mono">0.0 g</span>
           </div>
 
           <!-- Magenta Card -->
-          <div class="bg-white p-3.5 rounded-xl border border-pink-200 shadow-sm flex flex-col justify-between border-t-4 border-t-pink-500">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-bold text-pink-700">Magenta (M)</span>
-              <span id="cip3MagCov" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-pink-50 text-pink-700 font-mono">0%</span>
+          <div class="bg-white p-2.5 rounded-xl border border-pink-200 shadow-sm flex flex-col justify-between border-t-4 border-t-pink-500">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] font-bold text-pink-700 truncate">Magenta (M)</span>
+              <span id="cip3MagCov" class="text-[10px] font-bold px-1 py-0.5 rounded bg-pink-50 text-pink-700 font-mono shrink-0">0%</span>
             </div>
-            <div class="mt-1">
-              <span id="cip3MagKg" class="text-lg font-black text-slate-800">0.000</span>
-              <span class="text-[11px] text-slate-500 ml-1">kg</span>
+            <div class="mt-0.5">
+              <span id="cip3MagKg" class="text-base font-black text-slate-800">0.000</span>
+              <span class="text-[11px] text-slate-500 ml-0.5">kg</span>
             </div>
-            <span id="cip3MagG" class="text-[11px] text-slate-500 mt-0.5 font-mono">0.0 g</span>
+            <span id="cip3MagG" class="text-[10px] text-slate-500 mt-0.5 font-mono">0.0 g</span>
           </div>
 
           <!-- Yellow Card -->
-          <div class="bg-white p-3.5 rounded-xl border border-amber-200 shadow-sm flex flex-col justify-between border-t-4 border-t-amber-400">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-bold text-amber-700">Amarillo (Y)</span>
-              <span id="cip3YelCov" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 font-mono">0%</span>
+          <div class="bg-white p-2.5 rounded-xl border border-amber-200 shadow-sm flex flex-col justify-between border-t-4 border-t-amber-400">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] font-bold text-amber-700 truncate">Amarillo (Y)</span>
+              <span id="cip3YelCov" class="text-[10px] font-bold px-1 py-0.5 rounded bg-amber-50 text-amber-700 font-mono shrink-0">0%</span>
             </div>
-            <div class="mt-1">
-              <span id="cip3YelKg" class="text-lg font-black text-slate-800">0.000</span>
-              <span class="text-[11px] text-slate-500 ml-1">kg</span>
+            <div class="mt-0.5">
+              <span id="cip3YelKg" class="text-base font-black text-slate-800">0.000</span>
+              <span class="text-[11px] text-slate-500 ml-0.5">kg</span>
             </div>
-            <span id="cip3YelG" class="text-[11px] text-slate-500 mt-0.5 font-mono">0.0 g</span>
+            <span id="cip3YelG" class="text-[10px] text-slate-500 mt-0.5 font-mono">0.0 g</span>
           </div>
 
           <!-- Black Card -->
-          <div class="bg-white p-3.5 rounded-xl border border-slate-300 shadow-sm flex flex-col justify-between border-t-4 border-t-slate-800">
-            <div class="flex items-center justify-between">
-              <span class="text-xs font-bold text-slate-800">Negro (K)</span>
-              <span id="cip3BlkCov" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-mono">0%</span>
+          <div class="bg-white p-2.5 rounded-xl border border-slate-300 shadow-sm flex flex-col justify-between border-t-4 border-t-slate-800">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] font-bold text-slate-800 truncate">Negro (K)</span>
+              <span id="cip3BlkCov" class="text-[10px] font-bold px-1 py-0.5 rounded bg-slate-100 text-slate-800 font-mono shrink-0">0%</span>
             </div>
-            <div class="mt-1">
-              <span id="cip3BlkKg" class="text-lg font-black text-slate-800">0.000</span>
-              <span class="text-[11px] text-slate-500 ml-1">kg</span>
+            <div class="mt-0.5">
+              <span id="cip3BlkKg" class="text-base font-black text-slate-800">0.000</span>
+              <span class="text-[11px] text-slate-500 ml-0.5">kg</span>
             </div>
-            <span id="cip3BlkG" class="text-[11px] text-slate-500 mt-0.5 font-mono">0.0 g</span>
+            <span id="cip3BlkG" class="text-[10px] text-slate-500 mt-0.5 font-mono">0.0 g</span>
           </div>
+
+          <!-- Spot / Pantone Ink Cards (inline inside same grid row) -->
+          <div id="cip3SpotCardsRow" class="hidden contents"></div>
         </div>
 
-        <!-- Spot / Pantone Ink Cards -->
-        <div id="cip3SpotCardsRow" class="hidden grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
-
         <!-- Chart Section with Filter Tabs -->
-        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+        <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
             <div>
               <h4 class="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                 <i class="fa-solid fa-chart-simple text-cyan-600"></i>
@@ -2124,12 +2132,7 @@
           </div>
 
           <!-- Visual Bar Chart Container -->
-          <div class="relative min-h-[190px] pt-4 pb-2 px-2 bg-slate-900 rounded-xl overflow-x-auto">
-            <!-- Loading overlay -->
-            <div id="cip3LoadingOverlay" class="absolute inset-0 bg-slate-900/80 backdrop-blur-xs flex items-center justify-center text-white text-xs gap-2 hidden z-10">
-              <i class="fa-solid fa-spinner fa-spin text-cyan-400 text-xl"></i>
-              <span>Calculando coberturas zonales de tinta...</span>
-            </div>
+          <div class="relative min-h-[155px] pt-3 pb-2 px-2 bg-slate-900 rounded-xl overflow-x-auto">
 
             <!-- 100%, 75%, 50%, 25% Grid Lines -->
             <div class="absolute left-3 right-3 top-4 bottom-8 flex flex-col justify-between pointer-events-none opacity-20">
@@ -10688,8 +10691,14 @@
       const runLength = parseInt(document.getElementById('cip3RunLength')?.value || '1000', 10);
       const paperType = document.getElementById('cip3PaperType')?.value || 'coated';
       const loadingOverlay = document.getElementById('cip3LoadingOverlay');
+      const calcBtn = document.getElementById('cip3CalcBtn');
+      const calcBtnIcon = document.getElementById('cip3CalcBtnIcon');
+      const calcBtnText = document.getElementById('cip3CalcBtnText');
 
       if (loadingOverlay) loadingOverlay.classList.remove('hidden');
+      if (calcBtn) calcBtn.disabled = true;
+      if (calcBtnIcon) calcBtnIcon.className = 'fa-solid fa-spinner fa-spin';
+      if (calcBtnText) calcBtnText.textContent = 'Calculando...';
 
       try {
         const res = await fetch(`/api/cip3/calculate/${currentJobId}`, {
@@ -10727,6 +10736,9 @@
         alert('Error calculando datos CIP3: ' + err.message);
       } finally {
         if (loadingOverlay) loadingOverlay.classList.add('hidden');
+        if (calcBtn) calcBtn.disabled = false;
+        if (calcBtnIcon) calcBtnIcon.className = 'fa-solid fa-arrows-rotate';
+        if (calcBtnText) calcBtnText.textContent = 'Calcular Zonas';
       }
     }
 
@@ -10807,30 +10819,35 @@
       setCard('Blk', cov.k, ink.k_kg, ink.k_g);
 
       // Tarjetas y filtros dinámicos de Pantones / Tintas Planas
+      const cardsGrid = document.getElementById('cip3CardsGrid');
       const spotRow = document.getElementById('cip3SpotCardsRow');
       const spotPills = document.getElementById('cip3SpotFilterPills');
       const allBtn = document.getElementById('cip3FilterALL');
       if (allBtn) {
         allBtn.textContent = spotInks.length > 0 ? 'Todas (CMYK + Planas)' : 'Todos (CMYK)';
       }
+      if (cardsGrid) {
+        const lgCols = spotInks.length >= 2 ? 'lg:grid-cols-7' : (spotInks.length === 1 ? 'lg:grid-cols-6' : 'lg:grid-cols-5');
+        cardsGrid.className = `grid grid-cols-2 sm:grid-cols-4 ${lgCols} gap-2.5`;
+      }
       if (spotRow) {
         if (spotInks.length > 0) {
           spotRow.innerHTML = spotInks.map(sp => {
             const hex = safeHexColor(sp.hex_color);
             return `
-              <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between" style="border-top: 4px solid ${hex};">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-bold text-slate-800 truncate flex items-center gap-1.5" title="${escapeHtml(sp.name)}">
-                    <span class="w-2.5 h-2.5 rounded-full shrink-0 border border-slate-300" style="background-color: ${hex};"></span>
+              <div class="bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between" style="border-top: 4px solid ${hex};">
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-[11px] font-bold text-slate-800 truncate flex items-center gap-1" title="${escapeHtml(sp.name)}">
+                    <span class="w-2 h-2 rounded-full shrink-0 border border-slate-300" style="background-color: ${hex};"></span>
                     <span class="truncate">${escapeHtml(sp.name)}</span>
                   </span>
-                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono shrink-0">${Number(sp.coverage_pct || 0).toFixed(1)}%</span>
+                  <span class="text-[10px] font-bold px-1 py-0.5 rounded bg-slate-100 text-slate-700 font-mono shrink-0">${Number(sp.coverage_pct || 0).toFixed(1)}%</span>
                 </div>
-                <div class="mt-1">
-                  <span class="text-lg font-black text-slate-800">${Number(sp.consumption_kg || 0).toFixed(3)}</span>
-                  <span class="text-[11px] text-slate-500 ml-1">kg</span>
+                <div class="mt-0.5">
+                  <span class="text-base font-black text-slate-800">${Number(sp.consumption_kg || 0).toFixed(3)}</span>
+                  <span class="text-[11px] text-slate-500 ml-0.5">kg</span>
                 </div>
-                <span class="text-[11px] text-slate-500 mt-0.5 font-mono">${Number(sp.consumption_g || 0).toFixed(1)} g · Tinta Plana</span>
+                <span class="text-[10px] text-slate-500 mt-0.5 font-mono truncate">${Number(sp.consumption_g || 0).toFixed(1)} g · Plana</span>
               </div>
             `;
           }).join('');
