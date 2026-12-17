@@ -11843,10 +11843,19 @@
 
       const checksHtml = (report.checks || []).map((chk) => {
         let statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">${escapeHtml(_gt('gwg.status_pass', '✓ CONFORME'))}</span>`;
+        let impactLabelClass = 'text-emerald-800';
+        let impactIconClass = 'fa-circle-check text-emerald-600';
+        let actionBadgeClass = 'bg-emerald-50 text-emerald-800 border border-emerald-200';
         if (chk.status === 'WARNING') {
           statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">${escapeHtml(_gt('gwg.status_warn', '⚠ ADVERTENCIA'))}</span>`;
+          impactLabelClass = 'text-amber-800';
+          impactIconClass = 'fa-triangle-exclamation text-amber-600';
+          actionBadgeClass = 'bg-amber-50 text-amber-800 border border-amber-200';
         } else if (chk.status === 'FAIL') {
           statusBadge = `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-300">${escapeHtml(_gt('gwg.status_fail', '✕ ERROR CRÍTICO'))}</span>`;
+          impactLabelClass = 'text-red-800';
+          impactIconClass = 'fa-circle-xmark text-red-600';
+          actionBadgeClass = 'bg-red-50 text-red-800 border border-red-200';
         }
 
         const ev = chk.evidence || {};
@@ -11874,11 +11883,11 @@
 
             <div class="flex items-center justify-between text-[11px] pt-1 border-t border-slate-100 text-slate-600">
               <div>
-                <span class="font-bold text-amber-800"><i class="fa-solid fa-triangle-exclamation text-amber-600"></i> ${escapeHtml(_gt('gwg.impact', 'Impacto en Taller:'))}</span>
+                <span class="font-bold ${impactLabelClass}"><i class="fa-solid ${impactIconClass}"></i> ${escapeHtml(_gt('gwg.impact', 'Impacto en Taller:'))}</span>
                 <span>${escapeHtml(chk.workshop_impact || _gt('gwg.press_ok', 'Apto para plancha.'))}</span>
               </div>
               <div class="text-right">
-                <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">${escapeHtml(chk.action_required || _gt('gwg.none', 'Ninguna'))}</span>
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded ${actionBadgeClass}">${escapeHtml(chk.action_required || _gt('gwg.none', 'Ninguna'))}</span>
               </div>
             </div>
           </div>

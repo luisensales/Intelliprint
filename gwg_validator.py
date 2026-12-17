@@ -1221,7 +1221,8 @@ def generate_gwg_certificate_pdf(
 
             # Consecuencia en taller a la derecha
             impact = chk.get("workshop_impact", "")
-            page.insert_text(pymupdf.Point(340, y + 30), _fit_pdf_text(f"{loc['imp_lbl']}: {impact}", 212, "helv", 7), fontsize=7, color=(0.4, 0.3, 0.1), fontname="helv")
+            imp_color = (0.1, 0.55, 0.2) if chk_st == "PASS" else ((0.75, 0.45, 0.05) if chk_st == "WARNING" else (0.75, 0.1, 0.1))
+            page.insert_text(pymupdf.Point(340, y + 30), _fit_pdf_text(f"{loc['imp_lbl']}: {impact}", 212, "helv", 7), fontsize=7, color=imp_color, fontname="helv")
 
             y += 45
 

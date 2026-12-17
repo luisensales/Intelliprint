@@ -1367,10 +1367,18 @@ test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-e
     verdict_color: 'green',
     standard: { name: 'GWG 2015' },
     stats: { passed: 1, warnings: 0, errors: 0 },
-    checks: [{ status: 'PASS', category: 'Geometry', title: 'TrimBox', standard_criterion: 'ISO', evidence: { summary: 'OK' } }],
+    checks: [
+      { status: 'PASS', category: 'Geometry', title: 'TrimBox', standard_criterion: 'ISO', evidence: { summary: 'OK' } },
+      { status: 'WARNING', category: 'Images', title: 'RGB', standard_criterion: 'ISO', evidence: { summary: 'Warn' } },
+      { status: 'FAIL', category: 'Color', title: 'OutputIntent', standard_criterion: 'ISO', evidence: { summary: 'Fail' } },
+    ],
     pdf_filename: 'doc.pdf',
   });
-  assert.ok(document.getElementById('gwgReportContent').innerHTML.includes('Calidad ISO'));
+  const gwgHtml = document.getElementById('gwgReportContent').innerHTML;
+  assert.ok(gwgHtml.includes('Calidad ISO'));
+  assert.ok(gwgHtml.includes('text-emerald-800"><i class="fa-solid fa-circle-check text-emerald-600"></i>'));
+  assert.ok(gwgHtml.includes('text-amber-800"><i class="fa-solid fa-triangle-exclamation text-amber-600"></i>'));
+  assert.ok(gwgHtml.includes('text-red-800"><i class="fa-solid fa-circle-xmark text-red-600"></i>'));
   assert.ok(html.includes('1 a 10 archivos simultáneos'), 'batch dropzone badge must match MAX_BATCH_FILES=10');
 
   const viewerCss = fs.readFileSync(path.join(__dirname, '..', 'static', 'issue-viewer.css'), 'utf8');
