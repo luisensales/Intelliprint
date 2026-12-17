@@ -1022,6 +1022,26 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertEqual(ana_res['total'], 1)
         self.assertEqual(ana_res['jobs'][0]['job_id'], 'a1b2c3d4')
 
+    def test_separations_tac_color_and_dot_gain(self):
+        import numpy as np
+        from PIL import Image
+        import separations_viewer
+
+        img = Image.new('RGB', (4, 4), (200, 200, 200))
+        tac = np.full((4, 4), 350.0, dtype=np.float32)
+        out_green = separations_viewer._apply_tac_heatmap(img, tac, 300, tac_color='green')
+        px = np.asarray(out_green)[0, 0]
+        self.assertGreater(int(px[1]), int(px[0]) + 100)
+
+        out_hex = separations_viewer._apply_tac_heatmap(img, tac, 300, tac_color='#2979ff')
+        px_hex = np.asarray(out_hex)[0, 0]
+        self.assertGreater(int(px_hex[2]), int(px_hex[0]) + 100)
+
+        mid = Image.new('RGB', (4, 4), (128, 128, 128))
+        out_low_gain = separations_viewer.apply_substrate_simulation(mid, paper_type='coated', dot_gain_pct=14)
+        out_high_gain = separations_viewer.apply_substrate_simulation(mid, paper_type='coated', dot_gain_pct=28)
+        self.assertNotEqual(int(np.asarray(out_low_gain)[0, 0, 0]), int(np.asarray(out_high_gain)[0, 0, 0]))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1191,8 +1191,18 @@
                     </div>
                     <label class="flex items-center gap-2 cursor-pointer select-none text-[11px] text-slate-700">
                       <input type="checkbox" id="sepSimulateBlackInkChk" checked onchange="updateSeparationPreview()" class="rounded text-amber-600 focus:ring-amber-500">
-                      <span>Simular densidad de tinta negra y ganancia TVI</span>
+                      <span>Simular densidad de tinta negra y ganancia de punto (TVI)</span>
                     </label>
+                    <div class="flex items-center justify-between gap-2 pt-1">
+                      <label class="text-[11px] font-semibold text-slate-700">Ganancia de punto:</label>
+                      <select data-id="sepDotGainSelect" onchange="updateSeparationPreview()" class="text-[11px] border border-slate-200 rounded-md px-2 py-1 bg-slate-50 text-slate-800 outline-none focus:ring-2 focus:ring-amber-500 font-medium">
+                        <option value="auto" selected>Automática según papel</option>
+                        <option value="14">+14 % (Estucado)</option>
+                        <option value="19">+19 % (Offset no estucado)</option>
+                        <option value="24">+24 % (Cartoncillo / Kraft)</option>
+                        <option value="28">+28 % (Papel prensa)</option>
+                      </select>
+                    </div>
                     <div class="p-2 bg-amber-50/70 border border-amber-200 rounded text-[10px] text-amber-900 leading-tight">
                       <i class="fa-solid fa-lightbulb text-amber-600 mr-1"></i>
                       En papeles porosos o prensa, el negro no alcanza el negro puro de monitor (Dmax reducida) y los medios tonos ganan peso por capilaridad.
@@ -1224,6 +1234,21 @@
                         <option value="320">320 % (Estucado Alto)</option>
                         <option value="340">340 % (Límite Máximo)</option>
                       </select>
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[11px] font-semibold text-slate-700">Color de marcado:</span>
+                      <div class="flex items-center gap-1.5">
+                        <select data-id="sepTacColorSelect" onchange="onSepTacColorPresetChange(this.value)" class="text-[11px] border border-slate-200 rounded-md px-2 py-1 bg-slate-50 text-slate-800 outline-none focus:ring-2 focus:ring-rose-500 font-medium">
+                          <option value="auto" selected>Ámbar / Rojo neón</option>
+                          <option value="green">Verde neón</option>
+                          <option value="blue">Azul eléctrico</option>
+                          <option value="magenta">Magenta</option>
+                          <option value="cyan">Cian neón</option>
+                          <option value="yellow">Amarillo</option>
+                          <option value="custom">Personalizado</option>
+                        </select>
+                        <input type="color" data-id="sepTacColorPicker" value="#ff1744" onchange="onSepTacColorPickerChange(this.value)" class="w-6 h-6 p-0 border border-slate-300 rounded cursor-pointer bg-white" title="Elegir color personalizado para el marcado TAC">
+                      </div>
                     </div>
                     <div id="sepTacLiveBadge" class="text-[11px] px-2 py-1 rounded bg-slate-50 border border-slate-200 text-slate-600 flex items-center justify-between">
                       <span>Pico página: —</span>
@@ -7615,6 +7640,41 @@
       updateSeparationPreview();
     }
 
+    const TAC_COLOR_PRESET_HEX = {
+      auto: '#ff1744',
+      green: '#00e676',
+      blue: '#2979ff',
+      magenta: '#d500f9',
+      cyan: '#00e5ff',
+      yellow: '#ffea00',
+    };
+
+    function getSelectedTacColor() {
+      const sel = typeof document !== 'undefined' && typeof document.querySelector === 'function'
+        ? document.querySelector('[data-id="sepTacColorSelect"]')
+        : null;
+      const picker = typeof document !== 'undefined' && typeof document.querySelector === 'function'
+        ? document.querySelector('[data-id="sepTacColorPicker"]')
+        : null;
+      const val = sel ? sel.value : 'auto';
+      if (val === 'custom') return picker ? picker.value : '#ff1744';
+      return val || 'auto';
+    }
+
+    function onSepTacColorPresetChange(val) {
+      const picker = document.querySelector('[data-id="sepTacColorPicker"]');
+      if (picker && TAC_COLOR_PRESET_HEX[val]) {
+        picker.value = TAC_COLOR_PRESET_HEX[val];
+      }
+      updateSeparationPreview();
+    }
+
+    function onSepTacColorPickerChange() {
+      const sel = document.querySelector('[data-id="sepTacColorSelect"]');
+      if (sel) sel.value = 'custom';
+      updateSeparationPreview();
+    }
+
     function setSepPreset(preset) {
       const chC = document.getElementById('sepChanC');
       const chM = document.getElementById('sepChanM');
@@ -7656,8 +7716,11 @@
         const simulatePaper = document.getElementById('sepSimulatePaperChk')?.checked || false;
         const paperType = document.getElementById('sepPaperTypeSelect')?.value || 'uncoated';
         const simulateBlack = document.getElementById('sepSimulateBlackInkChk')?.checked ?? true;
+        const dotGainEl = typeof document.querySelector === 'function' ? document.querySelector('[data-id="sepDotGainSelect"]') : null;
+        const dotGainVal = dotGainEl?.value || 'auto';
         const tacHeatmap = document.getElementById('sepTacHeatmapChk')?.checked || false;
         const tacLimit = parseInt(document.getElementById('sepTacLimitSelect')?.value || '300', 10) || 300;
+        const tacColor = typeof getSelectedTacColor === 'function' ? getSelectedTacColor() : 'auto';
         const showBoxes = document.getElementById('sepShowBoxesChk')?.checked || false;
 
         const overlay = document.getElementById('sepLoadingOverlay');
@@ -7692,9 +7755,12 @@
         }
 
         if (overlay) overlay.classList.remove('hidden');
-        let url = `/api/separations/${activeJob}?page=${page}&c=${c}&m=${m}&y=${y}&k=${k}&mode=${mode}&dpi=144&icc=${encodeURIComponent(selectedProfile)}&tac_heatmap=${tacHeatmap}&tac_limit=${tacLimit}&show_boxes=${showBoxes}&t=${Date.now()}`;
+        let url = `/api/separations/${activeJob}?page=${page}&c=${c}&m=${m}&y=${y}&k=${k}&mode=${mode}&dpi=144&icc=${encodeURIComponent(selectedProfile)}&tac_heatmap=${tacHeatmap}&tac_limit=${tacLimit}&tac_color=${encodeURIComponent(tacColor)}&show_boxes=${showBoxes}&t=${Date.now()}`;
         if (simulatePaper && mode === 'color') {
           url += `&simulate_paper=true&paper_type=${encodeURIComponent(paperType)}&simulate_black=${simulateBlack}`;
+          if (dotGainVal !== 'auto') {
+            url += `&dot_gain_pct=${encodeURIComponent(dotGainVal)}`;
+          }
         }
         if (disabledSpotColors && disabledSpotColors.size > 0) {
           url += `&disabled_spots=${encodeURIComponent(Array.from(disabledSpotColors).join(','))}`;

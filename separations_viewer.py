@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import math
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -29,7 +30,8 @@ DEFAULT_RGB_ICC = ICC_DIR / "sRGB2014.icc"
 def apply_substrate_simulation(
     img_rgb: Image.Image,
     paper_type: str = "uncoated",
-    simulate_black: bool = True
+    simulate_black: bool = True,
+    dot_gain_pct: Optional[int] = None,
 ) -> Image.Image:
     """
     Aplica simulación física de sustrato (Soft Proofing):
@@ -59,6 +61,9 @@ def apply_substrate_simulation(
         gamma = 1.00  # TVI Curva A (~14% compensado en perfil)
 
     # Precomputar LUT de 256 entradas por canal (evita alojar cientos de MB en float32)
+    if dot_gain_pct is not None:
+        # Ajuste manual de ganancia de punto (TVI %): 14% es neutro, >14% oscurece medios tonos
+        gamma = max(0.65, min(1.10, 1.0 - (float(dot_gain_pct) - 14.0) * 0.013))
     x = np.arange(256, dtype=np.float32) / 255.0
     if gamma != 1.0:
         x = np.power(x, gamma)
@@ -210,22 +215,62 @@ def _draw_box_guides(rgb_img: Image.Image, boxes: list[dict]) -> Image.Image:
     return out
 
 
-def _apply_tac_heatmap(rgb_img: Image.Image, tac_pct: np.ndarray, tac_limit: int) -> Image.Image:
-    """Highlight CMYK pixels exceeding tac_limit with amber (moderate) and neon red (severe)."""
+_TAC_COLOR_PRESETS = {
+    "green": (0.0, 230.0, 118.0),
+    "blue": (41.0, 121.0, 255.0),
+    "magenta": (213.0, 0.0, 249.0),
+    "cyan": (0.0, 229.0, 255.0),
+    "yellow": (255.0, 234.0, 0.0),
+    "red": (255.0, 23.0, 68.0),
+}
+
+
+def _resolve_tac_colors(tac_color: str = "auto") -> tuple[np.ndarray, np.ndarray]:
+    """Return (moderate_rgb, severe_rgb) float32 arrays for TAC excess highlighting."""
+    raw = (tac_color or "auto").strip().lower()
+    if raw in ("", "auto", "default"):
+        return (
+            np.array([255.0, 160.0, 0.0], dtype=np.float32),
+            np.array([255.0, 23.0, 68.0], dtype=np.float32),
+        )
+    rgb_tuple = _TAC_COLOR_PRESETS.get(raw)
+    if rgb_tuple is None and re.fullmatch(r"#[0-9a-f]{6}", raw):
+        rgb_tuple = (
+            float(int(raw[1:3], 16)),
+            float(int(raw[3:5], 16)),
+            float(int(raw[5:7], 16)),
+        )
+    if rgb_tuple is None:
+        return (
+            np.array([255.0, 160.0, 0.0], dtype=np.float32),
+            np.array([255.0, 23.0, 68.0], dtype=np.float32),
+        )
+    severe = np.array(rgb_tuple, dtype=np.float32)
+    moderate = severe * 0.65 + np.array([255.0, 255.0, 255.0], dtype=np.float32) * 0.35
+    return moderate, severe
+
+
+def _apply_tac_heatmap(
+    rgb_img: Image.Image,
+    tac_pct: np.ndarray,
+    tac_limit: int,
+    tac_color: str = "auto",
+) -> Image.Image:
+    """Highlight CMYK pixels exceeding tac_limit using the configured highlight color."""
     rgb_arr = np.asarray(rgb_img, dtype=np.float32)
     limit = float(tac_limit)
     over_mask = tac_pct > limit
     severe_mask = tac_pct > (limit + 30.0)
     mod_mask = over_mask & ~severe_mask
 
+    mod_rgb, sev_rgb = _resolve_tac_colors(tac_color)
+
     # Softly wash compliant areas so excess ink spots stand out clearly while layout remains legible.
     out = np.clip(rgb_arr * 0.42 + 142.0, 0.0, 255.0)
     if np.any(mod_mask):
-        amber = np.array([255.0, 160.0, 0.0], dtype=np.float32)
-        out[mod_mask] = rgb_arr[mod_mask] * 0.15 + amber * 0.85
+        out[mod_mask] = rgb_arr[mod_mask] * 0.15 + mod_rgb * 0.85
     if np.any(severe_mask):
-        red = np.array([255.0, 23.0, 68.0], dtype=np.float32)
-        out[severe_mask] = rgb_arr[severe_mask] * 0.15 + red * 0.85
+        out[severe_mask] = rgb_arr[severe_mask] * 0.15 + sev_rgb * 0.85
 
     return Image.fromarray(out.clip(0, 255).astype(np.uint8), "RGB")
 
@@ -369,8 +414,10 @@ def render_page_separation(
     simulate_paper: bool = False,
     paper_type: str = "coated",
     simulate_black_ink: bool = True,
+    dot_gain_pct: Optional[int] = None,
     show_tac_heatmap: bool = False,
     tac_limit: int = 300,
+    tac_color: str = "auto",
     show_boxes: bool = False,
 ) -> bytes:
     """Renderiza una página en separación CMYK y devuelve los bytes JPEG."""
@@ -388,8 +435,10 @@ def render_page_separation(
         simulate_paper=simulate_paper,
         paper_type=paper_type,
         simulate_black_ink=simulate_black_ink,
+        dot_gain_pct=dot_gain_pct,
         show_tac_heatmap=show_tac_heatmap,
         tac_limit=tac_limit,
+        tac_color=tac_color,
         show_boxes=show_boxes,
     )
     return img_bytes
@@ -409,8 +458,10 @@ def render_page_separation_with_meta(
     simulate_paper: bool = False,
     paper_type: str = "coated",
     simulate_black_ink: bool = True,
+    dot_gain_pct: Optional[int] = None,
     show_tac_heatmap: bool = False,
     tac_limit: int = 300,
+    tac_color: str = "auto",
     show_boxes: bool = False,
 ) -> tuple[bytes, dict]:
     """
@@ -535,7 +586,7 @@ def render_page_separation_with_meta(
             rgb_img = img_gray.convert("RGB")
             del img_gray
             if show_tac_heatmap:
-                rgb_img = _apply_tac_heatmap(rgb_img, tac_pct, tac_limit_clamped)
+                rgb_img = _apply_tac_heatmap(rgb_img, tac_pct, tac_limit_clamped, tac_color=tac_color)
             if show_boxes:
                 rgb_img = _draw_box_guides(rgb_img, box_overlays)
             out_bytes = _encode_jpeg(rgb_img)
@@ -570,11 +621,12 @@ def render_page_separation_with_meta(
         rgb_img = apply_substrate_simulation(
             rgb_img,
             paper_type=paper_type,
-            simulate_black=simulate_black_ink
+            simulate_black=simulate_black_ink,
+            dot_gain_pct=dot_gain_pct,
         )
 
     if show_tac_heatmap:
-        rgb_img = _apply_tac_heatmap(rgb_img, tac_pct, tac_limit_clamped)
+        rgb_img = _apply_tac_heatmap(rgb_img, tac_pct, tac_limit_clamped, tac_color=tac_color)
     del tac_pct
 
     if show_boxes:

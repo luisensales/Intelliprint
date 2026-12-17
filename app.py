@@ -4053,8 +4053,10 @@ def get_page_separation(
     simulate_paper: bool = False,
     paper_type: str = "coated",
     simulate_black: bool = True,
+    dot_gain_pct: Optional[int] = Query(None, ge=0, le=50),
     tac_heatmap: bool = False,
     tac_limit: int = Query(300, ge=180, le=400),
+    tac_color: str = "auto",
     show_boxes: bool = False,
 ):
     """
@@ -4151,8 +4153,10 @@ def get_page_separation(
             simulate_paper=simulate_paper,
             paper_type=paper_type,
             simulate_black_ink=simulate_black,
+            dot_gain_pct=dot_gain_pct,
             show_tac_heatmap=tac_heatmap,
             tac_limit=tac_limit,
+            tac_color=tac_color,
             show_boxes=show_boxes,
         )
         return Response(

@@ -1447,4 +1447,8 @@ test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-e
   assert.ok(html.includes('id="compMagnifierAfter"'));
   assert.ok(html.includes('<option value="fit" selected>Encajado</option>'));
   assert.ok(html.includes('function applyStageZoom('));
+  assert.ok(html.includes('ganancia de punto (TVI)'));
+  assert.ok(html.includes('data-id="sepDotGainSelect"'));
+  assert.ok(html.includes('data-id="sepTacColorSelect"'));
+  assert.ok(html.includes('data-id="sepTacColorPicker"'));
 });
