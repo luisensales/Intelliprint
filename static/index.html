@@ -238,12 +238,12 @@
       </div>
 
       <!-- Bottom Row: Structured Industrial Cockpit Bar (Grouped by Domain) -->
-      <div class="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-800/80">
-        <div class="flex items-center gap-1.5 overflow-x-auto min-w-0 py-0.5 scrollbar-none">
+      <div class="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-800/80">
+        <div class="flex flex-wrap items-center gap-1.5 min-w-0 py-0.5">
 
           <!-- Bloque 1: Flujo & Archivos -->
           <div class="inline-flex items-center gap-1 bg-slate-950/70 border border-slate-800 rounded-xl px-1.5 py-1 shrink-0">
-            <span class="text-[9px] font-extrabold uppercase tracking-widest text-slate-500 px-1 select-none hidden lg:inline" data-i18n="nav.group_flow">Flujo</span>
+            <span class="text-[9px] font-extrabold uppercase tracking-widest text-slate-500 px-1 select-none hidden xl:inline" data-i18n="nav.group_flow">Flujo</span>
             <button id="headerNewPdfBtn" onclick="resetToNewAnalysis()" class="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg transition cursor-pointer whitespace-nowrap" title="Comenzar desde el principio con otro PDF">
               <i class="fa-solid fa-plus-circle"></i> <span data-i18n="nav.new_pdf">Nuevo PDF</span>
             </button>
@@ -258,7 +258,7 @@
 
           <!-- Bloque 2: Producción & Calidad -->
           <div class="inline-flex items-center gap-1 bg-slate-950/70 border border-slate-800 rounded-xl px-1.5 py-1 shrink-0">
-            <span class="text-[9px] font-extrabold uppercase tracking-widest text-slate-500 px-1 select-none hidden lg:inline" data-i18n="nav.group_shop">Taller</span>
+            <span class="text-[9px] font-extrabold uppercase tracking-widest text-slate-500 px-1 select-none hidden xl:inline" data-i18n="nav.group_shop">Taller</span>
             <button onclick="openProductionOrderModal()" class="inline-flex items-center gap-1.5 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-xs font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Orden de Producción: Conectar producto, máquina, papel y acabados con preflight e imposición">
               <i class="fa-solid fa-clipboard-list text-amber-400"></i> <span data-i18n="nav.production_order">Orden Producción</span>
             </button>
@@ -269,7 +269,7 @@
 
           <!-- Bloque 3: Aula & Formación FP -->
           <div class="inline-flex items-center gap-1 bg-slate-950/70 border border-slate-800 rounded-xl px-1.5 py-1 shrink-0">
-            <span class="text-[9px] font-extrabold uppercase tracking-widest text-slate-500 px-1 select-none hidden lg:inline" data-i18n="nav.group_fp">Aula FP</span>
+            <span class="text-[9px] font-extrabold uppercase tracking-widest text-slate-500 px-1 select-none hidden xl:inline" data-i18n="nav.group_fp">Aula FP</span>
             <button onclick="openDidacticModal()" class="inline-flex items-center gap-1.5 px-2 py-1 hover:bg-slate-800 text-slate-200 hover:text-white text-xs font-medium rounded-lg transition cursor-pointer whitespace-nowrap" title="Modo Didáctico y Simulador de Taller para Alumnos FP">
               <i class="fa-solid fa-graduation-cap text-amber-300"></i> <span data-i18n="nav.simulator">Simulador FP</span>
             </button>
@@ -7988,45 +7988,6 @@
       const centerY = box.top - stageRect.top + (stage.scrollTop || 0) + clampedY * box.height;
 
       lens.style.left = `${centerX - half}px`;
-      lens.style.top = `${centerY - half}px`;
-      lens.style.backgroundImage = `url("${img.src}")`;
-      lens.style.backgroundSize = `${box.width * zoom}px ${box.height * zoom}px`;
-      lens.style.backgroundPosition = `${-(clampedX * box.width * zoom - half)}px ${-(clampedY * box.height * zoom - half)}px`;
-      lens.classList.remove('hidden');
-    }
-
-    function updateMagnifierButtonState(btnId, enabled, activeLabel, inactiveLabel) {
-      const btn = document.getElementById(btnId);
-      if (!btn) return;
-      if (enabled) {
-        btn.classList.remove('bg-white', 'text-slate-700', 'hover:bg-slate-200', 'border-slate-200');
-        btn.classList.add('bg-blue-600', 'text-white', 'hover:bg-blue-700', 'border-blue-600');
-      } else {
-        btn.classList.remove('bg-blue-600', 'text-white', 'hover:bg-blue-700', 'border-blue-600');
-        btn.classList.add('bg-white', 'text-slate-700', 'hover:bg-slate-200', 'border-slate-200');
-      }
-      const span = btn.querySelector('span');
-      if (span) span.textContent = enabled ? activeLabel : inactiveLabel;
-    }
-
-    function toggleSepMagnifier(forceState) {
-      sepMagnifierEnabled = typeof forceState === 'boolean' ? forceState : !sepMagnifierEnabled;
-      updateMagnifierButtonState('sepMagnifierToggleBtn', sepMagnifierEnabled, 'Lupa activa', 'Lupa');
-      const img = document.getElementById('sepPreviewImg');
-      const lens = document.getElementById('sepMagnifierLens');
-      if (img) img.style.cursor = sepMagnifierEnabled ? 'crosshair' : '';
-      if (!sepMagnifierEnabled && lens) lens.classList.add('hidden');
-    }
-
-    function setSepMagnifierZoom(val) {
-      sepViewZoomMode = val === 'fit' ? 'fit' : val;
-      const parsed = parseFloat(val);
-      if (!isNaN(parsed) && parsed >= 1.5) sepMagnifierZoom = parsed;
-      else sepMagnifierZoom = 3;
-      const stage = document.getElementById('sepPreviewContainer');
-      const img = document.getElementById('sepPreviewImg');
-      const lens = document.getElementById('sepMagnifierLens');
-      if (lens) lens.classList.add('hidden');
       applyStageZoom(stage, img, sepViewZoomMode, ['w-full', 'h-full']);
     }
 
