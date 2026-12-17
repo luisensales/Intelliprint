@@ -2257,7 +2257,7 @@ def client_approval_view_endpoint(token: str):
         <span class="text-xs text-slate-400 font-mono">ID: {safe_id[:8]}</span>
       </div>
       <div class="w-full bg-slate-900 rounded-xl overflow-hidden border border-slate-300 min-h-[600px] flex items-center justify-center">
-        <iframe src="/api/download-pdf/{safe_id}?v={v_tag}#toolbar=0" class="w-full h-[650px] border-0" title="Visor de PDF de Producción"></iframe>
+        <iframe src="/api/download-pdf/{safe_id}?v={v_tag}&inline=1#toolbar=0" class="w-full h-[650px] border-0 bg-white" title="Visor de PDF de Producción"></iframe>
       </div>
     </div>
   </main>
@@ -2509,7 +2509,7 @@ def refresh_job_analysis(job_data: dict, pdf_path: str | Path) -> None:
 
 
 @app.get("/api/download-pdf/{job_id}")
-def download_pdf_file(job_id: str):
+def download_pdf_file(job_id: str, inline: bool = False):
     job_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(job_id)
     if not job_json_path.exists():
@@ -2536,11 +2536,12 @@ def download_pdf_file(job_id: str):
         "documento.pdf",
     )
 
+    disposition = "inline" if inline else "attachment"
     return FileResponse(
         path=pdf_p,
         media_type="application/pdf",
-        filename=out_filename,
         headers={
+            "Content-Disposition": f'{disposition}; filename="{out_filename}"',
             "Cache-Control": "no-cache, no-store, must-revalidate",
             "Pragma": "no-cache",
             "Expires": "0",

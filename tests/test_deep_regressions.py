@@ -1265,6 +1265,29 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertEqual(rich_res['findings'][0]['status'], 'ERROR')
         self.assertTrue(rich_res['findings'][0]['color_analysis']['is_rich_black'])
 
+    def test_download_pdf_supports_inline_disposition_for_client_approval_iframe(self):
+        import app
+        from fastapi.testclient import TestClient
+
+        src = self.root / 'approval_preview.pdf'
+        with pymupdf.open() as doc:
+            doc.new_page(width=200, height=200)
+            doc.save(src)
+
+        client = TestClient(app.app)
+        with open(src, 'rb') as fh:
+            check_res = client.post('/api/check', files={'file': ('approval_preview.pdf', fh, 'application/pdf')})
+        self.assertEqual(check_res.status_code, 200)
+        job_id = check_res.json()['job_meta']['job_id']
+
+        dl_inline = client.get(f'/api/download-pdf/{job_id}?inline=1')
+        self.assertEqual(dl_inline.status_code, 200)
+        self.assertTrue(dl_inline.headers.get('content-disposition', '').startswith('inline;'))
+
+        dl_att = client.get(f'/api/download-pdf/{job_id}')
+        self.assertEqual(dl_att.status_code, 200)
+        self.assertTrue(dl_att.headers.get('content-disposition', '').startswith('attachment;'))
+
 
 if __name__ == '__main__':
     unittest.main()
