@@ -1383,6 +1383,77 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertNotIn('CMYK (4 Cuerpos)', html)
         self.assertNotIn('>4C<', html)
 
+        # InDesign PDF/X-4 realistic case: OutputIntents + Transparency Group ICCBased(FOGRA39)
+        # + /Separation /All crop marks + slug CMYK color bars outside BleedBox -> still only K + Spot!
+        from unittest import mock
+        from traceability_engine import get_press_operator_data, render_press_operator_html
+
+        icc_bytes = (Path(__file__).resolve().parent.parent / 'icc_profiles' / 'ISOcoated_v2_300_bas.icc').read_bytes()
+        pdfx4_src = self.root / 'indesign_k_spot_marks.pdf'
+        with pikepdf.Pdf.new() as pdf:
+            pg = pdf.add_blank_page(page_size=(220, 220))
+            pg.obj['/TrimBox'] = pikepdf.Array([20, 20, 200, 200])
+            pg.obj['/BleedBox'] = pikepdf.Array([12, 12, 208, 208])
+            icc_ref = pdf.make_indirect(pikepdf.Stream(pdf, icc_bytes, N=4))
+            pg.obj['/Group'] = pikepdf.Dictionary({
+                '/S': pikepdf.Name('/Transparency'),
+                '/CS': pikepdf.Array([pikepdf.Name('/ICCBased'), icc_ref]),
+            })
+            fn_all = pikepdf.Dictionary({
+                '/FunctionType': 2, '/Domain': pikepdf.Array([0, 1]),
+                '/C0': pikepdf.Array([1.0]), '/C1': pikepdf.Array([0.0]), '/N': 1.0,
+            })
+            cs_all = pikepdf.Array([pikepdf.Name('/Separation'), pikepdf.Name('/All'), pikepdf.Name('/DeviceGray'), pdf.make_indirect(fn_all)])
+            fn_sp = pikepdf.Dictionary({
+                '/FunctionType': 2, '/Domain': pikepdf.Array([0, 1]),
+                '/C0': pikepdf.Array([0, 0, 0, 0]), '/C1': pikepdf.Array([0, 0.9, 0.85, 0]), '/N': 1.0,
+            })
+            cs_sp = pikepdf.Array([pikepdf.Name('/Separation'), pikepdf.Name('/PANTONE 1797 PC'), pikepdf.Name('/DeviceCMYK'), pdf.make_indirect(fn_sp)])
+            cs_icc4 = pikepdf.Array([pikepdf.Name('/ICCBased'), icc_ref])
+            pg.Resources = pikepdf.Dictionary({
+                '/ColorSpace': pikepdf.Dictionary({
+                    '/CSA': pdf.make_indirect(cs_all),
+                    '/CSP': pdf.make_indirect(cs_sp),
+                    '/CS4': pdf.make_indirect(cs_icc4),
+                }),
+            })
+            pg.Contents = pdf.make_stream(
+                b'/CSA cs 1 scn 2 2 10 10 re f '
+                b'1 0 0 0 k 2 210 15 8 re f 0 1 0 0 k 20 210 15 8 re f '
+                b'0 0 0 1 k 30 30 60 60 re f '
+                b'/CS4 cs 0 0 0 1 scn 30 100 40 40 re f '
+                b'0.5 g 100 100 40 40 re f '
+                b'/CSP cs 1 scn 120 30 60 60 re f\n'
+            )
+            pdf.Root['/OutputIntents'] = pikepdf.Array([pikepdf.Dictionary({
+                '/Type': pikepdf.Name('/OutputIntent'),
+                '/S': pikepdf.Name('/GTS_PDFX'),
+                '/OutputConditionIdentifier': 'FOGRA39',
+                '/DestOutputProfile': icc_ref,
+            })])
+            pdf.save(pdfx4_src)
+
+        gs_plates = detect_active_ink_plates(pdfx4_src)
+        self.assertEqual(gs_plates['process_plates'], ['K'])
+        self.assertEqual(gs_plates['spot_plates'], ['PANTONE 1797 PC'])
+
+        with mock.patch('separations_viewer._detect_plates_ghostscript', return_value=None):
+            mupdf_plates = detect_active_ink_plates(pdfx4_src)
+        self.assertEqual(mupdf_plates['process_plates'], ['K'])
+        self.assertEqual(mupdf_plates['spot_plates'], ['PANTONE 1797 PC'])
+
+        # Cyan-only + Spot and C+K formatting checks
+        ck_report = {
+            'job_meta': {'job_id': 'ck-test', 'filename': 'ck.pdf'},
+            'job_summary': {'active_process_plates': ['C', 'K']},
+            'triple_result': {'technical': {'status': 'ANALIZADO'}, 'release': {}},
+            'findings': [],
+        }
+        ck_data = get_press_operator_data(ck_report)
+        self.assertEqual(ck_data['inks_description'], 'Cian (C) + Negro (K) (2 Cuerpos)')
+        self.assertEqual(ck_data['inks_badge'], '2C (C+K)')
+        self.assertIn('Cian (C) + Negro (K) (2 Cuerpos)', render_press_operator_html(ck_data))
+
 
 if __name__ == '__main__':
     unittest.main()

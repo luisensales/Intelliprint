@@ -171,7 +171,8 @@ def get_press_operator_data(job_data: Dict[str, Any]) -> Dict[str, Any]:
 
     raw_proc_plates = job_summary.get("active_process_plates")
     if isinstance(raw_proc_plates, list):
-        proc_plates = [str(p).upper() for p in raw_proc_plates if str(p).upper() in ("C", "M", "Y", "K")]
+        proc_set = {str(p).upper() for p in raw_proc_plates if str(p).upper() in ("C", "M", "Y", "K")}
+        proc_plates = [c for c in ("C", "M", "Y", "K") if c in proc_set]
     else:
         proc_plates = ["C", "M", "Y", "K"]
 
@@ -179,15 +180,13 @@ def get_press_operator_data(job_data: Dict[str, Any]) -> Dict[str, Any]:
     spot_count = len(spots_list)
     total_cuerpos = proc_count + spot_count
 
+    _proc_names = {"C": "Cian (C)", "M": "Magenta (M)", "Y": "Amarillo (Y)", "K": "Negro (K)"}
     if proc_plates == ["C", "M", "Y", "K"]:
         proc_desc = "CMYK"
         proc_badge = "4C"
-    elif proc_plates == ["K"]:
-        proc_desc = "Negro (K)"
-        proc_badge = "1C (K)"
     elif proc_count > 0:
-        proc_desc = "+".join(proc_plates)
-        proc_badge = f"{proc_count}C"
+        proc_desc = " + ".join(_proc_names[p] for p in proc_plates)
+        proc_badge = f"1C ({proc_plates[0]})" if proc_count == 1 else f"{proc_count}C ({'+'.join(proc_plates)})"
     else:
         proc_desc = ""
         proc_badge = ""

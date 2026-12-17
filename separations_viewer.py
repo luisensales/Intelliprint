@@ -12,13 +12,15 @@ from __future__ import annotations
 import io
 import math
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 import pikepdf
 import pymupdf
-from pdf_utils import iter_resources
+from pdf_utils import iter_resources, used_spot_names
 from security_limits import bounded_render_dpi, release_pdf_memory
 from PIL import Image, ImageCms, ImageDraw, ImageFont
 
@@ -306,46 +308,120 @@ def _collect_spot_names(pike_doc: pikepdf.Pdf) -> set[str]:
     return names
 
 
-def _silence_spots_in_pdf(pike_doc: pikepdf.Pdf, spots_to_silence: set[str]) -> bool:
-    """Replace alternate tint transforms for silenced spot plates with 0% DeviceCMYK."""
-    if not spots_to_silence:
+def _zero_separation_array(pike_doc: pikepdf.Pdf, cs_v: pikepdf.Array, replace_name_with_none: bool = False) -> None:
+    if replace_name_with_none:
+        cs_v[1] = pikepdf.Name("/None")
+    cs_v[2] = pikepdf.Name.DeviceCMYK
+    cs_v[3] = pikepdf.Dictionary(
+        FunctionType=2,
+        Domain=pikepdf.Array([0.0, 1.0]),
+        C0=pikepdf.Array([0.0, 0.0, 0.0, 0.0]),
+        C1=pikepdf.Array([0.0, 0.0, 0.0, 0.0]),
+        N=1,
+    )
+
+
+def _rewrite_cs_obj_for_isolation(
+    pike_doc: pikepdf.Pdf,
+    cs_v: pikepdf.Object,
+    spots_to_silence: set[str],
+    normalize_icc: bool = False,
+) -> tuple[bool, Optional[pikepdf.Object]]:
+    """Return (modified, optional_replacement_obj) for Separation/DeviceN/ICCBased colorspaces."""
+    if isinstance(cs_v, pikepdf.Array) and len(cs_v) >= 2:
+        cs_type = str(cs_v[0])
+        if cs_type == "/ICCBased" and normalize_icc:
+            try:
+                n_comp = int(cs_v[1].get("/N", 0))
+                if n_comp == 4:
+                    return True, pikepdf.Name.DeviceCMYK
+                if n_comp == 1:
+                    return True, pikepdf.Name.DeviceGray
+            except Exception:
+                return False, None
+            return False, None
+        if len(cs_v) < 4:
+            return False, None
+        if cs_type == "/Separation":
+            s_name = str(cs_v[1]).lstrip("/")
+            if s_name in spots_to_silence:
+                _zero_separation_array(pike_doc, cs_v, replace_name_with_none=(s_name == "All"))
+                return True, None
+        elif cs_type == "/DeviceN" and isinstance(cs_v[1], pikepdf.Array):
+            mutated = False
+            colorants: list[str] = []
+            for idx, n in enumerate(cs_v[1]):
+                s_name = str(n).lstrip("/")
+                if s_name == "All" and "All" in spots_to_silence:
+                    cs_v[1][idx] = pikepdf.Name("/None")
+                    s_name = "None"
+                    mutated = True
+                colorants.append(s_name)
+            non_process = [c for c in colorants if c not in _PROCESS_ONLY_NAMES]
+            if (non_process and all(c in spots_to_silence for c in non_process)) or (
+                not non_process and mutated and all(c == "None" for c in colorants)
+            ):
+                domain = pikepdf.Array([val for _ in colorants for val in (0.0, 1.0)])
+                ps_code = ("{ " + ("pop " * len(colorants)) + "0 0 0 0 }").encode("ascii")
+                fn = pikepdf.Stream(
+                    pike_doc,
+                    ps_code,
+                    FunctionType=4,
+                    Domain=domain,
+                    Range=pikepdf.Array([0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]),
+                )
+                cs_v[2] = pikepdf.Name.DeviceCMYK
+                cs_v[3] = pike_doc.make_indirect(fn)
+                return True, None
+            if mutated:
+                return True, None
+    return False, None
+
+
+def _silence_spots_in_pdf(
+    pike_doc: pikepdf.Pdf,
+    spots_to_silence: set[str],
+    normalize_icc: bool = False,
+) -> bool:
+    """Replace alternate tint transforms for silenced spot/registration plates with 0% CMYK."""
+    if not spots_to_silence and not normalize_icc:
         return False
     modified = False
     for _p_idx, res in iter_resources(pike_doc):
         cs_dict = res.get("/ColorSpace")
-        if not hasattr(cs_dict, "items"):
-            continue
-        for cs_v in cs_dict.values():
-            if not isinstance(cs_v, pikepdf.Array) or len(cs_v) < 4:
-                continue
-            cs_type = str(cs_v[0])
-            if cs_type == "/Separation":
-                s_name = str(cs_v[1]).lstrip("/")
-                if s_name in spots_to_silence:
-                    cs_v[2] = pikepdf.Name.DeviceCMYK
-                    cs_v[3] = pikepdf.Dictionary(
-                        FunctionType=2,
-                        Domain=pikepdf.Array([0.0, 1.0]),
-                        C0=pikepdf.Array([0.0, 0.0, 0.0, 0.0]),
-                        C1=pikepdf.Array([0.0, 0.0, 0.0, 0.0]),
-                        N=1,
-                    )
+        if hasattr(cs_dict, "items"):
+            for key in list(cs_dict.keys()):
+                changed, rep = _rewrite_cs_obj_for_isolation(
+                    pike_doc, cs_dict[key], spots_to_silence, normalize_icc=normalize_icc
+                )
+                if changed:
+                    if rep is not None:
+                        cs_dict[key] = rep
                     modified = True
-            elif cs_type == "/DeviceN" and isinstance(cs_v[1], pikepdf.Array):
-                colorants = [str(n).lstrip("/") for n in cs_v[1]]
-                spot_colorants = [c for c in colorants if c not in _PROCESS_ONLY_NAMES]
-                if spot_colorants and all(c in spots_to_silence for c in spot_colorants):
-                    domain = pikepdf.Array([val for _ in colorants for val in (0.0, 1.0)])
-                    ps_code = ("{ " + ("pop " * len(colorants)) + "0 0 0 0 }").encode("ascii")
-                    fn = pikepdf.Stream(
-                        pike_doc,
-                        ps_code,
-                        FunctionType=4,
-                        Domain=domain,
-                        Range=pikepdf.Array([0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0]),
-                    )
-                    cs_v[2] = pikepdf.Name.DeviceCMYK
-                    cs_v[3] = pike_doc.make_indirect(fn)
+        sh_dict = res.get("/Shading")
+        if hasattr(sh_dict, "items"):
+            for sh in sh_dict.values():
+                if not hasattr(sh, "get") or "/ColorSpace" not in sh:
+                    continue
+                changed, rep = _rewrite_cs_obj_for_isolation(
+                    pike_doc, sh["/ColorSpace"], spots_to_silence, normalize_icc=normalize_icc
+                )
+                if changed:
+                    if rep is not None:
+                        sh["/ColorSpace"] = rep
+                    modified = True
+    if normalize_icc:
+        if "/OutputIntents" in pike_doc.Root:
+            del pike_doc.Root["/OutputIntents"]
+            modified = True
+        for pg in pike_doc.pages:
+            grp = pg.obj.get("/Group")
+            if isinstance(grp, pikepdf.Dictionary) and "/CS" in grp:
+                changed, rep = _rewrite_cs_obj_for_isolation(
+                    pike_doc, grp["/CS"], spots_to_silence, normalize_icc=True
+                )
+                if changed and rep is not None:
+                    grp["/CS"] = rep
                     modified = True
     return modified
 
@@ -355,6 +431,7 @@ def _render_cmyk_pixmap_array(
     page_index: int,
     dpi: int,
     show_boxes: bool = False,
+    clip_to_bleed: bool = False,
 ) -> tuple[np.ndarray, list[dict]]:
     doc = (
         pymupdf.open(stream=source_path_or_bytes, filetype="pdf")
@@ -374,12 +451,24 @@ def _render_cmyk_pixmap_array(
             pass
 
         page = doc[page_index]
-        zoom = bounded_render_dpi(page.rect, dpi) / 72.0
+        clip_rect = None
+        target_rect = page.rect
+        if clip_to_bleed:
+            bleed = page.bleedbox
+            if bleed and not bleed.is_empty:
+                inter = bleed & page.rect
+                if not inter.is_empty and inter.width > 1 and inter.height > 1:
+                    clip_rect = inter
+                    target_rect = inter
+        zoom = bounded_render_dpi(target_rect, dpi) / 72.0
         mat = pymupdf.Matrix(zoom, zoom)
-        try:
-            pix = page._makePixmap(doc, mat, pymupdf.csCMYK, 0, 1, None)
-        except Exception:
-            pix = page.get_pixmap(matrix=mat, colorspace=pymupdf.csCMYK, alpha=False)
+        if clip_rect is not None:
+            pix = page.get_pixmap(matrix=mat, colorspace=pymupdf.csCMYK, clip=clip_rect, alpha=False)
+        else:
+            try:
+                pix = page._makePixmap(doc, mat, pymupdf.csCMYK, 0, 1, None)
+            except Exception:
+                pix = page.get_pixmap(matrix=mat, colorspace=pymupdf.csCMYK, alpha=False)
 
         w, h = pix.width, pix.height
         num_channels = pix.n
@@ -638,40 +727,130 @@ def render_page_separation_with_meta(
     return out_bytes, meta
 
 
+def _plate_has_significant_ink(ch_ink: np.ndarray) -> bool:
+    if not ch_ink.size:
+        return False
+    # Exigir presencia real de tinta (>= ~4% en al menos 8 px o cobertura media >= 0.06%)
+    # para evitar falsos positivos por redondeo o antialiasing de 1-2 píxeles.
+    return int(np.count_nonzero(ch_ink >= 10)) >= 8 or float(ch_ink.mean()) >= 0.15
+
+
+def _detect_plates_ghostscript(
+    input_pdf_path: Path,
+    page_count: int,
+    dpi: int,
+) -> Optional[list[str]]:
+    try:
+        from font_vectorizer import find_ghostscript
+        gs_bin = find_ghostscript()
+    except Exception:
+        return None
+
+    res_dpi = max(24, min(int(dpi), 72))
+    channel_map = (("Cyan", "C"), ("Magenta", "M"), ("Yellow", "Y"), ("Black", "K"))
+    active = {"C": False, "M": False, "Y": False, "K": False}
+
+    with tempfile.TemporaryDirectory(prefix="intelliprint_plates_") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        out_pattern = tmp_path / "plate_%d.tif"
+        cmd = [
+            gs_bin,
+            "-q",
+            "-dNOPAUSE",
+            "-dBATCH",
+            "-dSAFER",
+            f"-r{res_dpi}",
+            "-dUseBleedBox",
+            "-dOverrideICC=true",
+            "-dMaxBitmap=50000000",
+            "-sDEVICE=tiffsep",
+            "-o",
+            str(out_pattern),
+            str(input_pdf_path),
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+        except Exception:
+            return None
+        if proc.returncode != 0:
+            return None
+
+        any_plate_file = False
+        for gs_name, code in channel_map:
+            for tif_file in tmp_path.glob(f"plate_*({gs_name}).tif"):
+                any_plate_file = True
+                if active[code]:
+                    break
+                with Image.open(tif_file) as im:
+                    # En tiffsep 8-bit: 255 = blanco papel (0% tinta), 0 = 100% tinta.
+                    ink = 255 - np.asarray(im, dtype=np.uint8)
+                if _plate_has_significant_ink(ink):
+                    active[code] = True
+                del ink
+        if not any_plate_file:
+            return None
+
+    return [code for _gs_name, code in channel_map if active[code]]
+
+
 def detect_active_ink_plates(pdf_path: str | Path, dpi: int = 72) -> dict[str, Any]:
-    """Detecta las planchas de proceso CMYK realmente activas (sin tintas planas) y las tintas planas."""
+    """Detecta las planchas de proceso CMYK realmente activas y las tintas planas (ignorando marcas de registro /All)."""
+    pdf_path = Path(pdf_path)
     spot_names: list[str] = []
-    mem_no_spots: Optional[bytes] = None
+    mem_no_all: Optional[bytes] = None
+    mem_mupdf: Optional[bytes] = None
     page_count = 0
+    max_dim_pt = 0.0
 
     try:
         with pikepdf.open(str(pdf_path)) as p_doc:
             page_count = len(p_doc.pages)
-            spot_set = _collect_spot_names(p_doc)
+            used_spots = used_spot_names(p_doc)
+            declared_spots = _collect_spot_names(p_doc)
+            spot_set = used_spots if used_spots else declared_spots
             spot_names = sorted(spot_set)
-            if spot_set and _silence_spots_in_pdf(p_doc, spot_set):
-                mem_no_spots = _save_pdf_to_bytes(p_doc)
+            if _silence_spots_in_pdf(p_doc, {"All"}, normalize_icc=False):
+                mem_no_all = _save_pdf_to_bytes(p_doc)
     except Exception:
-        with pymupdf.open(str(pdf_path)) as doc:
-            page_count = len(doc)
+        pass
 
-    active = [False, False, False, False]
-    src = mem_no_spots if mem_no_spots is not None else pdf_path
-    for page_idx in range(page_count):
-        arr, _ = _render_cmyk_pixmap_array(src, page_idx, dpi=dpi, show_boxes=False)
-        for ch_idx in range(4):
-            if active[ch_idx] or not arr.size:
-                continue
-            ch = arr[:, :, ch_idx]
-            # Exigir presencia real de tinta (>= ~4% en al menos 8 px o cobertura media >= 0.06%)
-            # para evitar falsos positivos por redondeo ICC o antialiasing de 1-2 píxeles.
-            if int(np.count_nonzero(ch >= 10)) >= 8 or float(ch.mean()) >= 0.15:
-                active[ch_idx] = True
-        del arr
+    with pymupdf.open(str(pdf_path)) as doc:
+        page_count = page_count or len(doc)
+        for pg in doc:
+            max_dim_pt = max(max_dim_pt, float(pg.rect.width), float(pg.rect.height))
 
-    process_plates = [
-        ch_name for ch_name, is_active in zip(("C", "M", "Y", "K"), active) if is_active
-    ]
+    adaptive_dpi = 36 if (max_dim_pt > 1400 or page_count > 12) else dpi
+
+    process_plates: Optional[list[str]] = None
+    with tempfile.TemporaryDirectory(prefix="intelliprint_plates_in_") as tmp_in_dir:
+        gs_input = pdf_path
+        if mem_no_all is not None:
+            gs_input = Path(tmp_in_dir) / "no_all.pdf"
+            gs_input.write_bytes(mem_no_all)
+        process_plates = _detect_plates_ghostscript(gs_input, page_count=page_count, dpi=adaptive_dpi)
+
+    if process_plates is None:
+        # Fallback con PyMuPDF cuando Ghostscript no esté disponible
+        try:
+            with pikepdf.open(str(pdf_path)) as p_doc_fb:
+                declared_all = _collect_spot_names(p_doc_fb) | {"All"}
+                if _silence_spots_in_pdf(p_doc_fb, declared_all, normalize_icc=True):
+                    mem_mupdf = _save_pdf_to_bytes(p_doc_fb)
+        except Exception:
+            mem_mupdf = None
+
+        active = [False, False, False, False]
+        src = mem_mupdf if mem_mupdf is not None else pdf_path
+        for page_idx in range(page_count):
+            arr, _ = _render_cmyk_pixmap_array(src, page_idx, dpi=adaptive_dpi, show_boxes=False, clip_to_bleed=True)
+            for ch_idx in range(4):
+                if not active[ch_idx] and arr.size and _plate_has_significant_ink(arr[:, :, ch_idx]):
+                    active[ch_idx] = True
+            del arr
+        process_plates = [
+            ch_name for ch_name, is_active in zip(("C", "M", "Y", "K"), active) if is_active
+        ]
+
     return {
         "process_plates": process_plates,
         "spot_plates": spot_names,
