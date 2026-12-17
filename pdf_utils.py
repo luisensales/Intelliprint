@@ -135,10 +135,17 @@ def draw_standard_report_header(page, assets_dir=None):
     """Dibuja la cabecera unificada de IntelliPrint en cualquier informe PDF (A4 vertical u horizontal)."""
     import pymupdf
 
-    if assets_dir is None:
-        assets_dir = Path(__file__).resolve().parent / 'static' / 'assets'
-    else:
+    repo_assets = Path(__file__).resolve().parent / 'assets'
+    static_assets = Path(__file__).resolve().parent / 'static' / 'assets'
+    if assets_dir is not None and Path(assets_dir).exists():
         assets_dir = Path(assets_dir)
+    elif repo_assets.exists():
+        assets_dir = repo_assets
+    else:
+        assets_dir = static_assets
+
+    if not (assets_dir / 'logo-salesianos.png').exists() and repo_assets.exists():
+        assets_dir = repo_assets
 
     page_w = float(page.rect.width)
     header_h = 70.0

@@ -1467,7 +1467,7 @@ class DeepRegressionTests(unittest.TestCase):
             'Informe pedagógico para el diseñador y cliente',
             'Control de calidad y preflight de arte final para imprenta',
         )
-        assets_dir = Path(__file__).resolve().parent.parent / 'static' / 'assets'
+        assets_dir = Path(__file__).resolve().parent.parent / 'assets'
 
         # 1. Client report
         client_pdf = self.root / 'h_client.pdf'
@@ -1555,8 +1555,12 @@ class DeepRegressionTests(unittest.TestCase):
         for pdf_file in (client_pdf, cert_pdf, fp_pdf, gwg_pdf, cip3_pdf, po_pdf):
             with pymupdf.open(pdf_file) as doc:
                 txt = doc[0].get_text()
+                imgs = doc[0].get_images()
+                links = [lnk.get('uri', '') for lnk in doc[0].get_links()]
             for line in expected_lines:
                 self.assertIn(line, txt, f'{line!r} missing in {pdf_file.name}')
+            self.assertGreaterEqual(len(imgs), 4, f'Expected 4 header logos in {pdf_file.name}, got {len(imgs)}')
+            self.assertIn('https://salesianosurnieta.com/', links)
 
     def test_client_approval_status_exposes_client_notes_and_decision(self):
         import app
