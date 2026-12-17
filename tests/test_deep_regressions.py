@@ -1042,6 +1042,27 @@ class DeepRegressionTests(unittest.TestCase):
         out_high_gain = separations_viewer.apply_substrate_simulation(mid, paper_type='coated', dot_gain_pct=28)
         self.assertNotEqual(int(np.asarray(out_low_gain)[0, 0, 0]), int(np.asarray(out_high_gain)[0, 0, 0]))
 
+    def test_barcode_fix_preserves_1d_code_even_when_digits_reclassify_after_quiet_zone(self):
+        import barcode_engine
+
+        src = self.root / 'ean33_rich_black.pdf'
+        out = self.root / 'ean33_fixed.pdf'
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=300, height=300)
+            x0, y0, bar_h = 80.0, 100.0, 65.0
+            for i in range(95):
+                if (i * 7 + 3) % 11 < 5:
+                    page.draw_rect(pymupdf.Rect(x0 + i * 1.0, y0, x0 + i * 1.0 + 0.9, y0 + bar_h), fill=(0.11, 0.10, 0.10), color=None)
+            page.insert_text(pymupdf.Point(x0, y0 + bar_h + 10), '9 788454 545412', fontsize=8, color=(0.11, 0.10, 0.10))
+            doc.save(src)
+
+        res = barcode_engine.fix_barcodes_in_pdf(src, out, force_pure_k=True, add_quiet_zone=True)
+        self.assertEqual(res['status'], 'success')
+        self.assertEqual(res['codes_fixed'], 1)
+        verified = barcode_engine.inspect_barcodes_in_pdf(out)
+        self.assertEqual(verified['errors_count'], 0)
+        self.assertGreaterEqual(len(verified['findings']), 1)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -461,6 +461,36 @@ def inspect_barcodes_in_pdf(pdf_path: str | Path) -> Dict[str, Any]:
     }
 
 
+_GENERIC_BARCODE_PAYLOADS = frozenset({
+    "",
+    "Patrón de barras 1D verificado",
+    "Código QR (Patrón geométrico verificado)",
+    "Código QR Detectado",
+})
+
+
+def _barcode_preserved(original: Dict[str, Any], verified_findings: List[Dict[str, Any]]) -> bool:
+    """Return True if a corrected barcode still reads equivalently or overlaps at the same page region."""
+    orig_type = original.get("type")
+    orig_payload = original.get("payload") or ""
+    orig_page = original.get("page_index")
+    orig_rect = pymupdf.Rect(original["rect_pt"])
+    orig_area = max(1.0, orig_rect.get_area())
+
+    for vf in verified_findings:
+        if vf.get("type") == orig_type and vf.get("payload") == orig_payload:
+            return True
+        if vf.get("page_index") != orig_page:
+            continue
+        v_rect = pymupdf.Rect(vf["rect_pt"])
+        inter_area = (orig_rect & v_rect).get_area()
+        min_area = max(1.0, min(orig_area, v_rect.get_area()))
+        if inter_area / min_area >= 0.4:
+            if orig_payload in _GENERIC_BARCODE_PAYLOADS or vf.get("payload") == orig_payload:
+                return True
+    return False
+
+
 def fix_barcodes_in_pdf(
     pdf_path: str | Path,
     output_path: str | Path,
@@ -598,8 +628,8 @@ def fix_barcodes_in_pdf(
             doc.save(str(temporary), deflate=True)
             doc.close()
             verified = inspect_barcodes_in_pdf(temporary)
-            payloads = {(f["type"], f.get("payload")) for f in verified["findings"]}
-            if any((f["type"], f.get("payload")) not in payloads for f in to_fix):
+            verified_findings = verified.get("findings", [])
+            if any(not _barcode_preserved(f, verified_findings) for f in to_fix):
                 raise ValueError("El codigo corregido no conserva su lectura original.")
     finally:
         if not doc.is_closed:
