@@ -579,8 +579,8 @@ def fix_barcodes_in_pdf(
 
                 shape = page.new_shape()
                 shape.draw_rect(q_rect)
-                # Blanco puro opaco en calado (fill=(1,1,1))
-                shape.finish(fill=(1, 1, 1), color=None)
+                # Blanco puro opaco sin tinta (DeviceGray 1 = 0% tinta)
+                shape.finish(fill=(1,), color=None)
                 shape.commit()
 
                 for w_rect, w_txt in preserved_digit_words:
@@ -590,7 +590,7 @@ def fix_barcodes_in_pdf(
                         w_txt,
                         fontsize=fsize,
                         fontname="helv",
-                        color=(0, 0, 0),
+                        color=(0,),
                     )
 
             # 2. Renderizado de alta resolución de la silueta de barras a 100% K puro
