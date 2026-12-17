@@ -1083,14 +1083,20 @@ class DeepRegressionTests(unittest.TestCase):
                 doc.save(src)
 
             with pikepdf.open(src, allow_overwriting_input=True) as pdf:
-                pdf.pages[0][pikepdf.Name.Group] = pikepdf.Dictionary(
-                    Type=pikepdf.Name.Group, S=pikepdf.Name.Transparency, CS=pikepdf.Name.DeviceRGB
-                )
+                srgb = open('icc_profiles/sRGB2014.icc', 'rb').read()
+                st = pdf.make_stream(srgb)
+                st[pikepdf.Name.N] = 3
+                pdf.pages[0][pikepdf.Name.Group] = pdf.make_indirect(pikepdf.Dictionary(
+                    Type=pikepdf.Name.Group, S=pikepdf.Name.Transparency,
+                    CS=pikepdf.Array([pikepdf.Name.ICCBased, st])
+                ))
                 pdf.save(src)
 
             res = barcode_engine.fix_barcodes_in_pdf(src, out, force_pure_k=True, add_quiet_zone=True)
             self.assertEqual(res['status'], 'success')
             self.assertEqual(res['codes_fixed'], 1)
+            with pikepdf.open(out) as pk_out:
+                self.assertEqual(pk_out.pages[0].Group.CS, pikepdf.Name.DeviceCMYK)
             after = barcode_engine.inspect_barcodes_in_pdf(out)
             self.assertEqual(after['errors_count'], 0)
             self.assertGreaterEqual(len(after['findings']), 1)

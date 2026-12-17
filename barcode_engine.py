@@ -835,7 +835,7 @@ def fix_barcodes_in_pdf(
                 if orig_rot:
                     page.set_rotation(orig_rot)
 
-        # Ensure RGB/ICCBased page transparency groups don't blend pure 100% K back into Rich Black.
+        # Force newly inserted CMYK barcode images to /DeviceCMYK so Acrobat/RIPs never color-manage 100% K.
         if page_fixed_pure_k:
             for img_info in page.get_images(full=True):
                 xref = img_info[0]
@@ -846,17 +846,26 @@ def fix_barcodes_in_pdf(
                             doc.xref_set_key(xref, "ColorSpace", "/DeviceCMYK")
                     except Exception:
                         pass
-            try:
-                grp_cs = doc.xref_get_key(page.xref, "Group/CS")
-                if grp_cs[0] != "null" and grp_cs[1] != "/DeviceCMYK":
-                    doc.xref_set_key(page.xref, "Group/CS", "/DeviceCMYK")
-            except Exception:
-                pass
+
+    pages_to_force_cmyk_group = [
+        idx for idx, page_findings in by_page.items()
+        if idx < len(doc) and force_pure_k and page_findings
+    ]
 
     try:
         with atomic_output(output_path) as temporary:
             doc.save(str(temporary), deflate=True, garbage=3)
             doc.close()
+            if pages_to_force_cmyk_group:
+                import pikepdf
+                with pikepdf.open(str(temporary), allow_overwriting_input=True) as pk_pdf:
+                    for p_idx in pages_to_force_cmyk_group:
+                        if p_idx < len(pk_pdf.pages):
+                            pk_page = pk_pdf.pages[p_idx]
+                            grp = pk_page.get("/Group")
+                            if grp is not None and str(grp.get("/CS", "")) != "/DeviceCMYK":
+                                grp[pikepdf.Name.CS] = pikepdf.Name.DeviceCMYK
+                    pk_pdf.save(str(temporary))
             verified = inspect_barcodes_in_pdf(temporary)
             verified_findings = verified.get("findings", [])
             if any(not (_barcode_preserved(f, verified_findings) or _region_keeps_1d_bars(temporary, f)) for f in to_fix):
