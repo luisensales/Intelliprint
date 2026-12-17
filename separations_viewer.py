@@ -637,3 +637,39 @@ def render_page_separation_with_meta(
     release_pdf_memory()
     return out_bytes, meta
 
+
+def detect_active_ink_plates(pdf_path: str | Path, dpi: int = 72) -> dict[str, Any]:
+    """Detecta las planchas de proceso CMYK realmente activas (sin tintas planas) y las tintas planas."""
+    spot_names: list[str] = []
+    mem_no_spots: Optional[bytes] = None
+    page_count = 0
+
+    try:
+        with pikepdf.open(str(pdf_path)) as p_doc:
+            page_count = len(p_doc.pages)
+            spot_set = _collect_spot_names(p_doc)
+            spot_names = sorted(spot_set)
+            if spot_set and _silence_spots_in_pdf(p_doc, spot_set):
+                mem_no_spots = _save_pdf_to_bytes(p_doc)
+    except Exception:
+        with pymupdf.open(str(pdf_path)) as doc:
+            page_count = len(doc)
+
+    max_vals = [0, 0, 0, 0]
+    src = mem_no_spots if mem_no_spots is not None else pdf_path
+    for page_idx in range(page_count):
+        arr, _ = _render_cmyk_pixmap_array(src, page_idx, dpi=dpi, show_boxes=False)
+        for ch_idx in range(4):
+            ch_max = int(arr[:, :, ch_idx].max()) if arr.size else 0
+            if ch_max > max_vals[ch_idx]:
+                max_vals[ch_idx] = ch_max
+        del arr
+
+    process_plates = [
+        ch_name for ch_name, ch_max in zip(("C", "M", "Y", "K"), max_vals) if ch_max >= 2
+    ]
+    return {
+        "process_plates": process_plates,
+        "spot_plates": spot_names,
+    }
+

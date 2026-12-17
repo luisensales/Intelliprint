@@ -5794,6 +5794,17 @@ def verify_press_operator_endpoint(job_id: str):
     current_pdf = get_latest_cumulative_pdf(render_data.get("job_meta", {}))
     if current_pdf:
         update_pdf_identity(render_data, current_pdf)
+        summary = render_data.setdefault("job_summary", {})
+        current_hash = render_data.get("job_meta", {}).get("current_sha256")
+        if summary.get("active_plates_sha256") != current_hash or "active_process_plates" not in summary:
+            try:
+                from separations_viewer import detect_active_ink_plates
+                plates = detect_active_ink_plates(current_pdf)
+                summary["active_process_plates"] = plates["process_plates"]
+                summary["active_spot_plates"] = plates["spot_plates"]
+                summary["active_plates_sha256"] = current_hash
+            except Exception:
+                pass
 
     sheet_data = get_press_operator_data(render_data)
     html_content = render_press_operator_html(sheet_data)

@@ -1325,6 +1325,53 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertEqual(pdf_res.status_code, 200)
         self.assertEqual(pdf_res.headers.get('content-type'), 'application/pdf')
 
+    def test_verify_press_operator_reports_real_k_plus_spot_plates_instead_of_4c(self):
+        import app
+        import pikepdf
+        from fastapi.testclient import TestClient
+        from separations_viewer import detect_active_ink_plates
+
+        src = self.root / 'k_plus_pantone.pdf'
+        with pikepdf.Pdf.new() as pdf:
+            page = pdf.add_blank_page(page_size=(200, 200))
+            tint_fn = pikepdf.Dictionary({
+                '/FunctionType': 2,
+                '/Domain': pikepdf.Array([0, 1]),
+                '/C0': pikepdf.Array([0, 0, 0, 0]),
+                '/C1': pikepdf.Array([0.0, 0.9, 0.85, 0.0]),
+                '/N': 1,
+            })
+            cs_spot = pikepdf.Array([
+                pikepdf.Name('/Separation'),
+                pikepdf.Name('/PANTONE 1797 PC'),
+                pikepdf.Name('/DeviceCMYK'),
+                pdf.make_indirect(tint_fn),
+            ])
+            page.Resources = pikepdf.Dictionary({
+                '/ColorSpace': pikepdf.Dictionary({'/CS1': pdf.make_indirect(cs_spot)}),
+            })
+            stream = b'0 0 0 1 k 20 20 60 60 re f /CS1 cs 1 scn 110 20 60 60 re f\n'
+            page.Contents = pdf.make_stream(stream)
+            pdf.save(src)
+
+        plates = detect_active_ink_plates(src)
+        self.assertEqual(plates['process_plates'], ['K'])
+        self.assertEqual(plates['spot_plates'], ['PANTONE 1797 PC'])
+
+        client = TestClient(app.app)
+        with open(src, 'rb') as fh:
+            check_res = client.post('/api/check', files={'file': ('k_plus_pantone.pdf', fh, 'application/pdf')})
+        self.assertEqual(check_res.status_code, 200)
+        job_id = check_res.json()['job_meta']['job_id']
+
+        verify_res = client.get(f'/verify/{job_id}')
+        self.assertEqual(verify_res.status_code, 200)
+        html = verify_res.text
+        self.assertIn('Negro (K) + Tinta Plana: PANTONE 1797 PC (2 Cuerpos)', html)
+        self.assertIn('1C + 1P', html)
+        self.assertNotIn('CMYK (4 Cuerpos)', html)
+        self.assertNotIn('>4C<', html)
+
 
 if __name__ == '__main__':
     unittest.main()

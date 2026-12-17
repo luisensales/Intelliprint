@@ -142,23 +142,70 @@ def get_press_operator_data(job_data: Dict[str, Any]) -> Dict[str, Any]:
                   "PASS" if icc_info.get("icc_valid") is True and
                   (not family or icc_info.get("detected_family") == family) else "NOT_VERIFIED")
 
-    # 3. Tintas y separaciones
-    # Contar si hay tintas planas o barnices
+    # 3. Tintas y separaciones reales (planchas de proceso activas + tintas planas)
+    spots_list: List[str] = []
+    seen_spots = set()
+
+    def _add_spot_name(raw_name: Any) -> None:
+        name = str(raw_name or "").strip()
+        if name and name not in seen_spots:
+            seen_spots.add(name)
+            spots_list.append(name)
+
+    for sp in (job_summary.get("active_spot_plates") or []):
+        _add_spot_name(sp)
+    for sp in (job_summary.get("spot_colors") or []):
+        _add_spot_name(sp.get("name") or sp.get("nombre") if isinstance(sp, dict) else sp)
+
     spot_findings = [
         f for f in findings
         if f.get("rule_id") == "SPOT_COLOR_FOUND"
         or "pantone" in f.get("title", "").lower()
         or "tinta plana" in f.get("title", "").lower()
     ]
-    has_spots = len(spot_findings) > 0
-    spots_list = []
-    if has_spots:
-        for sf in spot_findings:
-            title = sf.get("title", "")
-            if "·" in title:
-                spots_list.append(title.split("·")[-1].strip())
-            else:
-                spots_list.append(title)
+    for sf in spot_findings:
+        title = sf.get("title", "")
+        _add_spot_name(title.split("·")[-1].strip() if "·" in title else title)
+
+    has_spots = len(spots_list) > 0
+
+    raw_proc_plates = job_summary.get("active_process_plates")
+    if isinstance(raw_proc_plates, list):
+        proc_plates = [str(p).upper() for p in raw_proc_plates if str(p).upper() in ("C", "M", "Y", "K")]
+    else:
+        proc_plates = ["C", "M", "Y", "K"]
+
+    proc_count = len(proc_plates)
+    spot_count = len(spots_list)
+    total_cuerpos = proc_count + spot_count
+
+    if proc_plates == ["C", "M", "Y", "K"]:
+        proc_desc = "CMYK"
+        proc_badge = "4C"
+    elif proc_plates == ["K"]:
+        proc_desc = "Negro (K)"
+        proc_badge = "1C (K)"
+    elif proc_count > 0:
+        proc_desc = "+".join(proc_plates)
+        proc_badge = f"{proc_count}C"
+    else:
+        proc_desc = ""
+        proc_badge = ""
+
+    cuerpos_lbl = f"{total_cuerpos} Cuerpo{'s' if total_cuerpos != 1 else ''}"
+    spot_lbl = f"Tinta{'s' if spot_count > 1 else ''} Plana{'s' if spot_count > 1 else ''}"
+    if proc_desc and spot_count > 0:
+        inks_description = f"{proc_desc} + {spot_lbl}: {', '.join(spots_list)} ({cuerpos_lbl})"
+        inks_badge = f"{proc_count}C + {spot_count}P"
+    elif proc_desc:
+        inks_description = f"{proc_desc} ({cuerpos_lbl})"
+        inks_badge = proc_badge
+    elif spot_count > 0:
+        inks_description = f"{spot_lbl}: {', '.join(spots_list)} ({cuerpos_lbl})"
+        inks_badge = f"{spot_count}P"
+    else:
+        inks_description = "Sin tinta detectada (0 Cuerpos)"
+        inks_badge = "0C"
 
     # 4. Cobertura máxima de tinta (TAC)
     measurement = job_summary.get("tac_measurement", {})
@@ -229,7 +276,8 @@ def get_press_operator_data(job_data: Dict[str, Any]) -> Dict[str, Any]:
         "description": tech.get("description", "Pliego verificado por IntelliPrint"),
         "icc_profile": icc_profile_name,
         "icc_status": icc_status,
-        "inks_description": f"CMYK (4 Cuerpos){' + Tintas Planas: ' + ', '.join(spots_list) if spots_list else ''}",
+        "inks_description": inks_description,
+        "inks_badge": inks_badge,
         "has_spots": has_spots,
         "spots_list": spots_list,
         "max_tac_percent": tac_val,
@@ -411,7 +459,7 @@ def render_press_operator_html(d: Dict[str, Any]) -> str:
             <span class="text-[10px] text-slate-400 block uppercase">Cuerpos / Tintas:</span>
             <strong class="text-slate-800">{d.get('inks_description')}</strong>
           </div>
-          <span class="text-[10px] px-2 py-0.5 bg-sky-100 text-sky-800 font-bold rounded">4C</span>
+          <span class="text-[10px] px-2 py-0.5 bg-sky-100 text-sky-800 font-bold rounded shrink-0">{d.get('inks_badge', '4C')}</span>
         </div>
 
         {spots_html}
