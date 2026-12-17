@@ -557,32 +557,61 @@ def generate_job_ticket_pdf(
 
     y += 105
 
+    def _fit_field(val, max_w, fontname="helv", sizes=(8.5, 7.8, 7.2, 6.6)):
+        txt = str(val or "")
+        chosen = sizes[-1]
+        for fs in sizes:
+            chosen = fs
+            if pymupdf.get_text_length(txt, fontname=fontname, fontsize=fs) <= max_w:
+                return txt, fs
+        lo, hi = 0, len(txt)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if pymupdf.get_text_length(txt[:mid] + "...", fontname=fontname, fontsize=chosen) <= max_w:
+                lo = mid
+            else:
+                hi = mid - 1
+        return (txt[:lo] + "...") if lo > 0 else "", chosen
+
     # 3. BLOQUE 2: MÁQUINA, SOPORTE Y CRITERIOS TÉCNICOS
     page.draw_rect(pymupdf.Rect(35, y, 560, y + 90), color=c_border, fill=c_bg_light, width=0.8)
     page.draw_rect(pymupdf.Rect(35, y, 560, y + 22), color=None, fill=(0.90, 0.92, 0.96))
     page.insert_text(pymupdf.Point(45, y + 15), "2. MAQUINARIA, PAPEL Y PERFIL DE COLOR", fontsize=9.5, color=c_navy, fontname="hebo")
 
+    left_val_x = 135.0
+    right_lbl_x = 365.0
+    right_val_x = 445.0
+    left_max_w = right_lbl_x - left_val_x - 10.0
+    right_max_w = 552.0 - right_val_x
+
     y_t = y + 38
     page.insert_text(pymupdf.Point(45, y_t), "Máquina Impresión:", fontsize=8.5, color=c_slate, fontname="hebo")
-    page.insert_text(pymupdf.Point(145, y_t), str(mach.get("name", "N/A")), fontsize=8.5, color=c_navy, fontname="hebo")
+    t_mach, fs_mach = _fit_field(mach.get("name", "N/A"), left_max_w, fontname="hebo")
+    page.insert_text(pymupdf.Point(left_val_x, y_t), t_mach, fontsize=fs_mach, color=c_navy, fontname="hebo")
 
-    page.insert_text(pymupdf.Point(340, y_t), "Pliego Máquina:", fontsize=8.5, color=c_slate, fontname="hebo")
+    page.insert_text(pymupdf.Point(right_lbl_x, y_t), "Pliego Máquina:", fontsize=8.5, color=c_slate, fontname="hebo")
     dims = mach.get("sheet_dimensions_mm", (0, 0))
-    page.insert_text(pymupdf.Point(435, y_t), f"{mach.get('standard_sheet')} ({dims[0]:.0f} × {dims[1]:.0f} mm)", fontsize=8.5, color=c_navy, fontname="helv")
+    t_sheet, fs_sheet = _fit_field(f"{mach.get('standard_sheet')} ({dims[0]:.0f} × {dims[1]:.0f} mm)", right_max_w, fontname="helv")
+    page.insert_text(pymupdf.Point(right_val_x, y_t), t_sheet, fontsize=fs_sheet, color=c_navy, fontname="helv")
 
     y_t += 18
     page.insert_text(pymupdf.Point(45, y_t), "Soporte / Papel:", fontsize=8.5, color=c_slate, fontname="hebo")
-    page.insert_text(pymupdf.Point(145, y_t), str(pap.get("name", "N/A")), fontsize=8.5, color=c_navy, fontname="helv")
+    t_pap, fs_pap = _fit_field(pap.get("name", "N/A"), left_max_w, fontname="helv")
+    page.insert_text(pymupdf.Point(left_val_x, y_t), t_pap, fontsize=fs_pap, color=c_navy, fontname="helv")
 
-    page.insert_text(pymupdf.Point(340, y_t), "Límite TAC Papel:", fontsize=8.5, color=c_slate, fontname="hebo")
-    page.insert_text(pymupdf.Point(435, y_t), f"{pap.get('tac_limit', 300)} % máximo", fontsize=8.5, color=c_navy, fontname="hebo")
+    page.insert_text(pymupdf.Point(right_lbl_x, y_t), "Límite TAC Papel:", fontsize=8.5, color=c_slate, fontname="hebo")
+    t_tac, fs_tac = _fit_field(f"{pap.get('tac_limit', 300)} % máximo", right_max_w, fontname="hebo")
+    page.insert_text(pymupdf.Point(right_val_x, y_t), t_tac, fontsize=fs_tac, color=c_navy, fontname="hebo")
 
     y_t += 18
     page.insert_text(pymupdf.Point(45, y_t), "Perfil Preflight:", fontsize=8.5, color=c_slate, fontname="hebo")
-    page.insert_text(pymupdf.Point(145, y_t), f"{order_recipe.get('recommended_profile_id')} ({pap.get('icc_standard', 'ISO 12647')})", fontsize=8.5, color=c_navy, fontname="helv")
+    prof_full = f"{order_recipe.get('recommended_profile_id')} ({pap.get('icc_standard', 'ISO 12647')})"
+    t_prof, fs_prof = _fit_field(prof_full, left_max_w, fontname="helv")
+    page.insert_text(pymupdf.Point(left_val_x, y_t), t_prof, fontsize=fs_prof, color=c_navy, fontname="helv")
 
-    page.insert_text(pymupdf.Point(340, y_t), "Pinza / CIP3:", fontsize=8.5, color=c_slate, fontname="hebo")
-    page.insert_text(pymupdf.Point(435, y_t), f"Pinza {mach.get('min_gripper_margin_mm', 10.0):.0f} mm · {mach.get('cip3_zones', 16)} zonas CIP3", fontsize=8.5, color=c_navy, fontname="helv")
+    page.insert_text(pymupdf.Point(right_lbl_x, y_t), "Pinza / CIP3:", fontsize=8.5, color=c_slate, fontname="hebo")
+    t_pinza, fs_pinza = _fit_field(f"Pinza {mach.get('min_gripper_margin_mm', 10.0):.0f} mm · {mach.get('cip3_zones', 16)} zonas CIP3", right_max_w, fontname="helv")
+    page.insert_text(pymupdf.Point(right_val_x, y_t), t_pinza, fontsize=fs_pinza, color=c_navy, fontname="helv")
 
     y += 105
 

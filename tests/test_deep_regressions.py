@@ -1649,6 +1649,17 @@ class DeepRegressionTests(unittest.TestCase):
         uncoated = production_order.propose_production_recipe('flyer', 'offset_b2', 'offset_uncoated')
         self.assertEqual(uncoated['paper']['icc_standard'], 'FOGRA52 / PSO Uncoated v3 · FOGRA29')
 
+        # Job Ticket PDF keeps left-column long values from overlapping right-column labels
+        jt_pdf = self.root / 'jt_no_overlap.pdf'
+        production_order.generate_job_ticket_pdf(uncoated, {'job_meta': {'job_id': 'jt1', 'filename': 'boletin.pdf'}}, jt_pdf)
+        with pymupdf.open(jt_pdf) as doc:
+            words = doc[0].get_text('words')
+        # Check that no word in the FOGRA52 / PSO Uncoated v3 · FOGRA29 line extends past right_lbl_x (365)
+        for w in words:
+            x0, y0, x1, y1, txt = w[:5]
+            if 'FOGRA29' in txt:
+                self.assertLess(x1, 365.0)
+
     def test_cip3_coverage_and_pdf_sheet_omit_inactive_cmy_plates_for_k_plus_spot(self):
         import cip3_engine
         import pikepdf
