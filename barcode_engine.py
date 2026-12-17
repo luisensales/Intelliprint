@@ -673,6 +673,7 @@ def fix_barcodes_in_pdf(
         cb = page.cropbox
         page_vis_rect = pymupdf.Rect(page.rect)
         page_fixed_pure_k = False
+        before_img_xrefs = {img[0] for img in page.get_images(full=True)}
 
         for item in page_findings:
             rect_pt = pymupdf.Rect(item["rect_pt"])
@@ -836,6 +837,15 @@ def fix_barcodes_in_pdf(
 
         # Ensure RGB/ICCBased page transparency groups don't blend pure 100% K back into Rich Black.
         if page_fixed_pure_k:
+            for img_info in page.get_images(full=True):
+                xref = img_info[0]
+                if xref not in before_img_xrefs:
+                    try:
+                        cs_info = doc.xref_get_key(xref, "ColorSpace")
+                        if cs_info[1] != "/DeviceCMYK":
+                            doc.xref_set_key(xref, "ColorSpace", "/DeviceCMYK")
+                    except Exception:
+                        pass
             try:
                 grp_cs = doc.xref_get_key(page.xref, "Group/CS")
                 if grp_cs[0] != "null" and grp_cs[1] != "/DeviceCMYK":
@@ -845,7 +855,7 @@ def fix_barcodes_in_pdf(
 
     try:
         with atomic_output(output_path) as temporary:
-            doc.save(str(temporary), deflate=True)
+            doc.save(str(temporary), deflate=True, garbage=3)
             doc.close()
             verified = inspect_barcodes_in_pdf(temporary)
             verified_findings = verified.get("findings", [])

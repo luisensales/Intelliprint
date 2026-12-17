@@ -1120,6 +1120,12 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertTrue(insp['findings'][0]['color_analysis']['has_quiet_zone'])
         barcode_engine.fix_barcodes_in_pdf(src_white, out_white, force_pure_k=True, add_quiet_zone=True)
         with pymupdf.open(out_white) as doc_out:
+            # Inserted CMYK barcode image must use pure /DeviceCMYK (not ICCBased) so Acrobat won't convert 100% K to CMY
+            with pikepdf.open(out_white) as pk_out:
+                xobjs = pk_out.pages[0].get('/Resources', {}).get('/XObject', {})
+                img_cs = [xo.get('/ColorSpace') for xo in xobjs.values() if str(xo.get('/Subtype')) == '/Image']
+                self.assertIn(pikepdf.Name.DeviceCMYK, img_cs)
+                self.assertFalse(any(isinstance(cs, pikepdf.Array) and str(cs[0]) == '/ICCBased' for cs in img_cs))
             words_after = [w[4] for w in doc_out[0].get_text('words')]
             self.assertEqual(words_after.count('9'), 1)
             self.assertEqual(words_after.count('788454'), 1)
