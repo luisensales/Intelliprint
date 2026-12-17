@@ -221,6 +221,19 @@ def calculate_ink_zone_coverage(
         page = doc[page_number]
         w_pt, h_pt = page.rect.width, page.rect.height
         render_dpi = bounded_render_dpi(page.rect, 72)
+        bleed_frac: Optional[Tuple[float, float, float, float]] = None
+        bleed = page.bleedbox
+        if bleed and not bleed.is_empty and w_pt > 0 and h_pt > 0:
+            inter = bleed & page.rect
+            if not inter.is_empty and inter.width > 1 and inter.height > 1 and (
+                inter.width < w_pt - 0.5 or inter.height < h_pt - 0.5
+            ):
+                bleed_frac = (
+                    max(0.0, (inter.x0 - page.rect.x0) / w_pt),
+                    max(0.0, (inter.y0 - page.rect.y0) / h_pt),
+                    min(1.0, (inter.x1 - page.rect.x0) / w_pt),
+                    min(1.0, (inter.y1 - page.rect.y0) / h_pt),
+                )
 
     spot_names: List[str] = []
     spot_hex_map: Dict[str, str] = {}
@@ -233,68 +246,126 @@ def calculate_ink_zone_coverage(
     except Exception:
         spot_names = []
 
+    import io
+    import subprocess
+    import tempfile
+    from PIL import Image
+    from separations_viewer import (
+        _collect_spot_names,
+        _plate_has_significant_ink,
+        _render_cmyk_pixmap_array,
+        _save_pdf_to_bytes,
+        _silence_spots_in_pdf,
+    )
+
+    with pikepdf.open(pdf_path) as pk_src:
+        pk_single = pikepdf.new()
+        pk_single.pages.append(pk_src.pages[page_number])
+        pk_single.remove_unreferenced_resources()
+        _silence_spots_in_pdf(pk_single, {"All"}, normalize_icc=False)
+        single_no_all_bytes = _save_pdf_to_bytes(pk_single)
+
+    arr: Optional[np.ndarray] = None
     spot_arrays: Dict[str, np.ndarray] = {}
-    if not spot_names:
-        with pymupdf.open(pdf_path) as doc:
-            pix = doc[page_number].get_pixmap(colorspace=pymupdf.csCMYK, dpi=render_dpi, alpha=False, annots=False)
-        img_h, img_w = pix.height, pix.width
-        arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape((img_h, img_w, 4)).copy()
-    else:
-        import io
-        all_spots = set(spot_names)
-        # Extract only the target page once so large multi-page PDFs don't duplicate in RAM.
-        with pikepdf.open(pdf_path) as pk_src:
-            if len(pk_src.pages) > 1:
-                pk_single = pikepdf.new()
-                pk_single.pages.append(pk_src.pages[page_number])
-                pk_single.remove_unreferenced_resources()
-                buf_single = io.BytesIO()
-                pk_single.save(buf_single)
-                single_bytes = buf_single.getvalue()
-                buf_single.close()
-                del pk_single, buf_single
-            else:
-                single_bytes = Path(pdf_path).read_bytes()
+    img_h = img_w = 0
 
-        with pikepdf.open(io.BytesIO(single_bytes)) as pk_base:
-            _rewrite_spots_for_isolation(pk_base, silence_names=all_spots, target_spot=None)
-            buf_base = io.BytesIO()
-            pk_base.save(buf_base)
-            base_bytes = buf_base.getvalue()
-            buf_base.close()
-            del buf_base
-        with pymupdf.open(stream=base_bytes, filetype="pdf") as d_base:
-            del base_bytes
-            pix = d_base[0].get_pixmap(colorspace=pymupdf.csCMYK, dpi=render_dpi, alpha=False, annots=False)
-            img_h, img_w = pix.height, pix.width
-            arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape((img_h, img_w, 4)).copy()
-            del pix
-        release_pdf_memory()
+    try:
+        from font_vectorizer import find_ghostscript
+        gs_bin = find_ghostscript()
+    except Exception:
+        gs_bin = None
 
-        for sn in spot_names:
+    if gs_bin:
+        gs_dpi = max(24, min(int(round(render_dpi)), 72))
+        with tempfile.TemporaryDirectory(prefix="intelliprint_cip3_") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            in_pdf = tmp_path / "page.pdf"
+            in_pdf.write_bytes(single_no_all_bytes)
+            out_pattern = tmp_path / "plate_%d.tif"
+            cmd = [
+                gs_bin,
+                "-q",
+                "-dNOPAUSE",
+                "-dBATCH",
+                "-dSAFER",
+                f"-r{gs_dpi}",
+                "-dOverrideICC=true",
+                "-dMaxBitmap=50000000",
+                "-sDEVICE=tiffsep",
+                "-o",
+                str(out_pattern),
+                str(in_pdf),
+            ]
             try:
-                with pikepdf.open(io.BytesIO(single_bytes)) as pk_sp:
-                    _rewrite_spots_for_isolation(pk_sp, silence_names=all_spots - {sn}, target_spot=sn)
-                    buf_sp = io.BytesIO()
-                    pk_sp.save(buf_sp)
-                    sp_bytes = buf_sp.getvalue()
-                    buf_sp.close()
-                    del buf_sp
-                with pymupdf.open(stream=sp_bytes, filetype="pdf") as d_sp:
-                    del sp_bytes
-                    sp_pix = d_sp[0].get_pixmap(colorspace=pymupdf.csCMYK, dpi=render_dpi, alpha=False, annots=False)
-                    sp_arr = np.frombuffer(sp_pix.samples, dtype=np.uint8).reshape((sp_pix.height, sp_pix.width, 4))
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            except Exception:
+                proc = None
+            if proc is not None and proc.returncode == 0:
+                cmyk_planes: List[np.ndarray] = []
+                ok_cmyk = True
+                for gs_name in ("Cyan", "Magenta", "Yellow", "Black"):
+                    tif_file = tmp_path / f"plate_1({gs_name}).tif"
+                    if not tif_file.exists():
+                        ok_cmyk = False
+                        break
+                    with Image.open(tif_file) as im:
+                        ink = (255 - np.asarray(im, dtype=np.uint8)).copy()
+                    cmyk_planes.append(ink)
+                if ok_cmyk and len(cmyk_planes) == 4:
+                    img_h, img_w = cmyk_planes[0].shape[:2]
+                    arr = np.stack(cmyk_planes, axis=-1)
+                    for sn in spot_names:
+                        sp_file = tmp_path / f"plate_1({sn}).tif"
+                        if sp_file.exists():
+                            with Image.open(sp_file) as im_sp:
+                                sp_ink = (255 - np.asarray(im_sp, dtype=np.uint8)).copy()
+                            if sp_ink.shape[:2] == (img_h, img_w):
+                                spot_arrays[sn] = sp_ink
+
+    if arr is None:
+        # Fallback con PyMuPDF normalizado (sin OutputIntents, sin /All, sin spots en CMYK)
+        with pikepdf.open(io.BytesIO(single_no_all_bytes)) as pk_fb:
+            fb_silence = _collect_spot_names(pk_fb) | {"All"}
+            _silence_spots_in_pdf(pk_fb, fb_silence, normalize_icc=True)
+            base_bytes = _save_pdf_to_bytes(pk_fb)
+        arr, _ = _render_cmyk_pixmap_array(base_bytes, 0, dpi=int(round(render_dpi)), show_boxes=False, clip_to_bleed=False)
+        img_h, img_w = arr.shape[:2]
+
+        if spot_names:
+            all_spots = set(spot_names)
+            for sn in spot_names:
+                try:
+                    with pikepdf.open(io.BytesIO(single_no_all_bytes)) as pk_sp:
+                        _rewrite_spots_for_isolation(pk_sp, silence_names=all_spots - {sn}, target_spot=sn)
+                        _silence_spots_in_pdf(pk_sp, set(), normalize_icc=True)
+                        sp_bytes = _save_pdf_to_bytes(pk_sp)
+                    sp_arr, _ = _render_cmyk_pixmap_array(sp_bytes, 0, dpi=int(round(render_dpi)), show_boxes=False, clip_to_bleed=False)
                     if sp_arr.shape[:2] == arr.shape[:2]:
                         diff_c = np.maximum(0, sp_arr[..., 0].astype(np.int16) - arr[..., 0].astype(np.int16))
                         diff_m = np.maximum(0, sp_arr[..., 1].astype(np.int16) - arr[..., 1].astype(np.int16))
                         diff_k = np.maximum(0, sp_arr[..., 3].astype(np.int16) - arr[..., 3].astype(np.int16))
                         spot_arrays[sn] = np.maximum(diff_c, np.maximum(diff_m, diff_k)).clip(0, 255).astype(np.uint8)
-                    del sp_pix, sp_arr
-            except Exception:
-                continue
-            finally:
-                release_pdf_memory()
-        del single_bytes
+                except Exception:
+                    continue
+                finally:
+                    release_pdf_memory()
+
+    del single_no_all_bytes
+    if bleed_frac is not None and img_w > 0 and img_h > 0:
+        bx0 = max(0, min(img_w - 1, int(round(bleed_frac[0] * img_w))))
+        by0 = max(0, min(img_h - 1, int(round(bleed_frac[1] * img_h))))
+        bx1 = max(bx0 + 1, min(img_w, int(round(bleed_frac[2] * img_w))))
+        by1 = max(by0 + 1, min(img_h, int(round(bleed_frac[3] * img_h))))
+        ink_roi = arr[by0:by1, bx0:bx1, :]
+    else:
+        ink_roi = arr
+
+    active_process_plates: List[str] = []
+    for ch_idx, ch_code in enumerate(("C", "M", "Y", "K")):
+        if _plate_has_significant_ink(ink_roi[..., ch_idx]):
+            active_process_plates.append(ch_code)
+        else:
+            arr[..., ch_idx] = 0
 
     w_mm = round(w_pt * 25.4 / 72.0, 1)
     h_mm = round(h_pt * 25.4 / 72.0, 1)
@@ -442,6 +513,7 @@ def calculate_ink_zone_coverage(
             "total_kg": round(total_all_g / 1000.0, 3)
         },
         "spot_inks": spot_inks_summary,
+        "active_process_plates": active_process_plates,
         "zones": zones
     }
 
@@ -688,23 +760,31 @@ def generate_cip3_pdf_sheet(
     page.insert_text(pymupdf.Point(46, 139), f"• Tipo de Papel: {cip3_data['paper_type'].capitalize()} ({cip3_data['paper_film_weight_g_m2']} g/m²)", fontsize=7.5, fontname="helv")
     page.insert_text(pymupdf.Point(46, 150), f"• Llaves de Tintero: {cip3_data['num_zones']} zonas ({sheet['zone_width_mm']} mm/zona)", fontsize=7.5, fontname="helv")
     
-    # Cajas de Consumo CMYK
-    colors_meta = [
-        {"name": "CIAN", "cov": cov["c"], "g": ink["c_g"], "kg": ink["c_kg"], "color": (0.0, 0.6, 0.85)},
-        {"name": "MAGENTA", "cov": cov["m"], "g": ink["m_g"], "kg": ink["m_kg"], "color": (0.85, 0.1, 0.5)},
-        {"name": "AMARILLO", "cov": cov["y"], "g": ink["y_g"], "kg": ink["y_kg"], "color": (0.85, 0.75, 0.0)},
-        {"name": "NEGRO", "cov": cov["k"], "g": ink["k_g"], "kg": ink["k_kg"], "color": (0.15, 0.15, 0.18)}
+    # Cajas de Consumo CMYK (solo planchas activas con tinta real)
+    all_colors_meta = [
+        {"code": "C", "name": "CIAN", "col_hdr": "CIAN %", "cov": cov["c"], "g": ink["c_g"], "kg": ink["c_kg"], "op_key": "c_opening", "color": (0.0, 0.6, 0.85), "txt_color": (0.0, 0.4, 0.7), "hdr_color": (0.3, 0.8, 1.0)},
+        {"code": "M", "name": "MAGENTA", "col_hdr": "MAGENTA %", "cov": cov["m"], "g": ink["m_g"], "kg": ink["m_kg"], "op_key": "m_opening", "color": (0.85, 0.1, 0.5), "txt_color": (0.7, 0.0, 0.4), "hdr_color": (1.0, 0.4, 0.7)},
+        {"code": "Y", "name": "AMARILLO", "col_hdr": "AMARILLO %", "cov": cov["y"], "g": ink["y_g"], "kg": ink["y_kg"], "op_key": "y_opening", "color": (0.85, 0.75, 0.0), "txt_color": (0.6, 0.5, 0.0), "hdr_color": (1.0, 0.9, 0.2)},
+        {"code": "K", "name": "NEGRO", "col_hdr": "NEGRO %", "cov": cov["k"], "g": ink["k_g"], "kg": ink["k_kg"], "op_key": "k_opening", "color": (0.15, 0.15, 0.18), "txt_color": (0.1, 0.1, 0.1), "hdr_color": (1.0, 1.0, 1.0)},
     ]
-    card_w = (w_pt - 36 - 280) / 4.0
-    for idx, c_info in enumerate(colors_meta):
-        cx = 275 + idx * card_w
-        page.draw_rect(pymupdf.Rect(cx, 82, cx + card_w - 8, 155), fill=gray_bg, color=gray_border, width=0.8)
-        # Barra de color distintiva
-        page.draw_rect(pymupdf.Rect(cx, 82, cx + card_w - 8, 86), fill=c_info["color"], width=0)
-        page.insert_text(pymupdf.Point(cx + 8, 100), c_info["name"], fontsize=8.5, fontname="helv", color=c_info["color"])
-        page.insert_text(pymupdf.Point(cx + 8, 116), f"Cob: {c_info['cov']:.1f}%", fontsize=8, fontname="helv")
-        page.insert_text(pymupdf.Point(cx + 8, 132), f"Tinta: {c_info['g']:.1f} g", fontsize=8, fontname="helv")
-        page.insert_text(pymupdf.Point(cx + 8, 147), f"Total: {c_info['kg']:.3f} kg", fontsize=9, fontname="helv", color=(0.1, 0.15, 0.2))
+    raw_active = cip3_data.get("active_process_plates")
+    if isinstance(raw_active, list):
+        active_set = {str(p).upper() for p in raw_active}
+    else:
+        active_set = {c["code"] for c in all_colors_meta if float(c["cov"] or 0) > 0.01}
+        if not active_set:
+            active_set = {"C", "M", "Y", "K"}
+    colors_meta = [c for c in all_colors_meta if c["code"] in active_set]
+    if colors_meta:
+        card_w = (w_pt - 36 - 280) / float(len(colors_meta))
+        for idx, c_info in enumerate(colors_meta):
+            cx = 275 + idx * card_w
+            page.draw_rect(pymupdf.Rect(cx, 82, cx + card_w - 8, 155), fill=gray_bg, color=gray_border, width=0.8)
+            page.draw_rect(pymupdf.Rect(cx, 82, cx + card_w - 8, 86), fill=c_info["color"], width=0)
+            page.insert_text(pymupdf.Point(cx + 8, 100), c_info["name"], fontsize=8.5, fontname="helv", color=c_info["color"])
+            page.insert_text(pymupdf.Point(cx + 8, 116), f"Cob: {c_info['cov']:.1f}%", fontsize=8, fontname="helv")
+            page.insert_text(pymupdf.Point(cx + 8, 132), f"Tinta: {c_info['g']:.1f} g", fontsize=8, fontname="helv")
+            page.insert_text(pymupdf.Point(cx + 8, 147), f"Total: {c_info['kg']:.3f} kg", fontsize=9, fontname="helv", color=(0.1, 0.15, 0.2))
 
     # 3. Gráfico de Barras de Apertura de Tinteros por Zonas (Zona 1 a 32)
     chart_y = 170.0
@@ -723,19 +803,17 @@ def generate_cip3_pdf_sheet(
 
     num_z = cip3_data["num_zones"]
     bar_slot_w = (chart_w - 30) / float(num_z)
-    sub_bar_w = max(1.2, (bar_slot_w - 2.0) / 4.0)
+    sub_bar_w = max(1.2, (bar_slot_w - 2.0) / float(max(1, len(colors_meta))))
 
     for i, z in enumerate(cip3_data["zones"]):
         zx = 55 + i * bar_slot_w
         
-        # 4 barritas: C, M, Y, K
-        openings = [z["c_opening"], z["m_opening"], z["y_opening"], z["k_opening"]]
-        for c_idx, op_val in enumerate(openings):
+        for c_idx, c_info in enumerate(colors_meta):
+            op_val = z[c_info["op_key"]]
             bh = (op_val / 100.0) * max_bar_h
             bx = zx + c_idx * sub_bar_w
             by = base_bar_y - bh
-            c_fill = colors_meta[c_idx]["color"]
-            page.draw_rect(pymupdf.Rect(bx, by, bx + sub_bar_w - 0.2, base_bar_y), fill=c_fill, width=0)
+            page.draw_rect(pymupdf.Rect(bx, by, bx + sub_bar_w - 0.2, base_bar_y), fill=c_info["color"], width=0)
             
         # Número de zona abajo
         page.insert_text(pymupdf.Point(zx + 1, base_bar_y + 10), str(z["zone_index"]), fontsize=5.5, fontname="helv", color=(0.3, 0.35, 0.4))
@@ -756,14 +834,17 @@ def generate_cip3_pdf_sheet(
     
     def render_zone_subtable(sub_zones: List[Dict[str, Any]], start_tx: float):
         row_y = tbl_y + 25.0
+        n_cols = max(1, len(colors_meta))
+        col_area_start = 95.0
+        col_area_end = 295.0
+        col_step = (col_area_end - col_area_start) / float(n_cols)
+
         # Cabecera de subtabla
         page.draw_rect(pymupdf.Rect(start_tx, row_y, start_tx + block_w, row_y + 14), fill=(0.1, 0.15, 0.25), width=0)
         page.insert_text(pymupdf.Point(start_tx + 4, row_y + 10), "ZONA", fontsize=6, fontname="helv", color=(1, 1, 1))
         page.insert_text(pymupdf.Point(start_tx + 36, row_y + 10), "ANCHO (mm)", fontsize=6, fontname="helv", color=(1, 1, 1))
-        page.insert_text(pymupdf.Point(start_tx + 95, row_y + 10), "CIAN %", fontsize=6, fontname="helv", color=(0.3, 0.8, 1))
-        page.insert_text(pymupdf.Point(start_tx + 140, row_y + 10), "MAGENTA %", fontsize=6, fontname="helv", color=(1, 0.4, 0.7))
-        page.insert_text(pymupdf.Point(start_tx + 195, row_y + 10), "AMARILLO %", fontsize=6, fontname="helv", color=(1, 0.9, 0.2))
-        page.insert_text(pymupdf.Point(start_tx + 255, row_y + 10), "NEGRO %", fontsize=6, fontname="helv", color=(1, 1, 1))
+        for c_idx, c_info in enumerate(colors_meta):
+            page.insert_text(pymupdf.Point(start_tx + col_area_start + c_idx * col_step, row_y + 10), c_info["col_hdr"], fontsize=6, fontname="helv", color=c_info["hdr_color"])
         page.insert_text(pymupdf.Point(start_tx + 300, row_y + 10), "ESTADO", fontsize=6, fontname="helv", color=(1, 1, 1))
         
         row_y += 14.0
@@ -772,10 +853,8 @@ def generate_cip3_pdf_sheet(
             page.draw_rect(pymupdf.Rect(start_tx, row_y, start_tx + block_w, row_y + 11.5), fill=bg_c, width=0)
             page.insert_text(pymupdf.Point(start_tx + 6, row_y + 8.5), f"Z{sz['zone_index']:02d}", fontsize=6.2, fontname="helv", color=(0.1, 0.15, 0.2))
             page.insert_text(pymupdf.Point(start_tx + 36, row_y + 8.5), f"{sz['x_start_mm']}-{sz['x_end_mm']}", fontsize=5.8, fontname="helv", color=(0.4, 0.45, 0.5))
-            page.insert_text(pymupdf.Point(start_tx + 95, row_y + 8.5), f"{sz['c_opening']:.1f}%", fontsize=6.2, fontname="helv", color=(0.0, 0.4, 0.7))
-            page.insert_text(pymupdf.Point(start_tx + 140, row_y + 8.5), f"{sz['m_opening']:.1f}%", fontsize=6.2, fontname="helv", color=(0.7, 0.0, 0.4))
-            page.insert_text(pymupdf.Point(start_tx + 195, row_y + 8.5), f"{sz['y_opening']:.1f}%", fontsize=6.2, fontname="helv", color=(0.6, 0.5, 0.0))
-            page.insert_text(pymupdf.Point(start_tx + 255, row_y + 8.5), f"{sz['k_opening']:.1f}%", fontsize=6.2, fontname="helv", color=(0.1, 0.1, 0.1))
+            for c_idx, c_info in enumerate(colors_meta):
+                page.insert_text(pymupdf.Point(start_tx + col_area_start + c_idx * col_step, row_y + 8.5), f"{sz[c_info['op_key']]:.1f}%", fontsize=6.2, fontname="helv", color=c_info["txt_color"])
             
             status_txt = "OK"
             status_col = (0.05, 0.5, 0.3)

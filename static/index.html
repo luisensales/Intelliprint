@@ -2044,7 +2044,7 @@
           </div>
 
           <!-- Cyan Card -->
-          <div class="bg-white p-2.5 rounded-xl border border-cyan-200 shadow-sm flex flex-col justify-between border-t-4 border-t-cyan-500">
+          <div id="cip3CardC" class="bg-white p-2.5 rounded-xl border border-cyan-200 shadow-sm flex flex-col justify-between border-t-4 border-t-cyan-500">
             <div class="flex items-center justify-between gap-1">
               <span class="text-[11px] font-bold text-cyan-700 truncate">Cian (C)</span>
               <span id="cip3CyanCov" class="text-[10px] font-bold px-1 py-0.5 rounded bg-cyan-50 text-cyan-700 font-mono shrink-0">0%</span>
@@ -2057,7 +2057,7 @@
           </div>
 
           <!-- Magenta Card -->
-          <div class="bg-white p-2.5 rounded-xl border border-pink-200 shadow-sm flex flex-col justify-between border-t-4 border-t-pink-500">
+          <div id="cip3CardM" class="bg-white p-2.5 rounded-xl border border-pink-200 shadow-sm flex flex-col justify-between border-t-4 border-t-pink-500">
             <div class="flex items-center justify-between gap-1">
               <span class="text-[11px] font-bold text-pink-700 truncate">Magenta (M)</span>
               <span id="cip3MagCov" class="text-[10px] font-bold px-1 py-0.5 rounded bg-pink-50 text-pink-700 font-mono shrink-0">0%</span>
@@ -2070,7 +2070,7 @@
           </div>
 
           <!-- Yellow Card -->
-          <div class="bg-white p-2.5 rounded-xl border border-amber-200 shadow-sm flex flex-col justify-between border-t-4 border-t-amber-400">
+          <div id="cip3CardY" class="bg-white p-2.5 rounded-xl border border-amber-200 shadow-sm flex flex-col justify-between border-t-4 border-t-amber-400">
             <div class="flex items-center justify-between gap-1">
               <span class="text-[11px] font-bold text-amber-700 truncate">Amarillo (Y)</span>
               <span id="cip3YelCov" class="text-[10px] font-bold px-1 py-0.5 rounded bg-amber-50 text-amber-700 font-mono shrink-0">0%</span>
@@ -2083,7 +2083,7 @@
           </div>
 
           <!-- Black Card -->
-          <div class="bg-white p-2.5 rounded-xl border border-slate-300 shadow-sm flex flex-col justify-between border-t-4 border-t-slate-800">
+          <div id="cip3CardK" class="bg-white p-2.5 rounded-xl border border-slate-300 shadow-sm flex flex-col justify-between border-t-4 border-t-slate-800">
             <div class="flex items-center justify-between gap-1">
               <span class="text-[11px] font-bold text-slate-800 truncate">Negro (K)</span>
               <span id="cip3BlkCov" class="text-[10px] font-bold px-1 py-0.5 rounded bg-slate-100 text-slate-800 font-mono shrink-0">0%</span>
@@ -10829,17 +10829,33 @@
       setCard('Yel', cov.y, ink.y_kg, ink.y_g);
       setCard('Blk', cov.k, ink.k_kg, ink.k_g);
 
-      // Tarjetas y filtros dinámicos de Pantones / Tintas Planas
+      // Tarjetas y filtros dinámicos de Pantones / Tintas Planas y planchas CMYK activas
+      const activePlates = Array.isArray(data.active_process_plates)
+        ? data.active_process_plates
+        : ['C', 'M', 'Y', 'K'].filter(ch => Number(cov[ch.toLowerCase()] || 0) > 0.01);
+      if (activeCip3Channel && ['C', 'M', 'Y', 'K'].includes(activeCip3Channel) && !activePlates.includes(activeCip3Channel)) {
+        activeCip3Channel = 'ALL';
+      }
+      ['C', 'M', 'Y', 'K'].forEach(ch => {
+        const isVis = activePlates.includes(ch);
+        const cardEl = document.getElementById(`cip3Card${ch}`);
+        if (cardEl) cardEl.classList.toggle('hidden', !isVis);
+        const filterBtn = document.getElementById(`cip3Filter${ch}`);
+        if (filterBtn) filterBtn.classList.toggle('hidden', !isVis);
+      });
+
       const cardsGrid = document.getElementById('cip3CardsGrid');
       const spotRow = document.getElementById('cip3SpotCardsRow');
       const spotPills = document.getElementById('cip3SpotFilterPills');
       const allBtn = document.getElementById('cip3FilterALL');
       if (allBtn) {
-        allBtn.textContent = spotInks.length > 0 ? 'Todas (CMYK + Planas)' : 'Todos (CMYK)';
+        const procLbl = activePlates.length === 4 ? 'CMYK' : (activePlates.join('+') || 'Sin CMYK');
+        allBtn.textContent = spotInks.length > 0 ? `Todas (${procLbl} + Planas)` : `Todas (${procLbl})`;
       }
       if (cardsGrid) {
-        const lgCols = spotInks.length >= 2 ? 'lg:grid-cols-7' : (spotInks.length === 1 ? 'lg:grid-cols-6' : 'lg:grid-cols-5');
-        cardsGrid.className = `grid grid-cols-2 sm:grid-cols-4 ${lgCols} gap-2.5`;
+        const totalCols = Math.min(7, Math.max(2, 1 + activePlates.length + spotInks.length));
+        const lgColsMap = { 2: 'lg:grid-cols-2', 3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4', 5: 'lg:grid-cols-5', 6: 'lg:grid-cols-6', 7: 'lg:grid-cols-7' };
+        cardsGrid.className = `grid grid-cols-2 sm:grid-cols-4 ${lgColsMap[totalCols] || 'lg:grid-cols-5'} gap-2.5`;
       }
       if (spotRow) {
         if (spotInks.length > 0) {
@@ -10918,10 +10934,19 @@
       }
     }
 
+    function getActiveCip3ProcessPlates() {
+      const cov = (cachedCip3Data && cachedCip3Data.coverage_summary) || {};
+      if (cachedCip3Data && Array.isArray(cachedCip3Data.active_process_plates)) {
+        return cachedCip3Data.active_process_plates;
+      }
+      return ['C', 'M', 'Y', 'K'].filter(ch => Number(cov[ch.toLowerCase()] || 0) > 0.01);
+    }
+
     function renderCip3Bars(zones) {
       const container = document.getElementById('cip3BarsFlex');
       if (!container) return;
       const spotInks = Array.isArray(cachedCip3Data && cachedCip3Data.spot_inks) ? cachedCip3Data.spot_inks : [];
+      const activePlates = getActiveCip3ProcessPlates();
 
       container.innerHTML = zones.map(z => {
         let barsHtml = '';
@@ -10932,6 +10957,15 @@
         const zSpots = z.spots || {};
 
         if (activeCip3Channel === 'ALL') {
+          const procBarDefs = [
+            { code: 'C', op: opC, cls: 'bg-cyan-400', name: 'Cian' },
+            { code: 'M', op: opM, cls: 'bg-pink-500', name: 'Magenta' },
+            { code: 'Y', op: opY, cls: 'bg-amber-400', name: 'Amarillo' },
+            { code: 'K', op: opK, cls: 'bg-slate-300', name: 'Negro' },
+          ].filter(b => activePlates.includes(b.code));
+          const procBars = procBarDefs.map(b =>
+            `<div class="w-1.5 ${b.cls} rounded-t-[1px] transition-all duration-300" style="height: ${Math.max(2, b.op)}%;" title="${b.name}: ${b.op}%"></div>`
+          ).join('');
           const spotBars = spotInks.map(sp => {
             const hex = safeHexColor(sp.hex_color);
             const spData = zSpots[sp.name] || { opening: 2.5, coverage: 0 };
@@ -10939,10 +10973,7 @@
           }).join('');
           barsHtml = `
             <div class="flex items-end gap-[1px] h-full w-full justify-center">
-              <div class="w-1.5 bg-cyan-400 rounded-t-[1px] transition-all duration-300" style="height: ${Math.max(2, opC)}%;" title="Cian: ${opC}%"></div>
-              <div class="w-1.5 bg-pink-500 rounded-t-[1px] transition-all duration-300" style="height: ${Math.max(2, opM)}%;" title="Magenta: ${opM}%"></div>
-              <div class="w-1.5 bg-amber-400 rounded-t-[1px] transition-all duration-300" style="height: ${Math.max(2, opY)}%;" title="Amarillo: ${opY}%"></div>
-              <div class="w-1.5 bg-slate-300 rounded-t-[1px] transition-all duration-300" style="height: ${Math.max(2, opK)}%;" title="Negro: ${opK}%"></div>
+              ${procBars}
               ${spotBars}
             </div>
           `;
@@ -10968,15 +10999,21 @@
 
         const warnBadge = z.is_dry_friction_risk ? '<span class="w-1.5 h-1.5 rounded-full bg-red-500 inline-block mt-0.5"></span>' : '';
 
+        const procTooltipLines = [
+          { code: 'C', lbl: 'Cian', op: opC, cov: z.c_coverage },
+          { code: 'M', lbl: 'Magenta', op: opM, cov: z.m_coverage },
+          { code: 'Y', lbl: 'Amarillo', op: opY, cov: z.y_coverage },
+          { code: 'K', lbl: 'Negro', op: opK, cov: z.k_coverage },
+        ].filter(b => activePlates.includes(b.code))
+          .map(b => `<span>${b.lbl}: <strong>${b.op}%</strong> (cob: ${b.cov}%)</span>`)
+          .join('');
+
         return `
-          <div class="flex-1 flex flex-col items-center justify-end h-full group relative cursor-pointer" title="Zona ${z.zone_index}: ${z.x_start_mm}-${z.x_end_mm}mm | C:${opC}% M:${opM}% Y:${opY}% K:${opK}%">
+          <div class="flex-1 flex flex-col items-center justify-end h-full group relative cursor-pointer" title="Zona ${z.zone_index}: ${z.x_start_mm}-${z.x_end_mm}mm">
             <!-- Tooltip on hover -->
             <div class="absolute bottom-full mb-2 hidden group-hover:flex flex-col bg-slate-950 text-white text-[10px] p-2 rounded shadow-xl border border-slate-700 z-30 pointer-events-none whitespace-nowrap">
               <span class="font-bold text-cyan-300 border-b border-slate-800 pb-0.5 mb-1">Zona ${z.zone_index} (${z.x_start_mm}-${z.x_end_mm} mm)</span>
-              <span>Cian: <strong>${opC}%</strong> (cob: ${z.c_coverage}%)</span>
-              <span>Magenta: <strong>${opM}%</strong> (cob: ${z.m_coverage}%)</span>
-              <span>Amarillo: <strong>${opY}%</strong> (cob: ${z.y_coverage}%)</span>
-              <span>Negro: <strong>${opK}%</strong> (cob: ${z.k_coverage}%)</span>
+              ${procTooltipLines}
               ${spotTooltipLines}
               ${z.is_dry_friction_risk ? '<span class="text-amber-400 font-bold mt-1">⚠️ Peligro fricción seca</span>' : ''}
             </div>
@@ -10999,16 +11036,21 @@
       const headRow = document.getElementById('cip3TableHeadRow');
       if (!tbody) return;
       const spotInks = Array.isArray(cachedCip3Data && cachedCip3Data.spot_inks) ? cachedCip3Data.spot_inks : [];
+      const activePlates = getActiveCip3ProcessPlates();
+      const procCols = [
+        { code: 'C', label: 'Cian (%)', thCls: 'text-cyan-600', tdCls: 'text-cyan-700', opKey: 'c_opening', covKey: 'c_coverage' },
+        { code: 'M', label: 'Magenta (%)', thCls: 'text-pink-600', tdCls: 'text-pink-700', opKey: 'm_opening', covKey: 'm_coverage' },
+        { code: 'Y', label: 'Amarillo (%)', thCls: 'text-amber-600', tdCls: 'text-amber-700', opKey: 'y_opening', covKey: 'y_coverage' },
+        { code: 'K', label: 'Negro (%)', thCls: 'text-slate-700', tdCls: 'text-slate-800', opKey: 'k_opening', covKey: 'k_coverage' },
+      ].filter(c => activePlates.includes(c.code));
 
       if (headRow) {
+        const procHeaders = procCols.map(c => `<th class="py-2 px-3 ${c.thCls}">${c.label}</th>`).join('');
         const spotHeaders = spotInks.map(sp => `<th class="py-2 px-3 text-slate-700">${escapeHtml(sp.name)} (%)</th>`).join('');
         headRow.innerHTML = `
           <th class="py-2 px-3">Zona</th>
           <th class="py-2 px-3">Posición (mm)</th>
-          <th class="py-2 px-3 text-cyan-600">Cian (%)</th>
-          <th class="py-2 px-3 text-pink-600">Magenta (%)</th>
-          <th class="py-2 px-3 text-amber-600">Amarillo (%)</th>
-          <th class="py-2 px-3 text-slate-700">Negro (%)</th>
+          ${procHeaders}
           ${spotHeaders}
           <th class="py-2 px-3">Estado</th>
         `;
@@ -11019,6 +11061,9 @@
         const warnTag = z.is_dry_friction_risk 
           ? '<span class="px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[9px] font-bold">FRICCIÓN</span>' 
           : '<span class="text-emerald-600 font-semibold text-[10px]">OK</span>';
+        const procCells = procCols.map(c =>
+          `<td class="py-1.5 px-3 ${c.tdCls} font-bold">${Number(z[c.opKey]).toFixed(1)}% <span class="text-[9px] text-slate-400 font-normal">(${z[c.covKey]}%)</span></td>`
+        ).join('');
         const zSpots = z.spots || {};
         const spotCells = spotInks.map(sp => {
           const spData = zSpots[sp.name] || { opening: 2.5, coverage: 0 };
@@ -11029,10 +11074,7 @@
           <tr class="${bgRow} hover:bg-cyan-50/40 transition">
             <td class="py-1.5 px-3 font-bold text-slate-800">Z${String(z.zone_index).padStart(2, '0')}</td>
             <td class="py-1.5 px-3 text-slate-500">${z.x_start_mm} - ${z.x_end_mm}</td>
-            <td class="py-1.5 px-3 text-cyan-700 font-bold">${z.c_opening.toFixed(1)}% <span class="text-[9px] text-slate-400 font-normal">(${z.c_coverage}%)</span></td>
-            <td class="py-1.5 px-3 text-pink-700 font-bold">${z.m_opening.toFixed(1)}% <span class="text-[9px] text-slate-400 font-normal">(${z.m_coverage}%)</span></td>
-            <td class="py-1.5 px-3 text-amber-700 font-bold">${z.y_opening.toFixed(1)}% <span class="text-[9px] text-slate-400 font-normal">(${z.y_coverage}%)</span></td>
-            <td class="py-1.5 px-3 text-slate-800 font-bold">${z.k_opening.toFixed(1)}% <span class="text-[9px] text-slate-400 font-normal">(${z.k_coverage}%)</span></td>
+            ${procCells}
             ${spotCells}
             <td class="py-1.5 px-3">${warnTag}</td>
           </tr>

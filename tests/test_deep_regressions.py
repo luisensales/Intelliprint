@@ -1603,6 +1603,71 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertEqual(reopen_res.json()['latest_response']['status'], 'REJECTED')
         self.assertIn('943 000 111', reopen_res.json()['latest_response']['notes'])
 
+    def test_cip3_coverage_and_pdf_sheet_omit_inactive_cmy_plates_for_k_plus_spot(self):
+        import cip3_engine
+        import pikepdf
+
+        icc_bytes = (Path(__file__).resolve().parent.parent / 'icc_profiles' / 'ISOcoated_v2_300_bas.icc').read_bytes()
+        src = self.root / 'cip3_k_plus_pantone_oi.pdf'
+        with pikepdf.Pdf.new() as pdf:
+            pg = pdf.add_blank_page(page_size=(220, 220))
+            pg.obj['/TrimBox'] = pikepdf.Array([20, 20, 200, 200])
+            pg.obj['/BleedBox'] = pikepdf.Array([12, 12, 208, 208])
+            icc_ref = pdf.make_indirect(pikepdf.Stream(pdf, icc_bytes, N=4))
+            pg.obj['/Group'] = pikepdf.Dictionary({
+                '/S': pikepdf.Name('/Transparency'),
+                '/CS': pikepdf.Array([pikepdf.Name('/ICCBased'), icc_ref]),
+            })
+            fn_all = pikepdf.Dictionary({
+                '/FunctionType': 2, '/Domain': pikepdf.Array([0, 1]),
+                '/C0': pikepdf.Array([1.0]), '/C1': pikepdf.Array([0.0]), '/N': 1.0,
+            })
+            cs_all = pikepdf.Array([pikepdf.Name('/Separation'), pikepdf.Name('/All'), pikepdf.Name('/DeviceGray'), pdf.make_indirect(fn_all)])
+            fn_sp = pikepdf.Dictionary({
+                '/FunctionType': 2, '/Domain': pikepdf.Array([0, 1]),
+                '/C0': pikepdf.Array([0, 0, 0, 0]), '/C1': pikepdf.Array([0, 0.9, 0.85, 0]), '/N': 1.0,
+            })
+            cs_sp = pikepdf.Array([pikepdf.Name('/Separation'), pikepdf.Name('/PANTONE 1797 PC'), pikepdf.Name('/DeviceCMYK'), pdf.make_indirect(fn_sp)])
+            pg.Resources = pikepdf.Dictionary({
+                '/ColorSpace': pikepdf.Dictionary({
+                    '/CSA': pdf.make_indirect(cs_all),
+                    '/CSP': pdf.make_indirect(cs_sp),
+                }),
+            })
+            pg.Contents = pdf.make_stream(
+                b'/CSA cs 1 scn 2 2 10 10 re f '
+                b'0 0 0 1 k 30 30 60 60 re f '
+                b'/CSP cs 1 scn 120 30 60 60 re f\n'
+            )
+            pdf.Root['/OutputIntents'] = pikepdf.Array([pikepdf.Dictionary({
+                '/Type': pikepdf.Name('/OutputIntent'),
+                '/S': pikepdf.Name('/GTS_PDFX'),
+                '/OutputConditionIdentifier': 'FOGRA39',
+                '/DestOutputProfile': icc_ref,
+            })])
+            pdf.save(src)
+
+        cov_data = cip3_engine.calculate_ink_zone_coverage(str(src), num_zones=16, run_length=1000, paper_type='coated')
+        self.assertEqual(cov_data['active_process_plates'], ['K'])
+        self.assertEqual(cov_data['coverage_summary']['c'], 0.0)
+        self.assertEqual(cov_data['coverage_summary']['m'], 0.0)
+        self.assertEqual(cov_data['coverage_summary']['y'], 0.0)
+        self.assertGreater(cov_data['coverage_summary']['k'], 0.0)
+        self.assertEqual(len(cov_data['spot_inks']), 1)
+        self.assertEqual(cov_data['spot_inks'][0]['name'], 'PANTONE 1797 PC')
+        self.assertGreater(cov_data['spot_inks'][0]['coverage_pct'], 0.0)
+
+        sheet_pdf = self.root / 'cip3_k_plus_pantone_sheet.pdf'
+        cip3_engine.generate_cip3_pdf_sheet(cov_data, str(sheet_pdf), job_id='cip3-k-spot', job_title='k_spot.pdf')
+        with pymupdf.open(sheet_pdf) as doc:
+            p1_txt = doc[0].get_text()
+            self.assertIn('NEGRO', p1_txt)
+            self.assertNotIn('CIAN', p1_txt)
+            self.assertNotIn('MAGENTA', p1_txt)
+            self.assertNotIn('AMARILLO', p1_txt)
+            self.assertGreaterEqual(len(doc), 2)
+            self.assertIn('PANTONE 1797 PC', doc[1].get_text())
+
 
 if __name__ == '__main__':
     unittest.main()
