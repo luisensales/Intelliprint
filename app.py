@@ -151,6 +151,7 @@ from auth_manager import (
     delete_session,
     generate_client_approval_link,
     get_client_approval_by_token,
+    list_client_approvals_for_job,
     submit_client_decision,
     get_db_status,
     is_demo_mode_enabled,
@@ -1962,9 +1963,40 @@ def fp_student_submit_endpoint(request: Request, body: dict = Body(default={})):
 # PORTAL DE APROBACIÓN DE CLIENTE (VISTO BUENO EXTERNO)
 # =============================================================================
 
-@app.post("/api/client-approval/create/{job_id}")
-def create_client_approval_endpoint(job_id: str, request: Request):
-    """Genera un enlace y token protegido para enviar al cliente para Visto Bueno."""
+def _collect_client_approval_summary(job_data: dict, job_id: str, base_url: str) -> dict:
+    db_rows = list_client_approvals_for_job(job_id)
+    responses = [r for r in db_rows if str(r.get("status") or "").upper() in ("APPROVED", "REJECTED")]
+    record = job_data.get("client_approval_record")
+    if isinstance(record, dict) and record.get("status"):
+        tok = record.get("token")
+        if not any(r.get("token") == tok for r in responses if tok):
+            responses.insert(0, record)
+
+    pending = next((r for r in db_rows if str(r.get("status") or "").upper() == "PENDING"), None)
+    if pending and pending.get("token"):
+        pending_url = f"{base_url}/api/client-approval/view/{pending['token']}" if base_url else f"/api/client-approval/view/{pending['token']}"
+        pending_info = {
+            "token": pending["token"],
+            "job_id": job_id,
+            "approval_url": pending_url,
+            "created_at": pending.get("created_at"),
+            "status": "PENDING",
+        }
+    else:
+        saved = job_data.get("client_approval")
+        pending_info = saved if isinstance(saved, dict) and str(saved.get("status") or "").upper() == "PENDING" else None
+
+    return {
+        "job_id": job_id,
+        "pending_approval": pending_info,
+        "latest_response": responses[0] if responses else None,
+        "responses": responses,
+    }
+
+
+@app.get("/api/client-approval/status/{job_id}")
+def get_client_approval_status_endpoint(job_id: str, request: Request):
+    """Devuelve el estado actual de visto bueno y las observaciones escritas por el cliente."""
     _require_optional_permission(request, "share_client_approval")
     safe_id = safe_job_id(job_id)
     job_json_path = get_job_json_path(safe_id)
@@ -1972,17 +2004,43 @@ def create_client_approval_endpoint(job_id: str, request: Request):
         if not restore_cloud_job_snapshot(safe_id, JOBS_DIR, UPLOAD_DIR):
             raise HTTPException(status_code=404, detail="Trabajo no encontrado.")
 
+    with open(job_json_path, "r", encoding="utf-8") as f:
+        job_data = json.load(f)
+
     base_url = str(request.base_url).rstrip("/")
-    approval_data = generate_client_approval_link(safe_id, base_url=base_url)
+    return _collect_client_approval_summary(job_data, safe_id, base_url)
+
+
+@app.post("/api/client-approval/create/{job_id}")
+def create_client_approval_endpoint(job_id: str, request: Request, force_new: bool = False):
+    """Genera (o reutiliza si hay uno pendiente) un enlace protegido para enviar al cliente para Visto Bueno."""
+    _require_optional_permission(request, "share_client_approval")
+    safe_id = safe_job_id(job_id)
+    job_json_path = get_job_json_path(safe_id)
+    if not job_json_path.exists():
+        if not restore_cloud_job_snapshot(safe_id, JOBS_DIR, UPLOAD_DIR):
+            raise HTTPException(status_code=404, detail="Trabajo no encontrado.")
 
     with open(job_json_path, "r", encoding="utf-8") as f:
         job_data = json.load(f)
 
-    job_data["client_approval"] = approval_data
-    meta = job_data.get("job_meta", {})
-    _write_job_json(job_json_path, job_data, pdf_path_for_cloud=get_latest_cumulative_pdf(meta), save_cloud=True)
+    base_url = str(request.base_url).rstrip("/")
+    summary = _collect_client_approval_summary(job_data, safe_id, base_url)
 
-    return approval_data
+    if not force_new and summary["pending_approval"] and summary["pending_approval"].get("approval_url"):
+        approval_data = dict(summary["pending_approval"])
+    else:
+        approval_data = generate_client_approval_link(safe_id, base_url=base_url)
+        job_data["client_approval"] = approval_data
+        meta = job_data.get("job_meta", {})
+        _write_job_json(job_json_path, job_data, pdf_path_for_cloud=get_latest_cumulative_pdf(meta), save_cloud=True)
+        summary = _collect_client_approval_summary(job_data, safe_id, base_url)
+
+    return {
+        **approval_data,
+        "latest_response": summary["latest_response"],
+        "responses": summary["responses"],
+    }
 
 
 @app.get("/api/client-approval/info/{token}")

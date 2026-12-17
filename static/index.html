@@ -534,8 +534,8 @@
               <button onclick="openGwgValidationModal()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition cursor-pointer truncate" title="Auditar contra estándar ISO PDF/X / GWG y descargar certificado oficial de conformidad">
                 <i class="fa-solid fa-certificate text-emerald-600 shrink-0"></i> <span class="truncate" data-i18n="block3.gwg">Certificar ISO / PDF-X</span>
               </button>
-              <button onclick="openClientApprovalModal()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition cursor-pointer truncate" title="Generar enlace seguro para que el cliente revise y dé su visto bueno (OK para plancha)">
-                <i class="fa-solid fa-paper-plane text-sky-600 shrink-0"></i> <span class="truncate" data-i18n="block3.approval">VºBº Cliente</span>
+              <button onclick="openClientApprovalModal()" id="btnOpenClientApproval" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition cursor-pointer truncate" title="Generar enlace seguro para que el cliente revise y dé su visto bueno (OK para plancha)">
+                <i class="fa-solid fa-paper-plane text-sky-600 shrink-0"></i> <span class="truncate" data-i18n="block3.approval">VºBº Cliente</span><span id="clientApprovalBtnBadge" class="hidden ml-auto text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0"></span>
               </button>
               <button onclick="openFpClassroomModal('student')" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition cursor-pointer truncate" title="Enviar este trabajo PDF (con su historial inicial y correcciones) a una práctica FP">
                 <i class="fa-solid fa-chalkboard-user text-violet-600 shrink-0"></i> <span class="truncate" data-i18n="block3.deliver_fp">Entregar a FP</span>
@@ -3766,8 +3766,18 @@
         </div>
 
         <!-- Estado de Aprobación -->
-        <div id="clientApprovalStatusBox" class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1.5">
-          <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Estado Actual del Visto Bueno:</span>
+        <div id="clientApprovalStatusBox" class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Estado Actual del Visto Bueno:</span>
+            <div class="flex items-center gap-1.5">
+              <button onclick="refreshClientApprovalStatus()" class="px-2 py-1 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-700 transition cursor-pointer" title="Comprobar si el cliente ya ha respondido">
+                <i class="fa-solid fa-rotate"></i> Actualizar
+              </button>
+              <button onclick="createNewClientApprovalLink()" class="px-2 py-1 rounded-md bg-white hover:bg-sky-50 border border-sky-200 text-[10px] font-bold text-sky-700 transition cursor-pointer" title="Generar un nuevo enlace tras aplicar cambios">
+                <i class="fa-solid fa-plus"></i> Nuevo enlace
+              </button>
+            </div>
+          </div>
           <div id="clientApprovalStatusContent" class="text-slate-700">Consultando estado...</div>
         </div>
 
@@ -5268,6 +5278,7 @@
       if (typeof closeIssueViewer === 'function') closeIssueViewer(false);
       currentJobId = data.job_meta.job_id;
       currentReport = data;
+      if (typeof updateClientApprovalBtnBadge === 'function') updateClientApprovalBtnBadge(data?.client_approval_record);
       if (typeof syncActiveFpPracticeUi === 'function') syncActiveFpPracticeUi();
       if (typeof loadJobHistory === 'function') loadJobHistory();
       const release = data.triple_result?.release || {};
@@ -13442,7 +13453,109 @@
       }
     }
 
-    async function openClientApprovalModal() {
+    function updateClientApprovalBtnBadge(record) {
+      const badge = document.getElementById('clientApprovalBtnBadge');
+      if (!badge) return;
+      const st = String(record?.status || '').toUpperCase();
+      if (st === 'REJECTED') {
+        badge.textContent = 'Cambios';
+        badge.className = 'ml-auto text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0 bg-rose-100 text-rose-700 border border-rose-300';
+      } else if (st === 'APPROVED') {
+        badge.textContent = 'OK';
+        badge.className = 'ml-auto text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0 bg-emerald-100 text-emerald-700 border border-emerald-300';
+      } else {
+        badge.textContent = '';
+        badge.className = 'hidden ml-auto text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0';
+      }
+    }
+
+    function renderClientApprovalStatus(data) {
+      const statusBox = document.getElementById('clientApprovalStatusContent');
+      if (!statusBox) return;
+
+      const meta = currentReport?.job_meta || {};
+      const hasFixes = !!(meta.applied_fixes_history?.length || meta.last_fixed_pdf_path);
+      const fileName = meta.filename || 'documento.pdf';
+      const versionBadge = hasFixes
+        ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">✓ Versión Corregida para Imprenta</span>'
+        : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-300">Archivo Original</span>';
+
+      const latest = data?.latest_response || null;
+      const responses = Array.isArray(data?.responses) ? data.responses : (latest ? [latest] : []);
+      if (currentReport && latest) {
+        currentReport.client_approval_record = latest;
+      }
+      updateClientApprovalBtnBadge(latest);
+
+      let statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">PENDIENTE DE VISTO BUENO</span>';
+      if (latest) {
+        const st = String(latest.status || '').toUpperCase();
+        if (st === 'APPROVED') {
+          statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">✓ APROBADO POR EL CLIENTE</span>';
+        } else if (st === 'REJECTED') {
+          statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">✕ CAMBIOS SOLICITADOS / RECHAZADO</span>';
+        }
+      }
+
+      let responseHtml = '';
+      if (latest) {
+        const st = String(latest.status || '').toUpperCase();
+        const boxCls = st === 'REJECTED'
+          ? 'bg-rose-50 border-rose-200 text-rose-950'
+          : 'bg-emerald-50 border-emerald-200 text-emerald-950';
+        const clientName = escapeHtml(latest.client_name || 'Cliente');
+        const clientEmail = latest.client_email ? ` (${escapeHtml(latest.client_email)})` : '';
+        const decidedAt = latest.decided_at ? escapeHtml(String(latest.decided_at).slice(0, 19).replace('T', ' ') + ' UTC') : '';
+        const notesText = String(latest.notes || '').trim();
+        const notesHtml = notesText
+          ? `<div class="mt-1.5 p-2.5 rounded-lg bg-white/90 border border-slate-200 text-slate-800 text-xs whitespace-pre-wrap leading-relaxed">${escapeHtml(notesText)}</div>`
+          : '<p class="mt-1 text-[11px] italic opacity-80">El cliente no escribió observaciones adicionales.</p>';
+
+        responseHtml = `
+          <div class="mt-2 p-3 rounded-xl border ${boxCls} space-y-1">
+            <div class="flex flex-wrap items-center justify-between gap-1 text-[11px] font-bold">
+              <span><i class="fa-solid fa-comment-dots mr-1"></i> Respuesta de: ${clientName}${clientEmail}</span>
+              ${decidedAt ? `<span class="text-[10px] font-mono opacity-75">${decidedAt}</span>` : ''}
+            </div>
+            ${notesHtml}
+          </div>
+        `;
+      }
+
+      let historyHtml = '';
+      if (responses.length > 1) {
+        historyHtml = `
+          <details class="mt-2 text-[11px] text-slate-600">
+            <summary class="cursor-pointer font-semibold text-slate-700 hover:text-slate-900">Ver respuestas anteriores (${responses.length - 1})</summary>
+            <div class="mt-1.5 space-y-1.5 pl-2 border-l-2 border-slate-200">
+              ${responses.slice(1).map(r => `
+                <div class="p-2 rounded-lg bg-white border border-slate-200">
+                  <div class="flex justify-between font-bold text-[10px]">
+                    <span>${escapeHtml(r.client_name || 'Cliente')} · ${escapeHtml(String(r.status || ''))}</span>
+                    <span class="font-mono text-slate-400">${escapeHtml(String(r.decided_at || '').slice(0, 16).replace('T', ' '))}</span>
+                  </div>
+                  ${r.notes ? `<div class="mt-1 text-[11px] text-slate-700 whitespace-pre-wrap">${escapeHtml(r.notes)}</div>` : ''}
+                </div>
+              `).join('')}
+            </div>
+          </details>
+        `;
+      }
+
+      statusBox.innerHTML = `
+        <div class="space-y-1.5 text-xs text-slate-800">
+          <div class="flex flex-wrap items-center gap-2">
+            ${statusBadge}
+            ${versionBadge}
+          </div>
+          <p class="text-[11px] text-slate-600">Documento: <strong>${escapeHtml(fileName)}</strong>. El cliente examinará el PDF interactivo y emitirá su conformidad para máquina.</p>
+          ${responseHtml}
+          ${historyHtml}
+        </div>
+      `;
+    }
+
+    async function openClientApprovalModal(forceNew = false) {
       if (!currentJobId) {
         alert('Debes subir y analizar un PDF primero antes de enviarlo a aprobación de cliente.');
         return;
@@ -13458,37 +13571,40 @@
       if (urlInput) urlInput.value = 'Generando enlace protegido...';
 
       try {
-        const resp = await fetch(`/api/client-approval/create/${currentJobId}`, { method: 'POST' });
+        const resp = await fetch(`/api/client-approval/create/${currentJobId}${forceNew ? '?force_new=true' : ''}`, { method: 'POST' });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
 
         if (urlInput) urlInput.value = data.approval_url;
         if (openBtn) openBtn.href = data.approval_url;
-
-        if (statusBox) {
-          const meta = currentReport?.job_meta || {};
-          const hasFixes = !!(meta.applied_fixes_history?.length || meta.last_fixed_pdf_path);
-          const fileName = meta.filename || 'documento.pdf';
-          const versionBadge = hasFixes
-            ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">✓ Versión Corregida para Imprenta</span>'
-            : '<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-300">Archivo Original</span>';
-
-          statusBox.innerHTML = `
-            <div class="space-y-1.5 text-xs text-slate-800">
-              <div class="flex items-center gap-2">
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                  PENDIENTE DE VISTO BUENO
-                </span>
-                ${versionBadge}
-              </div>
-              <p class="text-[11px] text-slate-600">Documento: <strong>${escapeHtml(fileName)}</strong>. El cliente examinará el PDF interactivo y emitirá su conformidad para máquina.</p>
-            </div>
-          `;
-        }
+        renderClientApprovalStatus(data);
       } catch (err) {
         if (urlInput) urlInput.value = 'Error generando enlace';
         if (statusBox) statusBox.textContent = `Error: ${err.message}`;
       }
+    }
+
+    async function refreshClientApprovalStatus() {
+      if (!currentJobId) return;
+      const statusBox = document.getElementById('clientApprovalStatusContent');
+      try {
+        const resp = await fetch(`/api/client-approval/status/${currentJobId}`, { cache: 'no-store' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        if (data.pending_approval?.approval_url) {
+          const urlInput = document.querySelector('[data-id="clientApprovalUrlInput"]');
+          const openBtn = document.getElementById('clientApprovalOpenBtn');
+          if (urlInput) urlInput.value = data.pending_approval.approval_url;
+          if (openBtn) openBtn.href = data.pending_approval.approval_url;
+        }
+        renderClientApprovalStatus(data);
+      } catch (err) {
+        if (statusBox) statusBox.textContent = `Error actualizando estado: ${err.message}`;
+      }
+    }
+
+    function createNewClientApprovalLink() {
+      return openClientApprovalModal(true);
     }
 
     function closeClientApprovalModal() {

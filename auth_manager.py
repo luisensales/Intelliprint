@@ -789,9 +789,26 @@ def submit_client_decision(
         "status": status_str,
         "decision": decision,
         "client_name": client_name,
+        "client_email": client_email,
         "decided_at": now_str,
         "notes": notes,
     }
+
+
+def list_client_approvals_for_job(job_id: str, db_path: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Lista las solicitudes y respuestas de Visto Bueno de cliente para un job_id, de más reciente a más antigua."""
+    init_auth_db(db_path)
+    with get_db_connection(db_path) as conn:
+        cursor = conn.execute(
+            """
+            SELECT token, job_id, status, client_name, client_email, decision, notes, created_at, decided_at
+            FROM client_approvals
+            WHERE job_id = ?
+            ORDER BY COALESCE(decided_at, created_at) DESC, created_at DESC
+            """,
+            (job_id,),
+        )
+        return [dict(row) for row in cursor.fetchall()]
 
 
 # Inicialización automática local al cargar el módulo (evitar bloqueo en arranque si Postgres remoto tarda)

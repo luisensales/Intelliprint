@@ -1558,6 +1558,51 @@ class DeepRegressionTests(unittest.TestCase):
             for line in expected_lines:
                 self.assertIn(line, txt, f'{line!r} missing in {pdf_file.name}')
 
+    def test_client_approval_status_exposes_client_notes_and_decision(self):
+        import app
+        from fastapi.testclient import TestClient
+
+        src = self.root / 'client_notes_test.pdf'
+        with pymupdf.open() as doc:
+            doc.new_page(width=200, height=200)
+            doc.save(src)
+
+        client = TestClient(app.app)
+        with open(src, 'rb') as fh:
+            check_res = client.post('/api/check', files={'file': ('client_notes_test.pdf', fh, 'application/pdf')})
+        self.assertEqual(check_res.status_code, 200)
+        job_id = check_res.json()['job_meta']['job_id']
+
+        create_res = client.post(f'/api/client-approval/create/{job_id}')
+        self.assertEqual(create_res.status_code, 200)
+        token = create_res.json()['token']
+        self.assertIsNone(create_res.json()['latest_response'])
+
+        submit_res = client.post(
+            f'/api/client-approval/submit/{token}',
+            json={
+                'client_name': 'Imprenta Cliente S.L.',
+                'client_email': 'diseno@cliente.es',
+                'decision': 'rejected',
+                'notes': 'Cambiar el teléfono de la portada al 943 000 111.',
+            },
+        )
+        self.assertEqual(submit_res.status_code, 200)
+
+        status_res = client.get(f'/api/client-approval/status/{job_id}')
+        self.assertEqual(status_res.status_code, 200)
+        status_data = status_res.json()
+        self.assertEqual(status_data['latest_response']['status'], 'REJECTED')
+        self.assertEqual(status_data['latest_response']['client_name'], 'Imprenta Cliente S.L.')
+        self.assertEqual(status_data['latest_response']['client_email'], 'diseno@cliente.es')
+        self.assertIn('943 000 111', status_data['latest_response']['notes'])
+
+        # Re-opening create keeps latest_response visible and lets operator generate a fresh link
+        reopen_res = client.post(f'/api/client-approval/create/{job_id}')
+        self.assertEqual(reopen_res.status_code, 200)
+        self.assertEqual(reopen_res.json()['latest_response']['status'], 'REJECTED')
+        self.assertIn('943 000 111', reopen_res.json()['latest_response']['notes'])
+
 
 if __name__ == '__main__':
     unittest.main()
