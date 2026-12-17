@@ -119,19 +119,34 @@ def color_is_white(space, color):
     return False
 
 
+def _transform_point(matrix, x, y):
+    a, b, c, d, e, f = matrix
+    return a * x + c * y + e, b * x + d * y + f
+
+
+def _merge_bbox(bbox, px, py):
+    if bbox is None:
+        return (px, py, px, py)
+    return (min(bbox[0], px), min(bbox[1], py), max(bbox[2], px), max(bbox[3], py))
+
+
 class GraphicsState:
     def __init__(self, initial=None):
         self.state = dict(initial) if initial is not None else new_graphics_state()
         self.stack = []
+        self._active_path_bbox = None
+        self._text_leading = 0.0
+        self._text_line_matrix = IDENTITY
 
     def feed(self, operands, operator, resources):
         state = self.state
+        state['last_path_bbox'] = None
         if operator == 'q':
-            self.stack.append(dict(state))
+            self.stack.append((dict(state), self._text_leading, self._text_line_matrix))
         elif operator == 'Q':
             if not self.stack:
                 raise ValueError('El PDF contiene un Q sin su q correspondiente.')
-            self.state = self.stack.pop()
+            self.state, self._text_leading, self._text_line_matrix = self.stack.pop()
         elif operator == 'gs' and operands:
             entry = resources.get('/ExtGState', {}).get(operands[0])
             if entry is not None:
@@ -156,10 +171,45 @@ class GraphicsState:
             state['text_render_mode'] = int(operands[0])
         elif operator == 'Tf' and len(operands) == 2:
             state['font_name'], state['font_size'] = str(operands[0]), float(operands[1])
+        elif operator == 'TL' and len(operands) == 1:
+            self._text_leading = float(operands[0])
         elif operator == 'BT':
             state['text_linear'] = IDENTITY
+            self._text_line_matrix = IDENTITY
         elif operator == 'Tm' and len(operands) == 6:
-            state['text_linear'] = tuple(float(v) for v in operands)
+            mat = tuple(float(v) for v in operands)
+            state['text_linear'] = mat
+            self._text_line_matrix = mat
+        elif operator in ('Td', 'TD') and len(operands) == 2:
+            tx, ty = float(operands[0]), float(operands[1])
+            if operator == 'TD':
+                self._text_leading = -ty
+            mat = concat_matrix(self._text_line_matrix, (1.0, 0.0, 0.0, 1.0, tx, ty))
+            self._text_line_matrix = mat
+            state['text_linear'] = mat
+        elif operator == 'T*':
+            mat = concat_matrix(self._text_line_matrix, (1.0, 0.0, 0.0, 1.0, 0.0, -self._text_leading))
+            self._text_line_matrix = mat
+            state['text_linear'] = mat
+        elif operator in ('m', 'l') and len(operands) >= 2:
+            px, py = _transform_point(state['ctm'], float(operands[-2]), float(operands[-1]))
+            self._active_path_bbox = _merge_bbox(self._active_path_bbox, px, py)
+        elif operator == 'c' and len(operands) >= 6:
+            for i in range(0, 6, 2):
+                px, py = _transform_point(state['ctm'], float(operands[i]), float(operands[i + 1]))
+                self._active_path_bbox = _merge_bbox(self._active_path_bbox, px, py)
+        elif operator in ('v', 'y') and len(operands) >= 4:
+            for i in range(0, 4, 2):
+                px, py = _transform_point(state['ctm'], float(operands[i]), float(operands[i + 1]))
+                self._active_path_bbox = _merge_bbox(self._active_path_bbox, px, py)
+        elif operator == 're' and len(operands) >= 4:
+            rx, ry, rw, rh = map(float, operands[:4])
+            for cx, cy in ((rx, ry), (rx + rw, ry), (rx, ry + rh), (rx + rw, ry + rh)):
+                px, py = _transform_point(state['ctm'], cx, cy)
+                self._active_path_bbox = _merge_bbox(self._active_path_bbox, px, py)
+        elif operator in FILL_PATH or operator in STROKE_PATH or operator == 'n':
+            state['last_path_bbox'] = self._active_path_bbox
+            self._active_path_bbox = None
         elif operator in ('g', 'rg', 'k', 'G', 'RG', 'K'):
             component = 'fill' if operator.islower() else 'stroke'
             family = {'g': 'DeviceGray', 'rg': 'DeviceRGB', 'k': 'DeviceCMYK'}[operator.lower()]
@@ -240,7 +290,8 @@ def rewrite_page_graphics(pdf, page, callback):
                         raise ValueError('Referencia circular entre formularios PDF.')
                     # Translation does not affect any correction decision.
                     signature = tuple((k, v[:4] if k in ('ctm', 'text_linear') else v)
-                                      for k, v in sorted(state.items()))
+                                      for k, v in sorted(state.items())
+                                      if k != 'last_path_bbox')
                     cache_key = str(key), signature
                     if cache_key not in cache:
                         child_commands, child_resources, changed = scope(

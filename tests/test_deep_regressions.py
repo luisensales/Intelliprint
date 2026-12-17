@@ -1096,6 +1096,90 @@ class DeepRegressionTests(unittest.TestCase):
             self.assertGreaterEqual(len(after['findings']), 1)
             self.assertTrue(after['findings'][0]['color_analysis']['is_pure_k'])
 
+    def test_barcode_fix_preserves_digits_on_white_and_tinted_backgrounds(self):
+        import numpy as np
+        import barcode_engine
+
+        # 1. White paper: quiet zone must be detected as clean (True) and digits never sliced or duplicated
+        src_white = self.root / 'ean_white.pdf'
+        out_white = self.root / 'ean_white_out.pdf'
+        with pymupdf.open() as doc:
+            pg = doc.new_page(width=300, height=300)
+            x0, y0 = 90.0, 100.0
+            for i in range(95):
+                is_guard = i in (0, 2, 46, 48, 92, 94)
+                bar_h = 68.0 if is_guard else 61.0
+                if is_guard or ((i * 7 + 3) % 11 < 5 and i not in (1, 45, 47, 49, 93)):
+                    pg.draw_rect(pymupdf.Rect(x0 + i * 0.95, y0, x0 + i * 0.95 + 0.85, y0 + bar_h), fill=(0.11, 0.10, 0.10), color=None)
+            pg.insert_text(pymupdf.Point(x0 - 8.0, y0 + 69.0), '9', fontsize=8.5, fontname='helv', color=(0.11, 0.10, 0.10))
+            pg.insert_text(pymupdf.Point(x0 + 5.0, y0 + 69.0), '788454', fontsize=8.5, fontname='helv', color=(0.11, 0.10, 0.10))
+            pg.insert_text(pymupdf.Point(x0 + 49.0, y0 + 69.0), '545452', fontsize=8.5, fontname='helv', color=(0.11, 0.10, 0.10))
+            doc.save(src_white)
+
+        insp = barcode_engine.inspect_barcodes_in_pdf(src_white)
+        self.assertTrue(insp['findings'][0]['color_analysis']['has_quiet_zone'])
+        barcode_engine.fix_barcodes_in_pdf(src_white, out_white, force_pure_k=True, add_quiet_zone=True)
+        with pymupdf.open(out_white) as doc_out:
+            words_after = [w[4] for w in doc_out[0].get_text('words')]
+            self.assertEqual(words_after.count('9'), 1)
+            self.assertEqual(words_after.count('788454'), 1)
+            self.assertEqual(words_after.count('545452'), 1)
+            # Leading digit '9' pixels to the left of the bars remain untouched and complete
+            pix_9 = doc_out[0].get_pixmap(clip=pymupdf.Rect(x0 - 9.0, y0 + 59.0, x0 - 2.0, y0 + 72.0), colorspace=pymupdf.csGRAY)
+            self.assertLess(int(np.min(np.frombuffer(pix_9.samples, dtype=np.uint8))), 120)
+
+        # 2. Tinted background with outlined/vector dark digits below bars: quiet zone clears background but keeps digits
+        src_tint = self.root / 'ean_tinted_outlined.pdf'
+        out_tint = self.root / 'ean_tinted_outlined_out.pdf'
+        with pymupdf.open() as doc:
+            pg = doc.new_page(width=300, height=300)
+            pg.draw_rect(pymupdf.Rect(60, 70, 220, 200), fill=(0.76, 0.78, 0.80), color=None)
+            x0, y0 = 90.0, 100.0
+            for i in range(95):
+                is_guard = i in (0, 2, 46, 48, 92, 94)
+                bar_h = 68.0 if is_guard else 61.0
+                if is_guard or ((i * 7 + 3) % 11 < 5 and i not in (1, 45, 47, 49, 93)):
+                    pg.draw_rect(pymupdf.Rect(x0 + i * 0.95, y0, x0 + i * 0.95 + 0.85, y0 + bar_h), fill=(0.11, 0.10, 0.10), color=None)
+            # Simulate outlined vector digits below bars (not PDF text words)
+            for dx in (5.0, 14.0, 23.0, 50.0, 59.0, 68.0):
+                pg.draw_rect(pymupdf.Rect(x0 + dx, y0 + 64.0, x0 + dx + 4.0, y0 + 70.5), fill=(0.08, 0.08, 0.08), color=None)
+            doc.save(src_tint)
+
+        insp_t = barcode_engine.inspect_barcodes_in_pdf(src_tint)
+        self.assertFalse(insp_t['findings'][0]['color_analysis']['has_quiet_zone'])
+        barcode_engine.fix_barcodes_in_pdf(src_tint, out_tint, force_pure_k=True, add_quiet_zone=True)
+        with pymupdf.open(out_tint) as doc_tout:
+            pix_digits = doc_tout[0].get_pixmap(clip=pymupdf.Rect(x0 + 4.0, y0 + 64.5, x0 + 73.0, y0 + 70.5), colorspace=pymupdf.csGRAY)
+            self.assertLess(int(np.min(np.frombuffer(pix_digits.samples, dtype=np.uint8))), 80)
+
+    def test_hairline_fixer_skips_strokes_inside_barcodes(self):
+        import hairline_fixer
+
+        src = self.root / 'bar_plus_hairline.pdf'
+        out = self.root / 'bar_plus_hairline_out.pdf'
+        # Vector 1D barcode with thin 0.15 w stroked bars (re B), plus an outer 0.12 w frame outside barcode
+        cmds = [b'q 0 0 0 1 k 0 0 0 1 K 0.15 w']
+        x0, y0 = 80.0, 120.0
+        for i in range(95):
+            if (i * 7 + 3) % 11 < 5:
+                x = x0 + i * 0.95
+                cmds.append(f'{x:.2f} {y0:.2f} 0.85 60.0 re B'.encode('ascii'))
+        cmds.append(b'Q')
+        # Outer frame hairline far outside barcode
+        cmds.append(b'q 0 0 0 1 K 0.12 w 10 10 280 280 re S Q')
+        with pikepdf.new() as pdf:
+            pg = pdf.add_blank_page(page_size=(300, 300))
+            pg.Contents = pdf.make_stream(b' '.join(cmds))
+            pdf.save(src)
+
+        res = hairline_fixer.fix_hairlines(src, out, hairline_threshold=0.25, target_width=0.30)
+        self.assertTrue(res['success'])
+        self.assertEqual(res['lines_fixed'], 1)
+        with pikepdf.open(out) as pdf:
+            w_vals = [float(ops[0]) for ops, op in pikepdf.parse_content_stream(pdf.pages[0]) if str(op) == 'w']
+        self.assertIn(0.15, w_vals)
+        self.assertIn(0.3, w_vals)
+
 
 if __name__ == '__main__':
     unittest.main()

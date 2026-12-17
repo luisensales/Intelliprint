@@ -115,18 +115,50 @@ def _analyze_cmyk_region(
     y_pct = round(y_mean, 1)
     k_pct = round(k_mean, 1)
 
-    # Comprobar si el fondo es blanco limpio (zona de silencio)
-    # Medir bordes perimetrales (10% exterior)
-    margin_x = max(1, int(w * 0.1))
-    margin_y = max(1, int(h * 0.1))
-    edge_pixels_ink = np.concatenate([
-        total_ink[:margin_y, :].flatten(),
-        total_ink[-margin_y:, :].flatten(),
-        total_ink[:, :margin_x].flatten(),
-        total_ink[:, -margin_x:].flatten(),
-    ])
-    avg_edge_ink_pct = float(np.mean(edge_pixels_ink)) / (255.0 * 4.0) * 100.0
-    has_quiet_zone = avg_edge_ink_pct < 12.0  # Menos del 12% de tinta en bordes
+    # Comprobar si el fondo perimetral EXTERIOR al código está limpio (zona de silencio)
+    pad_q = 2.0 * PT_PER_MM
+    outer_rect = pymupdf.Rect(
+        max(page.rect.x0, rect_pt.x0 - pad_q),
+        max(page.rect.y0, rect_pt.y0 - pad_q),
+        min(page.rect.x1, rect_pt.x1 + pad_q),
+        min(page.rect.y1, rect_pt.y1 + pad_q),
+    )
+    avg_edge_ink_pct = 0.0
+    try:
+        pix_out = page.get_pixmap(colorspace=pymupdf.csCMYK, clip=outer_rect, matrix=mat)
+        ow, oh, on = pix_out.width, pix_out.height, pix_out.n
+        if ow > 0 and oh > 0 and on >= 4:
+            oraw = np.frombuffer(pix_out.samples, dtype=np.uint8).reshape((oh, ow, on))
+            ototal = (
+                oraw[:, :, 0].astype(float)
+                + oraw[:, :, 1].astype(float)
+                + oraw[:, :, 2].astype(float)
+                + oraw[:, :, 3].astype(float)
+            )
+            ix0 = max(0, min(ow, int(round((rect_pt.x0 - outer_rect.x0) * zoom))))
+            iy0 = max(0, min(oh, int(round((rect_pt.y0 - outer_rect.y0) * zoom))))
+            ix1 = max(ix0, min(ow, int(round((rect_pt.x1 - outer_rect.x0) * zoom))))
+            iy1 = max(iy0, min(oh, int(round((rect_pt.y1 - outer_rect.y0) * zoom))))
+
+            # Muestrear únicamente las bandas exteriores (arriba, izquierda superior, derecha)
+            # excluyendo las barras interiores y el rincón inferior izquierdo donde suele ir el dígito guía.
+            strips = []
+            if iy0 > 0:
+                strips.append(ototal[:iy0, :].flatten())
+            if ix0 > 0:
+                upper_h = max(1, int((iy1 - iy0) * 0.72) + iy0)
+                strips.append(ototal[iy0:upper_h, :ix0].flatten())
+            if ow - ix1 > 0:
+                strips.append(ototal[iy0:iy1, ix1:].flatten())
+
+            if strips:
+                ring_ink = np.concatenate(strips)
+                # Mediana + percentil 60 evita falsos positivos por algún trazo puntual y detecta fondos con tinta
+                avg_edge_ink_pct = float(np.percentile(ring_ink, 60)) / (255.0 * 4.0) * 100.0
+    except Exception:
+        avg_edge_ink_pct = 0.0
+
+    has_quiet_zone = avg_edge_ink_pct < 12.0  # Menos del 12% de tinta en el perímetro exterior
 
     # Diagnóstico de color
     is_pure_k = (c_pct <= 4.0 and m_pct <= 4.0 and y_pct <= 4.0 and k_pct >= 75.0)
@@ -468,6 +500,32 @@ def inspect_barcodes_in_pdf(pdf_path: str | Path) -> Dict[str, Any]:
     }
 
 
+def detect_protected_barcode_regions(pdf_path: str | Path) -> Dict[int, List[Tuple[float, float, float, float]]]:
+    """Return {page_index: [(x0, y0, x1, y1), ...]} in visual page points covering every barcode/QR and its digits."""
+    pdf_path = Path(pdf_path)
+    regions: Dict[int, List[Tuple[float, float, float, float]]] = {}
+    if not pdf_path.exists():
+        return regions
+
+    pad_side = 3.5 * PT_PER_MM
+    pad_bottom = 4.5 * PT_PER_MM
+    pad_top = 2.0 * PT_PER_MM
+    with pymupdf.open(str(pdf_path)) as doc:
+        for page_idx, page in enumerate(doc):
+            page_boxes: List[Tuple[float, float, float, float]] = []
+            for item in _detect_qrcodes_in_page(page) + _detect_1d_barcodes_in_page(page):
+                r = pymupdf.Rect(item["rect_pt"])
+                page_boxes.append((
+                    max(0.0, r.x0 - pad_side),
+                    max(0.0, r.y0 - pad_top),
+                    min(float(page.rect.x1), r.x1 + pad_side),
+                    min(float(page.rect.y1), r.y1 + pad_bottom),
+                ))
+            if page_boxes:
+                regions[page_idx] = page_boxes
+    return regions
+
+
 _GENERIC_BARCODE_PAYLOADS = frozenset({
     "",
     "Patrón de barras 1D verificado",
@@ -618,34 +676,71 @@ def fix_barcodes_in_pdf(
 
         for item in page_findings:
             rect_pt = pymupdf.Rect(item["rect_pt"])
+            color_info = item.get("color_analysis") or {}
+            # Solo pintar la reserva blanca si el fondo perimetral realmente contiene tinta;
+            # si ya es blanco limpio, pintar q_rect cortaría o borraría los dígitos inferiores/laterales.
+            needs_quiet_zone = bool(add_quiet_zone and not color_info.get("has_quiet_zone", True))
+
+            page_words = page.get_text("words")
+            digit_words = []
+            for w_item in page_words:
+                w_txt = w_item[4].strip()
+                w_rect = pymupdf.Rect(w_item[:4])
+                if re.fullmatch(r"[\d\s\-<>]+", w_txt):
+                    digit_words.append((w_rect, w_txt))
+
+            # Evitar partir horizontalmente los dígitos situados entre/bajo las barras de guarda
+            fix_rect = pymupdf.Rect(rect_pt)
+            if item.get("type") != "QR Code":
+                for w_rect, _w_txt in digit_words:
+                    if (
+                        w_rect.x1 > fix_rect.x0 - 2.0
+                        and w_rect.x0 < fix_rect.x1 + 2.0
+                        and w_rect.y0 >= fix_rect.y0 + 0.55 * fix_rect.height
+                        and w_rect.y0 <= fix_rect.y1 + 1.5
+                        and w_rect.y1 > fix_rect.y1
+                        and (w_rect.y1 - fix_rect.y1) <= 6.0
+                    ):
+                        fix_rect.y1 = min(page_vis_rect.y1, w_rect.y1 + 0.5)
 
             # Capture the untouched code before painting its quiet zone (in visual orientation).
-            capture_dpi = bounded_render_dpi(rect_pt, 300)
-            capture = page.get_pixmap(clip=rect_pt, matrix=pymupdf.Matrix(capture_dpi / 72, capture_dpi / 72),
+            capture_dpi = bounded_render_dpi(fix_rect, 300)
+            capture = page.get_pixmap(clip=fix_rect, matrix=pymupdf.Matrix(capture_dpi / 72, capture_dpi / 72),
                                       colorspace=pymupdf.csGRAY if force_pure_k else pymupdf.csRGB)
             captured_samples = bytes(capture.samples)
             captured_width, captured_height = capture.width, capture.height
 
             preserved_digit_words = []
-            if add_quiet_zone:
+            q_captured_gray = None
+            q_rect = None
+            if needs_quiet_zone:
                 pad_pt = quiet_zone_margin_mm * PT_PER_MM
                 q_rect = pymupdf.Rect(
-                    max(0, rect_pt.x0 - pad_pt),
-                    max(0, rect_pt.y0 - pad_pt),
-                    min(page_vis_rect.x1, rect_pt.x1 + pad_pt),
-                    min(page_vis_rect.y1, rect_pt.y1 + pad_pt),
+                    max(0, fix_rect.x0 - pad_pt),
+                    max(0, fix_rect.y0 - pad_pt),
+                    min(page_vis_rect.x1, fix_rect.x1 + pad_pt),
+                    min(page_vis_rect.y1, fix_rect.y1 + pad_pt),
                 )
-                for w_item in page.get_text("words"):
-                    w_txt = w_item[4].strip()
-                    w_rect = pymupdf.Rect(w_item[:4])
-                    if w_rect.intersects(q_rect) and not w_rect.intersects(rect_pt) and re.fullmatch(r"[\d\s\-<>]+", w_txt):
+                for w_rect, w_txt in digit_words:
+                    # Preservar dígitos que caigan fuera de fix_rect aunque rocen su borde
+                    if w_rect.intersects(q_rect) and not fix_rect.contains(w_rect):
                         preserved_digit_words.append((w_rect, w_txt))
 
-            draw_rect = _vis_rect_to_shape_rect(cb, orig_rot, rect_pt)
+                # Si no hay texto real (dígitos en curvas/trazados) guardar captura previa en grises de q_rect
+                if not preserved_digit_words and item.get("type") != "QR Code":
+                    q_dpi = bounded_render_dpi(q_rect, 300)
+                    q_pix = page.get_pixmap(clip=q_rect, matrix=pymupdf.Matrix(q_dpi / 72, q_dpi / 72),
+                                            colorspace=pymupdf.csGRAY)
+                    q_captured_gray = (
+                        np.frombuffer(bytes(q_pix.samples), dtype=np.uint8).reshape((q_pix.height, q_pix.width)).copy(),
+                        q_dpi / 72.0,
+                    )
+
+            draw_rect = _vis_rect_to_shape_rect(cb, orig_rot, fix_rect)
             if orig_rot:
                 page.set_rotation(0)
             try:
-                if add_quiet_zone:
+                if needs_quiet_zone and q_rect is not None:
                     draw_q_rect = _vis_rect_to_shape_rect(cb, orig_rot, q_rect)
                     shape = page.new_shape()
                     shape.draw_rect(draw_q_rect)
@@ -653,18 +748,37 @@ def fix_barcodes_in_pdf(
                     shape.finish(fill=(1,), color=None)
                     shape.commit()
 
-                    for w_rect, w_txt in preserved_digit_words:
-                        fsize = max(5.0, min(14.0, w_rect.height * 0.85))
-                        vis_pt = pymupdf.Point(w_rect.x0, w_rect.y1 - max(0.5, w_rect.height * 0.15))
-                        draw_pt = _vis_point_to_shape_point(cb, orig_rot, vis_pt.x, vis_pt.y)
-                        page.insert_text(
-                            draw_pt,
-                            w_txt,
-                            fontsize=fsize,
-                            fontname="helv",
-                            color=(0,),
-                            rotate=orig_rot,
-                        )
+                    # Si los dígitos estaban en curvas (sin texto extraíble), conservar los glifos oscuros
+                    # de la franja inferior / lateral izquierda en 100% K puro sobre la reserva blanca.
+                    if q_captured_gray is not None:
+                        q_arr, q_zoom = q_captured_gray
+                        qh, qw = q_arr.shape
+                        ring_edge = max(2, int(round(1.0 * PT_PER_MM * q_zoom)))
+                        bg_samples = np.concatenate([
+                            q_arr[:ring_edge, :].flatten(),
+                            q_arr[:, -ring_edge:].flatten(),
+                        ])
+                        bg_med = float(np.median(bg_samples)) if bg_samples.size else 200.0
+                        dark_thresh = max(45, min(125, int(bg_med - 50.0)))
+
+                        fx0 = max(0, min(qw, int(round((fix_rect.x0 - q_rect.x0) * q_zoom))))
+                        fy1 = max(0, min(qh, int(round((fix_rect.y1 - q_rect.y0) * q_zoom))))
+                        # Franja inferior de dígitos y zona del dígito guía izquierdo
+                        band_y0 = max(0, fy1 - int(round(4.0 * PT_PER_MM * q_zoom)))
+                        keep_mask = np.zeros((qh, qw), dtype=bool)
+                        dark_mask = q_arr < dark_thresh
+                        keep_mask[band_y0:, :] = dark_mask[band_y0:, :]
+                        if fx0 > 0:
+                            keep_mask[band_y0:, :fx0] = dark_mask[band_y0:, :fx0]
+                        if np.any(keep_mask):
+                            qcmyk = np.zeros((qh, qw, 4), dtype=np.uint8)
+                            qcmyk[keep_mask, 3] = 255
+                            q_pil = Image.fromarray(qcmyk, mode="CMYK")
+                            if orig_rot:
+                                q_pil = q_pil.rotate(orig_rot, expand=True)
+                            q_buf = io.BytesIO()
+                            q_pil.save(q_buf, format="TIFF")
+                            page.insert_image(draw_q_rect, stream=q_buf.getvalue(), keep_proportion=False)
 
                 # 2. Renderizado de alta resolución de la silueta de barras a 100% K puro
                 if force_pure_k:
@@ -672,7 +786,9 @@ def fix_barcodes_in_pdf(
                     if w > 0 and h > 0:
                         raw_gray = np.frombuffer(captured_samples, dtype=np.uint8).reshape((h, w))
                         # Umbral Otsu para separar nítidamente barras oscuras de fondo claro
-                        _, thresh_bars = cv2.threshold(raw_gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+                        otsu_t, thresh_bars = cv2.threshold(raw_gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+                        if float(np.percentile(raw_gray, 90)) >= 230.0 and otsu_t < 150.0:
+                            _, thresh_bars = cv2.threshold(raw_gray, 150, 255, cv2.THRESH_BINARY_INV)
 
                         # Construir imagen CMYK donde:
                         # Fondo (thresh_bars == 0): C=0, M=0, Y=0, K=0 (blanco)
@@ -692,7 +808,7 @@ def fix_barcodes_in_pdf(
                         codes_fixed_count += 1
                         page_fixed_pure_k = True
 
-                elif add_quiet_zone:
+                elif needs_quiet_zone:
                     original = Image.frombytes("RGB", (captured_width, captured_height), captured_samples)
                     if orig_rot:
                         original = original.rotate(orig_rot, expand=True)
@@ -700,6 +816,20 @@ def fix_barcodes_in_pdf(
                     original.save(buffer, format="PNG")
                     page.insert_image(draw_rect, stream=buffer.getvalue(), keep_proportion=False)
                     codes_fixed_count += 1
+
+                if needs_quiet_zone and preserved_digit_words:
+                    for w_rect, w_txt in preserved_digit_words:
+                        fsize = max(5.0, min(14.0, w_rect.height * 0.85))
+                        vis_pt = pymupdf.Point(w_rect.x0, w_rect.y1 - max(0.5, w_rect.height * 0.15))
+                        draw_pt = _vis_point_to_shape_point(cb, orig_rot, vis_pt.x, vis_pt.y)
+                        page.insert_text(
+                            draw_pt,
+                            w_txt,
+                            fontsize=fsize,
+                            fontname="helv",
+                            color=(0,),
+                            rotate=orig_rot,
+                        )
             finally:
                 if orig_rot:
                     page.set_rotation(orig_rot)

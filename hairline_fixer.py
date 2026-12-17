@@ -25,11 +25,73 @@ HAIRLINE_THRESHOLD = 0.25  # Grosor en pt por debajo del cual se considera hairl
 SAFE_LINE_WIDTH = 0.30     # Grosor seguro mínimo en pt
 
 
+def _page_visual_mapper(page: pikepdf.Page):
+    """Build mappers from PDF user-space points (scaled by UserUnit) to visual page points."""
+    unit = float(page.obj.get("/UserUnit", 1.0) or 1.0)
+    box = page.get("/CropBox") or page.get("/MediaBox") or [0, 0, 595, 842]
+    cx0, cy0, cx1, cy1 = (float(v) * unit for v in box)
+    rot = int(page.get("/Rotate", 0) or 0) % 360
+
+    def map_pt(x: float, y: float) -> tuple[float, float]:
+        if rot == 0:
+            return (x - cx0, cy1 - y)
+        if rot == 90:
+            return (y - cy0, x - cx0)
+        if rot == 180:
+            return (cx1 - x, y - cy0)
+        return (cy1 - y, cx1 - x)
+
+    def map_bbox(bbox: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+        vx1, vy1 = map_pt(bbox[0], bbox[1])
+        vx2, vy2 = map_pt(bbox[2], bbox[3])
+        return (min(vx1, vx2), min(vy1, vy2), max(vx1, vx2), max(vy1, vy2))
+
+    return map_pt, map_bbox
+
+
+def _stroke_inside_barcode_region(
+    op: str,
+    state: dict,
+    map_pt,
+    map_bbox,
+    protected_boxes: list[tuple[float, float, float, float]],
+) -> bool:
+    """Return True when the current stroke or stroked text belongs to a protected barcode/QR region."""
+    if not protected_boxes:
+        return False
+    from pdf_graphics import TEXT_SHOW, concat_matrix
+
+    if op in TEXT_SHOW:
+        tmat = concat_matrix(state["ctm"], state["text_linear"])
+        vx, vy = map_pt(tmat[4], tmat[5])
+        vx0 = vx1 = vx
+        vy0 = vy1 = vy
+    else:
+        raw_bbox = state.get("last_path_bbox")
+        if raw_bbox is None:
+            return False
+        vx0, vy0, vx1, vy1 = map_bbox(raw_bbox)
+
+    sw = vx1 - vx0
+    sh = vy1 - vy0
+    for bx0, by0, bx1, by1 in protected_boxes:
+        if vx1 < bx0 - 1.0 or vx0 > bx1 + 1.0 or vy1 < by0 - 1.0 or vy0 > by1 + 1.0:
+            continue
+        bw = bx1 - bx0
+        bh = by1 - by0
+        if (vx0 >= bx0 - 1.0 and vy0 >= by0 - 1.0 and vx1 <= bx1 + 1.0 and vy1 <= by1 + 1.0) or (
+            sw <= bw * 1.25 and sh <= bh * 1.25
+        ):
+            return True
+    return False
+
+
 def fix_hairlines(
     pdf_path: Union[str, Path],
     output_path: Union[str, Path],
     hairline_threshold: float = HAIRLINE_THRESHOLD,
     target_width: float = SAFE_LINE_WIDTH,
+    skip_barcodes: bool = True,
 ) -> dict:
     """
     Recorre todas las páginas del PDF (incluidos Form XObjects y matrices CTM / UserUnit)
@@ -58,15 +120,27 @@ def fix_hairlines(
     pages_modified = 0
     lines_fixed = 0
 
+    barcode_regions: dict[int, list[tuple[float, float, float, float]]] = {}
+    if skip_barcodes:
+        try:
+            from barcode_engine import detect_protected_barcode_regions
+            barcode_regions = detect_protected_barcode_regions(pdf_path)
+        except Exception as exc:
+            logger.debug("[hairline_fixer] Aviso detectando regiones de código de barras: %s", exc)
+
     try:
         with atomic_output(output_path) as temporary:
             with pikepdf.open(str(pdf_path)) as pdf:
                 for page_num, page in enumerate(pdf.pages):
                     page_fixed = [0]
+                    protected_boxes = barcode_regions.get(page_num, [])
+                    map_pt, map_bbox = _page_visual_mapper(page)
 
                     def fix_op(operands, op, state, _resources):
                         _, stroke = painting_components(op, operands, state)
                         if not stroke:
+                            return [], []
+                        if protected_boxes and _stroke_inside_barcode_region(op, state, map_pt, map_bbox, protected_boxes):
                             return [], []
                         scale = float(state.get("ctm_scale", 1.0) or 0.0)
                         raw_w = float(state.get("line_width", 1.0) or 0.0)
