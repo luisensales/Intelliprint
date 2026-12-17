@@ -1445,4 +1445,6 @@ test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-e
   assert.ok(html.includes('id="compMagnifierToggleBtn"'));
   assert.ok(html.includes('id="compMagnifierBefore"'));
   assert.ok(html.includes('id="compMagnifierAfter"'));
+  assert.ok(html.includes('<option value="fit" selected>Encajado</option>'));
+  assert.ok(html.includes('function applyStageZoom('));
 });

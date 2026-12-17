@@ -1038,9 +1038,10 @@
                   </button>
                   <select data-id="sepMagnifierZoom" onchange="setSepMagnifierZoom(this.value)"
                     class="bg-white border border-slate-200 rounded-md px-1.5 py-1 text-[11px] font-bold text-slate-800 outline-none cursor-pointer"
-                    title="Nivel de aumento de la lupa">
+                    title="Zoom de la vista o aumento de la lupa">
+                    <option value="fit" selected>Encajado</option>
                     <option value="2">2x</option>
-                    <option value="3" selected>3x</option>
+                    <option value="3">3x</option>
                     <option value="4">4x</option>
                   </select>
                 </div>
@@ -1391,9 +1392,10 @@
                   </button>
                   <select data-id="compMagnifierZoom" onchange="setCompMagnifierZoom(this.value)"
                     class="bg-white border border-slate-200 rounded-md px-1.5 py-1 text-[11px] font-bold text-slate-800 outline-none cursor-pointer"
-                    title="Nivel de aumento de la lupa">
+                    title="Zoom de la vista o aumento de la lupa">
+                    <option value="fit" selected>Encajado</option>
                     <option value="2">2x</option>
-                    <option value="3" selected>3x</option>
+                    <option value="3">3x</option>
                     <option value="4">4x</option>
                   </select>
                 </div>
@@ -1481,8 +1483,8 @@
                   <div class="px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between text-[11px] font-bold text-slate-200">
                     <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-blue-500"></span> Versión A · Original (Antes)</span>
                   </div>
-                  <div id="compBeforeStage" class="relative flex-1 flex items-center justify-center p-2 min-h-[380px] overflow-hidden">
-                    <img id="compImgBefore" src="" alt="PDF Original (Antes)" class="block max-h-[680px] max-w-full object-contain select-none">
+                  <div id="compBeforeStage" class="relative flex-1 flex items-center justify-center p-2 min-h-[380px] max-h-[680px] overflow-hidden">
+                    <img id="compImgBefore" src="" alt="PDF Original (Antes)" class="block max-h-[660px] max-w-full object-contain select-none">
                     <div id="compMagnifierBefore" class="hidden pointer-events-none absolute w-44 h-44 rounded-full border-2 border-blue-400 ring-2 ring-slate-950/60 z-30 bg-no-repeat" style="box-shadow: 0 12px 28px rgba(0,0,0,0.65), inset 0 0 0 1px rgba(255,255,255,0.45);"></div>
                   </div>
                 </div>
@@ -1492,8 +1494,8 @@
                   <div class="px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between text-[11px] font-bold text-emerald-300">
                     <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-500"></span> Versión B · Actual (Después)</span>
                   </div>
-                  <div id="compAfterStage" class="relative flex-1 flex items-center justify-center p-2 min-h-[380px] overflow-hidden">
-                    <img id="compImgAfter" src="" alt="PDF Corregido (Después)" class="block max-h-[680px] max-w-full object-contain select-none">
+                  <div id="compAfterStage" class="relative flex-1 flex items-center justify-center p-2 min-h-[380px] max-h-[680px] overflow-hidden">
+                    <img id="compImgAfter" src="" alt="PDF Corregido (Después)" class="block max-h-[660px] max-w-full object-contain select-none">
                     <div id="compMagnifierAfter" class="hidden pointer-events-none absolute w-44 h-44 rounded-full border-2 border-emerald-400 ring-2 ring-slate-950/60 z-30 bg-no-repeat" style="box-shadow: 0 12px 28px rgba(0,0,0,0.65), inset 0 0 0 1px rgba(255,255,255,0.45);"></div>
                   </div>
                 </div>
@@ -7787,8 +7789,10 @@
 
     let sepMagnifierEnabled = false;
     let sepMagnifierZoom = 3;
+    let sepViewZoomMode = 'fit';
     let compMagnifierEnabled = false;
     let compMagnifierZoom = 3;
+    let compViewZoomMode = 'fit';
 
     function getRenderedImageBox(img) {
       if (!img || !img.naturalWidth || !img.naturalHeight) return null;
@@ -7815,6 +7819,44 @@
       };
     }
 
+    function applyStageZoom(stage, img, zoomMode, fitClasses) {
+      if (!stage || !img) return;
+      if (zoomMode === 'fit') {
+        stage.classList.remove('overflow-auto', 'block');
+        stage.classList.add('flex', 'items-center', 'justify-center', 'overflow-hidden');
+        img.style.width = '';
+        img.style.height = '';
+        img.style.maxWidth = '';
+        img.style.maxHeight = '';
+        img.style.margin = '';
+        fitClasses.forEach(cls => img.classList.add(cls));
+        stage.scrollTop = 0;
+        stage.scrollLeft = 0;
+        return;
+      }
+      const zoom = parseFloat(zoomMode);
+      if (isNaN(zoom) || zoom <= 1) return;
+      const natW = img.naturalWidth || 0;
+      const natH = img.naturalHeight || 0;
+      const stageW = Math.max(200, (stage.clientWidth || 500) - 16);
+      const stageH = Math.max(200, (stage.clientHeight || 500) - 16);
+      let baseW = stageW;
+      let baseH = stageH;
+      if (natW > 0 && natH > 0) {
+        const scale = Math.min(stageW / natW, stageH / natH);
+        baseW = natW * scale;
+        baseH = natH * scale;
+      }
+      stage.classList.remove('flex', 'items-center', 'justify-center', 'overflow-hidden');
+      stage.classList.add('block', 'overflow-auto');
+      fitClasses.forEach(cls => img.classList.remove(cls));
+      img.style.maxWidth = 'none';
+      img.style.maxHeight = 'none';
+      img.style.width = `${Math.round(baseW * zoom)}px`;
+      img.style.height = `${Math.round(baseH * zoom)}px`;
+      img.style.margin = '0 auto';
+    }
+
     function updateLensAtNormalizedPos(img, stage, lens, rx, ry, zoom) {
       if (!img || !stage || !lens || !img.src || img.classList.contains('hidden')) {
         if (lens) lens.classList.add('hidden');
@@ -7830,8 +7872,8 @@
       const clampedY = Math.max(0, Math.min(1, ry));
       const lensSize = lens.offsetWidth || 176;
       const half = lensSize / 2;
-      const centerX = box.left - stageRect.left + clampedX * box.width;
-      const centerY = box.top - stageRect.top + clampedY * box.height;
+      const centerX = box.left - stageRect.left + (stage.scrollLeft || 0) + clampedX * box.width;
+      const centerY = box.top - stageRect.top + (stage.scrollTop || 0) + clampedY * box.height;
 
       lens.style.left = `${centerX - half}px`;
       lens.style.top = `${centerY - half}px`;
@@ -7865,8 +7907,15 @@
     }
 
     function setSepMagnifierZoom(val) {
+      sepViewZoomMode = val === 'fit' ? 'fit' : val;
       const parsed = parseFloat(val);
       if (!isNaN(parsed) && parsed >= 1.5) sepMagnifierZoom = parsed;
+      else sepMagnifierZoom = 3;
+      const stage = document.getElementById('sepPreviewContainer');
+      const img = document.getElementById('sepPreviewImg');
+      const lens = document.getElementById('sepMagnifierLens');
+      if (lens) lens.classList.add('hidden');
+      applyStageZoom(stage, img, sepViewZoomMode, ['w-full', 'h-full']);
     }
 
     function toggleCompMagnifier(forceState) {
@@ -7880,8 +7929,13 @@
     }
 
     function setCompMagnifierZoom(val) {
+      compViewZoomMode = val === 'fit' ? 'fit' : val;
       const parsed = parseFloat(val);
       if (!isNaN(parsed) && parsed >= 1.5) compMagnifierZoom = parsed;
+      else compMagnifierZoom = 3;
+      hideCompMagnifierLenses();
+      applyStageZoom(document.getElementById('compBeforeStage'), document.getElementById('compImgBefore'), compViewZoomMode, ['max-h-[660px]', 'max-w-full']);
+      applyStageZoom(document.getElementById('compAfterStage'), document.getElementById('compImgAfter'), compViewZoomMode, ['max-h-[660px]', 'max-w-full']);
     }
 
     function hideCompMagnifierLenses() {
@@ -7897,6 +7951,11 @@
       const sepLens = document.getElementById('sepMagnifierLens');
       if (sepStage && sepImg && sepLens && !sepStage.dataset.magnifierBound) {
         sepStage.dataset.magnifierBound = '1';
+        sepImg.addEventListener('load', () => {
+          if (sepViewZoomMode !== 'fit') {
+            applyStageZoom(sepStage, sepImg, sepViewZoomMode, ['w-full', 'h-full']);
+          }
+        });
         sepStage.addEventListener('mousemove', (e) => {
           if (!sepMagnifierEnabled) return;
           const box = getRenderedImageBox(sepImg);
@@ -7918,6 +7977,15 @@
       const lensB = document.getElementById('compMagnifierBefore');
       const lensA = document.getElementById('compMagnifierAfter');
 
+      let syncingScroll = false;
+      const syncScroll = (src, dst) => {
+        if (syncingScroll || !src || !dst) return;
+        syncingScroll = true;
+        dst.scrollTop = src.scrollTop;
+        dst.scrollLeft = src.scrollLeft;
+        requestAnimationFrame(() => { syncingScroll = false; });
+      };
+
       const handleCompMove = (sourceImg, e) => {
         if (!compMagnifierEnabled) return;
         const box = getRenderedImageBox(sourceImg);
@@ -7933,11 +8001,19 @@
 
       if (stageB && imgB && !stageB.dataset.magnifierBound) {
         stageB.dataset.magnifierBound = '1';
+        imgB.addEventListener('load', () => {
+          if (compViewZoomMode !== 'fit') applyStageZoom(stageB, imgB, compViewZoomMode, ['max-h-[660px]', 'max-w-full']);
+        });
+        stageB.addEventListener('scroll', () => syncScroll(stageB, stageA));
         stageB.addEventListener('mousemove', (e) => handleCompMove(imgB, e));
         stageB.addEventListener('mouseleave', hideCompMagnifierLenses);
       }
       if (stageA && imgA && !stageA.dataset.magnifierBound) {
         stageA.dataset.magnifierBound = '1';
+        imgA.addEventListener('load', () => {
+          if (compViewZoomMode !== 'fit') applyStageZoom(stageA, imgA, compViewZoomMode, ['max-h-[660px]', 'max-w-full']);
+        });
+        stageA.addEventListener('scroll', () => syncScroll(stageA, stageB));
         stageA.addEventListener('mousemove', (e) => handleCompMove(imgA, e));
         stageA.addEventListener('mouseleave', hideCompMagnifierLenses);
       }
