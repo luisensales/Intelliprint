@@ -548,9 +548,9 @@ Abre **Tinteros CIP3** para calcular coberturas por franjas y preparar archivos 
 | --- | --- |
 | Número de zonas o llaves | 32 inicial, 24 o 16. Escoge el número que corresponda a la configuración real de la prensa y al flujo de importación. |
 | Tirada en pliegos | Inicial 1000; el control ofrece 100 a 1 000 000, paso 500. Influye en la estimación de consumo. |
-| Tipo de papel o soporte | Estucado comercial, Offset no estucado, Cartoncillo packaging o Papel prensa. Selecciona el modelo que se aproxime al trabajo. |
-| Calcular Zonas | Recalcula el gráfico, la tabla y los archivos con la configuración actual. |
-| Filtro de canal | Todos CMYK, Cian, Magenta, Amarillo o Negro. Cambia la representación de barras, no la configuración física de la máquina. |
+| Tipo de papel o soporte | Estucado comercial, Offset no estucado, Cartoncillo packaging o Papel prensa. Al cambiar el papel, las zonas o la tirada se recalcula automáticamente el consumo y el gramaje aplicado. |
+| Calcular Zonas | Fuerza el recálculo inmediato del gráfico, la tabla y los archivos con la configuración actual. |
+| Filtro de canal | Muestra solo las planchas CMYK activas con tinta real en el trabajo más las tintas planas/Pantone detectadas, ocultando los canales CMY vacíos. |
 
 Los coeficientes visibles junto a los soportes —1,20; 0,95; 1,30 y 0,85 g/m²— se utilizan como referencias del modelo de consumo de tinta. No representan el gramaje del papel que hay que comprar. Los resultados en gramos y kilogramos son estimaciones basadas en cobertura, superficie y tirada; deben ajustarse con experiencia de máquina, tinta, maculatura y condiciones reales.
 
@@ -622,7 +622,7 @@ El servicio incluido parte de un perfil y una cadena predeterminados. La interfa
 
 ### Ficha del maquinista y trazabilidad QR
 
-**Ficha Maquinista** abre una vista de producción asociada al identificador del trabajo. Permite consultar el estado técnico y de autorización, archivo, ICC declarado, tintas, datos de sangrado, TAC disponible y enlaces de informes. Los elementos que no se hayan medido no deben tratarse como comprobaciones favorables.
+**Ficha Maquinista** abre una vista de producción asociada al identificador del trabajo. Permite consultar el estado técnico y de autorización, archivo, ICC declarado, **cuerpos/tintas reales activos** (detectando planchas CMYK con tinta efectiva más tintas planas Pantone, excluyendo marcas de registro `/All`), datos de sangrado, TAC disponible y enlaces de informes. Los elementos que no se hayan medido no deben tratarse como comprobaciones favorables.
 
 Los generadores de pliegos pueden incorporar un QR que conduce a esa ficha. Escanéalo con una cámara o lector con acceso al servidor. El QR identifica una dirección de consulta: no contiene dentro todo el PDF ni todo el historial del trabajo y no es una autorización independiente para imprimir.
 
@@ -649,6 +649,7 @@ Desde el bloque **3. Validación y Entrega**, el botón **VºBº Cliente** gener
 
 - **Revisión fiel de la versión corregida:** El portal muestra en pantalla la **versión acumulada más reciente corregida** del PDF junto con su conteo real de páginas y botón de descarga directa para revisión final.
 - **Decisión documentada:** El cliente introduce su nombre/empresa, su correo electrónico opcional (para justificante) y observaciones de tirada. Puede pulsar **Dar Visto Bueno (OK para Imprimir)** para aprobar la entrada en máquina o **Solicitar Cambios / Rechazar** registrando qué debe modificarse antes de producir.
+- **Avisos en tiempo real y seguimiento de observaciones:** Mientras un enlace está pendiente, la aplicación comprueba automáticamente la respuesta del cliente, muestra un aviso emergente y despliega un banner destacado sobre el informe con su decisión y el texto completo de sus observaciones. También puedes consultar respuestas recientes desde la **campana de avisos** en la cabecera o mediante la etiqueta **VºBº** en el listado de **Trabajos**, y generar un **Nuevo enlace** desde el modal de **VºBº Cliente** tras aplicar las correcciones solicitadas.
 
 ## 7 Modo didáctico para Formación Profesional
 
