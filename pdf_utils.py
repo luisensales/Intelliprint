@@ -129,3 +129,92 @@ def used_spot_names(pdf):
     for page in pdf.pages:
         scan(page, page.obj.get('/Resources', pikepdf.Dictionary()))
     return names - {'All', 'None', 'Cyan', 'Magenta', 'Yellow', 'Black'}
+
+
+def draw_standard_report_header(page, assets_dir=None):
+    """Dibuja la cabecera unificada de IntelliPrint en cualquier informe PDF (A4 vertical u horizontal)."""
+    import pymupdf
+
+    if assets_dir is None:
+        assets_dir = Path(__file__).resolve().parent / 'static' / 'assets'
+    else:
+        assets_dir = Path(assets_dir)
+
+    page_w = float(page.rect.width)
+    header_h = 70.0
+    navy = (31 / 255, 38 / 255, 44 / 255)
+    page.draw_rect(pymupdf.Rect(0, 0, page_w, header_h), fill=navy)
+
+    imago_path = assets_dir / 'Logo-intelliprint-imago.png'
+    if not imago_path.exists():
+        imago_path = assets_dir / 'Logo-intelliprint-imago.jpg'
+    full_logo_path = assets_dir / 'Logo-intelliprint.png'
+    if not full_logo_path.exists():
+        full_logo_path = assets_dir / 'Logo-intelliprint.jpg'
+
+    if imago_path.exists():
+        page.insert_image(pymupdf.Rect(26, 12, 74, 58), filename=str(imago_path), keep_proportion=True)
+        text_x = 82
+    elif full_logo_path.exists():
+        page.insert_image(pymupdf.Rect(26, 14, 146, 54), filename=str(full_logo_path), keep_proportion=True)
+        text_x = 154
+    else:
+        text_x = 35
+
+    page.insert_text(pymupdf.Point(text_x, 28), 'Intelli', fontsize=12.5, color=(1, 1, 1), fontname='helv')
+    w_intelli = pymupdf.get_text_length('Intelli', fontname='helv', fontsize=12.5)
+    page.insert_text(pymupdf.Point(text_x + w_intelli, 28), 'Print', fontsize=12.5, color=(0.0, 0.64, 1.0), fontname='hebo')
+    w_print = pymupdf.get_text_length('Print', fontname='hebo', fontsize=12.5)
+    page.insert_text(
+        pymupdf.Point(text_x + w_intelli + w_print + 6, 28),
+        'GUÍA DE ARTE FINAL',
+        fontsize=9.5,
+        color=(0.85, 0.90, 0.95),
+        fontname='helv',
+    )
+    page.insert_text(
+        pymupdf.Point(text_x, 41),
+        'Informe pedagógico para el diseñador y cliente',
+        fontsize=7.6,
+        color=(0.78, 0.85, 0.92),
+        fontname='helv',
+    )
+    page.insert_text(
+        pymupdf.Point(text_x, 52),
+        'Control de calidad y preflight de arte final para imprenta',
+        fontsize=7.2,
+        color=(0.65, 0.74, 0.84),
+        fontname='helv',
+    )
+
+    p_sales = assets_dir / 'logo-salesianos.png'
+    p_mendi = assets_dir / 'logo-mendizabala.png'
+    p_edu = assets_dir / 'logo-dept-educacion-1.png'
+
+    if p_sales.exists() and p_mendi.exists() and p_edu.exists():
+        cap_x1 = page_w - 28.0
+        cap_x0 = cap_x1 - 227.0
+        capsule = pymupdf.Rect(cap_x0, 12, cap_x1, 58)
+        page.draw_rect(capsule, fill=(1, 1, 1), radius=0.08)
+
+        x0 = cap_x0 + 6.0
+        slot_w = 68.0
+        r_sales = pymupdf.Rect(x0, 16, x0 + slot_w, 54)
+        page.insert_image(r_sales, filename=str(p_sales), keep_proportion=True)
+        div1_x = x0 + slot_w + 3.0
+        page.draw_line(pymupdf.Point(div1_x, 18), pymupdf.Point(div1_x, 52), color=(0.88, 0.88, 0.88), width=0.6)
+
+        x1 = div1_x + 4.0
+        r_mendi = pymupdf.Rect(x1, 16, x1 + slot_w, 54)
+        page.insert_image(r_mendi, filename=str(p_mendi), keep_proportion=True)
+        div2_x = x1 + slot_w + 3.0
+        page.draw_line(pymupdf.Point(div2_x, 18), pymupdf.Point(div2_x, 52), color=(0.88, 0.88, 0.88), width=0.6)
+
+        x2 = div2_x + 4.0
+        r_edu = pymupdf.Rect(x2, 16, cap_x1 - 6.0, 54)
+        page.insert_image(r_edu, filename=str(p_edu), keep_proportion=True)
+
+        page.insert_link({'kind': pymupdf.LINK_URI, 'from': r_sales, 'uri': 'https://salesianosurnieta.com/'})
+        page.insert_link({'kind': pymupdf.LINK_URI, 'from': r_mendi, 'uri': 'https://www.mendizabala.eus/'})
+        page.insert_link({'kind': pymupdf.LINK_URI, 'from': r_edu, 'uri': 'https://www.euskadi.eus/gobierno-vasco/departamento-educacion/'})
+    return header_h

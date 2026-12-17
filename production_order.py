@@ -516,14 +516,13 @@ def generate_job_ticket_pdf(
     c_amber = (0.85, 0.55, 0.10)
     c_white = (1.0, 1.0, 1.0)
 
-    # 1. ENCABEZADO
-    page.draw_rect(pymupdf.Rect(0, 0, 595.3, 75), color=None, fill=c_navy)
-    page.insert_text(pymupdf.Point(35, 32), "INTELLIPRINT · PREPRESS & WORKSHOP SUITE", fontsize=9, color=(0.4, 0.7, 1.0), fontname="helv")
-    page.insert_text(pymupdf.Point(35, 54), "ORDEN DE PRODUCCIÓN & HOJA DE RUTA DE TALLER", fontsize=15, color=c_white, fontname="hebo")
+    # 1. ENCABEZADO UNIFICADO
+    from pdf_utils import draw_standard_report_header
 
-    page.insert_text(pymupdf.Point(400, 32), f"JOB ID: {job_id}", fontsize=11, color=c_white, fontname="hebo")
+    draw_standard_report_header(page)
     date_str = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
-    page.insert_text(pymupdf.Point(400, 48), f"Fecha: {date_str}", fontsize=8.5, color=(0.7, 0.75, 0.85), fontname="helv")
+    page.insert_text(pymupdf.Point(35, 85), f"ORDEN DE PRODUCCIÓN · JOB ID: {job_id}", fontsize=8.5, color=c_navy, fontname="hebo")
+    page.insert_text(pymupdf.Point(400, 85), f"Fecha: {date_str}", fontsize=8.0, color=c_slate, fontname="helv")
 
     y = 95.0
 

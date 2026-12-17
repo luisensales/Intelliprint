@@ -1454,6 +1454,110 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertEqual(ck_data['inks_badge'], '2C (C+K)')
         self.assertIn('Cian (C) + Negro (K) (2 Cuerpos)', render_press_operator_html(ck_data))
 
+    def test_all_pdf_reports_share_the_exact_unified_header(self):
+        import cip3_engine
+        import client_report_generator
+        import didactic_engine
+        import gwg_validator
+        import production_order
+        import report_generator
+
+        expected_lines = (
+            'GUÍA DE ARTE FINAL',
+            'Informe pedagógico para el diseñador y cliente',
+            'Control de calidad y preflight de arte final para imprenta',
+        )
+        assets_dir = Path(__file__).resolve().parent.parent / 'static' / 'assets'
+
+        # 1. Client report
+        client_pdf = self.root / 'h_client.pdf'
+        client_report_generator.generate_client_educational_report_pdf(
+            {
+                'job_meta': {'job_id': 'hdr-1', 'filename': 'demo.pdf', 'sha256': 'a' * 64},
+                'job_summary': {'total_pages': 1, 'profile_name': 'Offset Comercial (CMYK)', 'required_color_family': 'CMYK'},
+                'triple_result': {'technical': {'status': 'PASS', 'label': 'APROBADO'}, 'release': {'status': 'PENDING'}},
+                'findings': [],
+            },
+            client_pdf,
+        )
+
+        # 2. Technical certificate
+        cert_pdf = self.root / 'h_cert.pdf'
+        report_generator.generate_preflight_certificate_pdf(
+            {
+                'job_meta': {'job_id': 'hdr-2', 'filename': 'demo.pdf', 'sha256': 'b' * 64},
+                'job_summary': {'total_pages': 1, 'profile_name': 'Offset Comercial (CMYK)'},
+                'triple_result': {'technical': {'status': 'PASS', 'label': 'APROBADO'}, 'release': {'status': 'PENDING'}},
+                'findings': [],
+            },
+            cert_pdf,
+        )
+
+        # 3. Didactic FP worksheet
+        fp_pdf = self.root / 'h_fp.pdf'
+        didactic_engine.generate_student_worksheet_pdf(
+            student_name='Alumno Demo',
+            school_name='Salesianos Urnieta',
+            scenario_info={'title': 'Práctica', 'module': 'Preimpresión', 'level': 'FP', 'pedagogical_objective': 'Control de calidad', 'tasks': ['Revisar PDF']},
+            quiz_results={'score': 9, 'total': 10, 'percentage': 90, 'level': 'Sobresaliente', 'feedback': []},
+            output_pdf_path=fp_pdf,
+            assets_dir=assets_dir,
+        )
+
+        # 4. GWG certificate
+        gwg_pdf = self.root / 'h_gwg.pdf'
+        gwg_rep = {
+            'standard': {'id': 'gwg_2015_sheetfed', 'name': 'GWG 2015 Sheetfed CMYK', 'iso_reference': 'ISO 15930-7'},
+            'overall_status': 'PASS',
+            'overall_verdict': 'CONFORME (CERTIFICADO GWG)',
+            'verdict_color': 'green',
+            'score_percent': 100,
+            'stats': {'passed': 1, 'warnings': 0, 'errors': 0, 'total': 1},
+            'evaluated_at': '2026-12-17T20:00:00Z',
+            'checks': [],
+        }
+        gwg_validator.generate_gwg_certificate_pdf({'job_meta': {'job_id': 'hdr-4', 'filename': 'demo.pdf', 'sha256': 'c' * 64}}, gwg_rep, gwg_pdf)
+
+        # 5. CIP3 ink preset sheet
+        cip3_pdf = self.root / 'h_cip3.pdf'
+        zones = [{'zone_index': i + 1, 'x_start_mm': i * 20, 'x_end_mm': (i + 1) * 20, 'c_pct': 10.0, 'm_pct': 10.0, 'y_pct': 10.0, 'k_pct': 20.0, 'c_opening': 12.0, 'm_opening': 12.0, 'y_opening': 12.0, 'k_opening': 24.0} for i in range(16)]
+        cip3_engine.generate_cip3_pdf_sheet(
+            {
+                'num_zones': 16,
+                'paper_type': 'coated',
+                'paper_film_weight_g_m2': 1.2,
+                'sheet_info': {'width_mm': 320, 'height_mm': 450, 'zone_width_mm': 20.0},
+                'coverage_summary': {'c': 10.0, 'm': 10.0, 'y': 10.0, 'k': 20.0, 'total': 50.0},
+                'ink_consumption': {'c_kg': 0.01, 'm_kg': 0.01, 'y_kg': 0.01, 'k_kg': 0.02, 'total_kg': 0.05, 'c_g': 10, 'm_g': 10, 'y_g': 10, 'k_g': 20, 'total_g': 50, 'run_length': 1000, 'paper_type': 'coated', 'paper_film_weight_g_m2': 1.2},
+                'zones': zones,
+                'spot_inks': [],
+            },
+            str(cip3_pdf),
+            job_id='hdr-5',
+            job_title='demo.pdf',
+        )
+
+        # 6. Production order
+        po_pdf = self.root / 'h_po.pdf'
+        production_order.generate_job_ticket_pdf(
+            order_recipe={
+                'product': {'name': 'Tarjeta', 'id': 'tarjeta'},
+                'machine': {'name': 'Offset 4C', 'standard_sheet': 'SRA3', 'sheet_dimensions_mm': (320.0, 450.0)},
+                'paper': {'name': 'Estucado 300g', 'tac_limit': 300},
+                'material_calculation': {'quantity_ordered': 500, 'page_count': 2, 'sheets_net': 63, 'sheets_gross': 80, 'waste_sheets': 17, 'efficiency_percent': 85},
+                'finishings': [],
+                'imposition': {'poses_per_sheet': 8, 'sheets_net': 63, 'sheets_gross': 80, 'waste_sheets': 17, 'efficiency_percent': 85},
+            },
+            job_data={'job_meta': {'job_id': 'hdr-6', 'filename': 'demo.pdf'}},
+            output_path=po_pdf,
+        )
+
+        for pdf_file in (client_pdf, cert_pdf, fp_pdf, gwg_pdf, cip3_pdf, po_pdf):
+            with pymupdf.open(pdf_file) as doc:
+                txt = doc[0].get_text()
+            for line in expected_lines:
+                self.assertIn(line, txt, f'{line!r} missing in {pdf_file.name}')
+
 
 if __name__ == '__main__':
     unittest.main()

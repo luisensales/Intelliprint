@@ -669,38 +669,11 @@ def generate_cip3_pdf_sheet(
     gray_bg = (0.96, 0.97, 0.98)
     gray_border = (0.82, 0.86, 0.90)
     
-    # 1. Cabecera técnica
-    page.draw_rect(pymupdf.Rect(0, 0, w_pt, 70), fill=teal_dark, width=0)
-    page.draw_line(pymupdf.Point(0, 70), pymupdf.Point(w_pt, 70), color=teal_brand, width=2.5)
-    
-    page.insert_text(
-        pymupdf.Point(36, 28),
-        "INTELLIPRINT PREPRESS SUITE  |  FICHA TÉCNICA CIP3 / PREAJUSTE DE TINTEROS",
-        fontsize=12,
-        fontname="helv",
-        color=(1, 1, 1)
-    )
-    page.insert_text(
-        pymupdf.Point(36, 46),
-        f"Hoja de Consumos y Curvas de Apertura de Llaves de Tintero (Zonas 1 a {cip3_data['num_zones']})",
-        fontsize=9.5,
-        fontname="helv",
-        color=(0.3, 0.8, 0.75)
-    )
-    page.insert_text(
-        pymupdf.Point(36, 60),
-        "Centros de Referencia: CPIFP Salesianos Urnieta LHIPI  •  CIFP Mendizabala LHII  •  Hezkuntza Saila (Eusko Jaurlaritza)",
-        fontsize=7.5,
-        fontname="helv",
-        color=(0.7, 0.75, 0.82)
-    )
-    page.insert_text(
-        pymupdf.Point(w_pt - 180, 46),
-        f"ID: {job_id[:12]}",
-        fontsize=9,
-        fontname="helv",
-        color=(1, 1, 1)
-    )
+    # 1. Cabecera corporativa unificada
+    from pdf_utils import draw_standard_report_header
+
+    draw_standard_report_header(page)
+    page.draw_line(pymupdf.Point(0, 70), pymupdf.Point(w_pt, 70), color=teal_brand, width=2.0)
     
     # 2. Tarjetas de Resumen de Trabajo y Consumo (Fila superior)
     sheet = cip3_data["sheet_info"]
@@ -836,10 +809,8 @@ def generate_cip3_pdf_sheet(
     spot_inks = cip3_data.get("spot_inks") or []
     if spot_inks:
         sp_page = doc.new_page(width=w_pt, height=h_pt)
-        sp_page.draw_rect(pymupdf.Rect(0, 0, w_pt, 62), fill=teal_dark, width=0)
-        sp_page.draw_line(pymupdf.Point(0, 62), pymupdf.Point(w_pt, 62), color=teal_brand, width=2.5)
-        sp_page.insert_text(pymupdf.Point(36, 28), "INTELLIPRINT • TINTAS PLANAS / PANTONE (CIP3 ZONAL)", fontsize=14, color=(1, 1, 1), fontname="helv")
-        sp_page.insert_text(pymupdf.Point(36, 46), f"Trabajo: {job_title}  |  ID: {job_id[:8].upper()}  |  {len(spot_inks)} tinta(s) plana(s)", fontsize=9, color=(0.8, 0.9, 1.0), fontname="helv")
+        draw_standard_report_header(sp_page)
+        sp_page.draw_line(pymupdf.Point(0, 70), pymupdf.Point(w_pt, 70), color=teal_brand, width=2.0)
 
         def _hex_to_rgb01(hex_str: str) -> Tuple[float, float, float]:
             h = (hex_str or "#6366f1").lstrip("#")

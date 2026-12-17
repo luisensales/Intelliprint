@@ -79,54 +79,10 @@ def _group_findings_for_report(findings: list) -> list:
 
 
 def _draw_header(page, assets_dir, p):
-    """Dibuja la cabecera azul marino con logos en la página dada."""
-    page.draw_rect(pymupdf.Rect(0, 0, PAGE_W, HEADER_H), fill=p["navy"])
+    """Dibuja la cabecera unificada de IntelliPrint en la página dada."""
+    from pdf_utils import draw_standard_report_header
 
-    imago_path = assets_dir / "Logo-intelliprint-imago.png"
-    if not imago_path.exists():
-        imago_path = assets_dir / "Logo-intelliprint-imago.jpg"
-    full_logo_path = assets_dir / "Logo-intelliprint.png"
-    if not full_logo_path.exists():
-        full_logo_path = assets_dir / "Logo-intelliprint.jpg"
-
-    if imago_path.exists():
-        page.insert_image(pymupdf.Rect(28, 12, 74, 58), filename=str(imago_path), keep_proportion=True)
-        text_x = 82
-    elif full_logo_path.exists():
-        page.insert_image(pymupdf.Rect(28, 14, 146, 54), filename=str(full_logo_path), keep_proportion=True)
-        text_x = 154
-    else:
-        text_x = 35
-
-    # Branding con contraste: Intelli (blanco) + Print (cian) + subtítulo
-    page.insert_text(pymupdf.Point(text_x, 33), "Intelli", fontsize=13, color=(1, 1, 1), fontname="helv")
-    w_intelli = pymupdf.get_text_length("Intelli", fontname="helv", fontsize=13)
-    page.insert_text(pymupdf.Point(text_x + w_intelli, 33), "Print", fontsize=13, color=(0.0, 0.64, 1.0), fontname="hebo")
-    w_print = pymupdf.get_text_length("Print", fontname="hebo", fontsize=13)
-    page.insert_text(pymupdf.Point(text_x + w_intelli + w_print + 6, 33), "· DICTAMEN OFICIAL", fontsize=10, color=(0.85, 0.90, 0.95), fontname="helv")
-    page.insert_text(pymupdf.Point(text_x, 49), "Certificado de Preflight y Control de Calidad ISO 12647",
-                     fontsize=7.8, color=(0.70, 0.78, 0.88), fontname="helv")
-
-    p_sales = assets_dir / "logo-salesianos.png"
-    p_mendi = assets_dir / "logo-mendizabala.png"
-    p_edu   = assets_dir / "logo-dept-educacion-1.png"
-
-    if p_sales.exists() and p_mendi.exists() and p_edu.exists():
-        capsule = pymupdf.Rect(310, 13, 567, 62)
-        page.draw_rect(capsule, fill=(1, 1, 1), radius=0.08)
-        r_sales = pymupdf.Rect(318, 17, 390, 58)
-        page.insert_image(r_sales, filename=str(p_sales), keep_proportion=True)
-        page.draw_line(pymupdf.Point(395, 20), pymupdf.Point(395, 55), color=(0.88, 0.88, 0.88), width=0.6)
-        r_mendi = pymupdf.Rect(400, 17, 474, 58)
-        page.insert_image(r_mendi, filename=str(p_mendi), keep_proportion=True)
-        page.draw_line(pymupdf.Point(479, 20), pymupdf.Point(479, 55), color=(0.88, 0.88, 0.88), width=0.6)
-        r_edu = pymupdf.Rect(484, 17, 560, 58)
-        page.insert_image(r_edu, filename=str(p_edu), keep_proportion=True)
-
-        # Enlaces interactivos en los logotipos de la cabecera PDF
-        page.insert_link({"kind": pymupdf.LINK_URI, "from": r_sales, "uri": "https://salesianosurnieta.com/"})
-        page.insert_link({"kind": pymupdf.LINK_URI, "from": r_mendi, "uri": "https://www.mendizabala.eus/"})
-        page.insert_link({"kind": pymupdf.LINK_URI, "from": r_edu, "uri": "https://www.euskadi.eus/gobierno-vasco/departamento-educacion/"})
+    draw_standard_report_header(page, assets_dir=assets_dir)
 
 
 def _draw_footer(page, p, job_id, page_num, total_pages):

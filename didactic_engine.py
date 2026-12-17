@@ -1478,69 +1478,11 @@ def generate_student_worksheet_pdf(
     doc = pymupdf.open()
     page = doc.new_page(width=PAGE_W, height=PAGE_H)
 
-    # 1. Cabecera Corporativa Institucional
+    # 1. Cabecera Corporativa Unificada
+    from pdf_utils import draw_standard_report_header
+
     navy = (31 / 255, 38 / 255, 44 / 255)
-    page.draw_rect(pymupdf.Rect(0, 0, PAGE_W, HEADER_H), fill=navy)
-
-    imago_path = assets_dir / "Logo-intelliprint-imago.png"
-    if not imago_path.exists():
-        imago_path = assets_dir / "Logo-intelliprint-imago.jpg"
-
-    if imago_path.exists():
-        page.insert_image(pymupdf.Rect(26, 12, 74, 58), filename=str(imago_path), keep_proportion=True)
-        text_x = 84
-    else:
-        text_x = 35
-
-    page.insert_text(pymupdf.Point(text_x, 28), "Intelli", fontsize=12.5, color=(1, 1, 1), fontname="helv")
-    w_intelli = pymupdf.get_text_length("Intelli", fontname="helv", fontsize=12.5)
-    page.insert_text(pymupdf.Point(text_x + w_intelli, 28), "Print", fontsize=12.5, color=(0.0, 0.64, 1.0), fontname="hebo")
-    w_print = pymupdf.get_text_length("Print", fontname="hebo", fontsize=12.5)
-    page.insert_text(pymupdf.Point(text_x + w_intelli + w_print + 5, 28), "· FICHA DE EVALUACIÓN FP", fontsize=9.5, color=(0.85, 0.90, 0.95), fontname="helv")
-    page.insert_text(
-        pymupdf.Point(text_x, 41),
-        "Simulador Didáctico de Preimpresión y Consecuencias en Taller Gráfico",
-        fontsize=7.4,
-        color=(0.78, 0.85, 0.92),
-        fontname="helv",
-    )
-    page.insert_text(
-        pymupdf.Point(text_x, 52),
-        "Control de calidad pedagógico y dictamen técnico de artes gráficas",
-        fontsize=7.0,
-        color=(0.65, 0.74, 0.84),
-        fontname="helv",
-    )
-
-    # Sellos institucionales de los centros
-    p_sales = assets_dir / "logo-salesianos.png"
-    p_mendi = assets_dir / "logo-mendizabala.png"
-    p_edu = assets_dir / "logo-dept-educacion-1.png"
-
-    if p_sales.exists() and p_mendi.exists() and p_edu.exists():
-        capsule = pymupdf.Rect(340, 12, 567, 58)
-        page.draw_rect(capsule, fill=(1, 1, 1), radius=0.08)
-        x0 = 346
-        slot_w = 68.0
-        r_sales = pymupdf.Rect(x0, 16, x0 + slot_w, 54)
-        page.insert_image(r_sales, filename=str(p_sales), keep_proportion=True)
-        div1_x = x0 + slot_w + 3.0
-        page.draw_line(pymupdf.Point(div1_x, 18), pymupdf.Point(div1_x, 52), color=(0.88, 0.88, 0.88), width=0.6)
-        
-        x1 = div1_x + 4.0
-        r_mendi = pymupdf.Rect(x1, 16, x1 + slot_w, 54)
-        page.insert_image(r_mendi, filename=str(p_mendi), keep_proportion=True)
-        div2_x = x1 + slot_w + 3.0
-        page.draw_line(pymupdf.Point(div2_x, 18), pymupdf.Point(div2_x, 52), color=(0.88, 0.88, 0.88), width=0.6)
-        
-        x2 = div2_x + 4.0
-        r_edu = pymupdf.Rect(x2, 16, 561, 54)
-        page.insert_image(r_edu, filename=str(p_edu), keep_proportion=True)
-
-        # Enlaces interactivos en los logotipos de la ficha PDF
-        page.insert_link({"kind": pymupdf.LINK_URI, "from": r_sales, "uri": "https://salesianosurnieta.com/"})
-        page.insert_link({"kind": pymupdf.LINK_URI, "from": r_mendi, "uri": "https://www.mendizabala.eus/"})
-        page.insert_link({"kind": pymupdf.LINK_URI, "from": r_edu, "uri": "https://www.euskadi.eus/gobierno-vasco/departamento-educacion/"})
+    draw_standard_report_header(page, assets_dir=assets_dir)
 
     # 2. Bloque de Datos del Alumno y Práctica
     y = 86.0

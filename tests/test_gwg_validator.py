@@ -103,7 +103,7 @@ class GwgValidatorTests(unittest.TestCase):
         with pymupdf.open(str(cert_pdf)) as doc:
             self.assertGreaterEqual(len(doc), 1)
             text = doc[0].get_text()
-            self.assertIn("CERTIFICADO OFICIAL DE CONFORMIDAD", text)
+            self.assertIn("GUÍA DE ARTE FINAL", text)
             self.assertIn("test_gwg_01", text)
             self.assertIn("MATRIZ DE COMPROBACIONES PERICIALES", text)
             self.assertIn("VISTO BUENO DE PRODUCCIÓN", text)
@@ -153,7 +153,8 @@ class GwgValidatorTests(unittest.TestCase):
             self.assertEqual(resp_cert_eu.status_code, 200)
             with pymupdf.open(stream=resp_cert_eu.content, filetype="pdf") as doc_eu:
                 txt_eu = "\n".join(p.get_text() for p in doc_eu)
-            self.assertIn("ADOSTASUN-ZIURTAGIRI", txt_eu)
+            self.assertIn("GUÍA DE ARTE FINAL", txt_eu)
+            self.assertIn("EBIDENTZIADUN IKUSKAPEN TEKNIKOAREN MATRIZEA", txt_eu)
             self.assertTrue(
                 any(v in txt_eu for v in ("PRENTSARAKO EZ-EGOKIA", "OHARREKIN ONARTUA", "EGOKIA (GWG ZIURTAGIRIA)")),
                 f"Expected Basque verdict in PDF, got: {txt_eu[:400]}",
@@ -163,7 +164,8 @@ class GwgValidatorTests(unittest.TestCase):
             self.assertEqual(resp_cert_en.status_code, 200)
             with pymupdf.open(stream=resp_cert_en.content, filetype="pdf") as doc_en:
                 txt_en = "\n".join(p.get_text() for p in doc_en)
-            self.assertIn("CONFORMANCE CERTIFICATE", txt_en)
+            self.assertIn("GUÍA DE ARTE FINAL", txt_en)
+            self.assertIn("EXPERT PREFLIGHT & EVIDENCE MATRIX", txt_en)
             self.assertTrue(
                 any(v in txt_en for v in ("NOT COMPLIANT FOR PRESS", "COMPLIANT WITH WARNINGS", "COMPLIANT (GWG CERTIFIED)")),
                 f"Expected English verdict in PDF, got: {txt_en[:400]}",

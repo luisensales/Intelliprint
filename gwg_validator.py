@@ -1135,16 +1135,14 @@ def generate_gwg_certificate_pdf(
             suffix = f" ({page_num})" if page_num > 1 else ""
             target_page.insert_text(pymupdf.Point(35, 825), _pdf_safe_text(loc["footer"] + suffix), fontsize=7, color=(0.55, 0.60, 0.68), fontname="helv")
 
-        y = 35
+        from pdf_utils import draw_standard_report_header
+
         page_idx = 1
 
-        # 1. ENCABEZADO OFICIAL
-        page.draw_rect(pymupdf.Rect(35, y, 560, y + 65), color=None, fill=c_navy)
-        page.insert_text(pymupdf.Point(48, y + 25), _pdf_safe_text(loc["header_title"]), fontsize=11, color=c_white, fontname="hebo")
-        page.insert_text(pymupdf.Point(48, y + 42), _pdf_safe_text(loc["header_sub"]), fontsize=8.5, color=(0.75, 0.82, 0.92), fontname="helv")
-        page.insert_text(pymupdf.Point(48, y + 55), _fit_pdf_text(f"{loc['audited_std']}: {std['name']} ({std['iso_reference']})", 500, "helv", 7.5), fontsize=7.5, color=(0.60, 0.70, 0.85), fontname="helv")
+        # 1. ENCABEZADO OFICIAL UNIFICADO
+        draw_standard_report_header(page)
 
-        y += 75
+        y = 85
 
         # 2. SELLO DE DICTAMEN DE CONFORMIDAD
         page.draw_rect(pymupdf.Rect(35, y, 560, y + 55), color=c_verdict_border, fill=c_verdict_bg, width=1.2)
