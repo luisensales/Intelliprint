@@ -1552,13 +1552,21 @@ class DeepRegressionTests(unittest.TestCase):
             output_path=po_pdf,
         )
 
-        for pdf_file in (client_pdf, cert_pdf, fp_pdf, gwg_pdf, cip3_pdf, po_pdf):
+        expected_titles = {
+            client_pdf: 'GUÍA DE ARTE FINAL',
+            cert_pdf: 'DICTAMEN OFICIAL',
+            fp_pdf: 'FICHA DE EVALUACIÓN FP',
+            gwg_pdf: 'CERTIFICADO OFICIAL DE CONFORMIDAD',
+            cip3_pdf: 'FICHA TÉCNICA CIP3',
+            po_pdf: 'ORDEN DE PRODUCCIÓN',
+        }
+        for pdf_file, expected_title in expected_titles.items():
             with pymupdf.open(pdf_file) as doc:
                 txt = doc[0].get_text()
                 imgs = doc[0].get_images()
                 links = [lnk.get('uri', '') for lnk in doc[0].get_links()]
-            for line in expected_lines:
-                self.assertIn(line, txt, f'{line!r} missing in {pdf_file.name}')
+            self.assertIn('IntelliPrint', txt.replace('\n', ''))
+            self.assertIn(expected_title, txt, f'{expected_title!r} missing in {pdf_file.name}')
             self.assertGreaterEqual(len(imgs), 4, f'Expected 4 header logos in {pdf_file.name}, got {len(imgs)}')
             self.assertIn('https://salesianosurnieta.com/', links)
 

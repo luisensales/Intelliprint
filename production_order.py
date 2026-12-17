@@ -519,7 +519,12 @@ def generate_job_ticket_pdf(
     # 1. ENCABEZADO UNIFICADO
     from pdf_utils import draw_standard_report_header
 
-    draw_standard_report_header(page)
+    draw_standard_report_header(
+        page,
+        title="ORDEN DE PRODUCCIÓN",
+        subtitle_1="Hoja de Ruta de Taller · Preimpresión y Máquina",
+        subtitle_2=f"Trabajo: {filename}  |  JOB ID: {job_id}",
+    )
     date_str = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
     page.insert_text(pymupdf.Point(35, 85), f"ORDEN DE PRODUCCIÓN · JOB ID: {job_id}", fontsize=8.5, color=c_navy, fontname="hebo")
     page.insert_text(pymupdf.Point(400, 85), f"Fecha: {date_str}", fontsize=8.0, color=c_slate, fontname="helv")

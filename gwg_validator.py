@@ -1140,7 +1140,14 @@ def generate_gwg_certificate_pdf(
         page_idx = 1
 
         # 1. ENCABEZADO OFICIAL UNIFICADO
-        draw_standard_report_header(page)
+        import re as _re_hdr
+        gwg_hdr_title = _re_hdr.sub(r'^INTELLIPRINT\s*[·|]\s*', '', str(loc["header_title"]), flags=_re_hdr.IGNORECASE).strip()
+        draw_standard_report_header(
+            page,
+            title=gwg_hdr_title,
+            subtitle_1=loc["header_sub"],
+            subtitle_2=f"{loc['audited_std']}: {std['name']} ({std['iso_reference']})",
+        )
 
         y = 85
 

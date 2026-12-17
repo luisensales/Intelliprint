@@ -1482,7 +1482,13 @@ def generate_student_worksheet_pdf(
     from pdf_utils import draw_standard_report_header
 
     navy = (31 / 255, 38 / 255, 44 / 255)
-    draw_standard_report_header(page, assets_dir=assets_dir)
+    draw_standard_report_header(
+        page,
+        assets_dir=assets_dir,
+        title="FICHA DE EVALUACIÓN FP",
+        subtitle_1="Simulador Didáctico de Preimpresión y Consecuencias en Taller Gráfico",
+        subtitle_2="Control de calidad pedagógico y dictamen técnico de artes gráficas",
+    )
 
     # 2. Bloque de Datos del Alumno y Práctica
     y = 86.0

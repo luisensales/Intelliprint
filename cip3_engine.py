@@ -744,7 +744,12 @@ def generate_cip3_pdf_sheet(
     # 1. Cabecera corporativa unificada
     from pdf_utils import draw_standard_report_header
 
-    draw_standard_report_header(page)
+    draw_standard_report_header(
+        page,
+        title="FICHA TÉCNICA CIP3 · TINTEROS",
+        subtitle_1=f"Hoja de consumos y apertura de llaves (Zonas 1 a {cip3_data['num_zones']})",
+        subtitle_2=f"Trabajo: {job_title}  |  ID: {job_id[:12]}",
+    )
     page.draw_line(pymupdf.Point(0, 70), pymupdf.Point(w_pt, 70), color=teal_brand, width=2.0)
     
     # 2. Tarjetas de Resumen de Trabajo y Consumo (Fila superior)
@@ -888,7 +893,12 @@ def generate_cip3_pdf_sheet(
     spot_inks = cip3_data.get("spot_inks") or []
     if spot_inks:
         sp_page = doc.new_page(width=w_pt, height=h_pt)
-        draw_standard_report_header(sp_page)
+        draw_standard_report_header(
+            sp_page,
+            title="TINTAS PLANAS / PANTONE (CIP3)",
+            subtitle_1=f"Cobertura zonal y consumo de tintas directas ({len(spot_inks)} tinta(s))",
+            subtitle_2=f"Trabajo: {job_title}  |  ID: {job_id[:12]}",
+        )
         sp_page.draw_line(pymupdf.Point(0, 70), pymupdf.Point(w_pt, 70), color=teal_brand, width=2.0)
 
         def _hex_to_rgb01(hex_str: str) -> Tuple[float, float, float]:

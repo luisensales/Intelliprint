@@ -527,7 +527,10 @@ def _draw_header(page: pymupdf.Page, assets_dir: Path, p: dict, is_screen: bool 
     """Dibuja la cabecera corporativa unificada con logos institucionales."""
     from pdf_utils import draw_standard_report_header
 
-    draw_standard_report_header(page, assets_dir=assets_dir)
+    title = _cr_tr(lang, "guide_header").lstrip("· ").strip()
+    sub1 = _cr_tr(lang, "guide_sub_1")
+    sub2 = _cr_tr(lang, "guide_sub_2_screen" if is_screen else "guide_sub_2_print")
+    draw_standard_report_header(page, assets_dir=assets_dir, title=title, subtitle_1=sub1, subtitle_2=sub2)
 
 
 def _draw_footer(page: pymupdf.Page, p: dict, job_id: str, is_screen: bool = False, lang: str = "es"):

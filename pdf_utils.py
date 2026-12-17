@@ -131,8 +131,14 @@ def used_spot_names(pdf):
     return names - {'All', 'None', 'Cyan', 'Magenta', 'Yellow', 'Black'}
 
 
-def draw_standard_report_header(page, assets_dir=None):
-    """Dibuja la cabecera unificada de IntelliPrint en cualquier informe PDF (A4 vertical u horizontal)."""
+def draw_standard_report_header(
+    page,
+    assets_dir=None,
+    title='GUÍA DE ARTE FINAL',
+    subtitle_1='Informe pedagógico para el diseñador y cliente',
+    subtitle_2='Control de calidad y preflight de arte final para imprenta',
+):
+    """Dibuja la cabecera unificada de IntelliPrint (logos fijos + textos específicos de cada informe)."""
     import pymupdf
 
     repo_assets = Path(__file__).resolve().parent / 'assets'
@@ -168,31 +174,69 @@ def draw_standard_report_header(page, assets_dir=None):
     else:
         text_x = 35
 
+    def _safe(val):
+        return (
+            str(val or '')
+            .replace('\u2265', '>=')
+            .replace('\u2264', '<=')
+            .replace('\u2022', '-')
+        )
+
+    def _fit(val, max_w, fontname, fontsize):
+        txt = _safe(val)
+        if not txt or max_w <= 0:
+            return ''
+        if pymupdf.get_text_length(txt, fontname=fontname, fontsize=fontsize) <= max_w:
+            return txt
+        lo, hi = 0, len(txt)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if pymupdf.get_text_length(txt[:mid] + '...', fontname=fontname, fontsize=fontsize) <= max_w:
+                lo = mid
+            else:
+                hi = mid - 1
+        return (txt[:lo] + '...') if lo > 0 else ''
+
+    cap_x1 = page_w - 28.0
+    cap_x0 = cap_x1 - 227.0
+    max_text_w = max(140.0, cap_x0 - text_x - 10.0)
+
     page.insert_text(pymupdf.Point(text_x, 28), 'Intelli', fontsize=12.5, color=(1, 1, 1), fontname='helv')
     w_intelli = pymupdf.get_text_length('Intelli', fontname='helv', fontsize=12.5)
     page.insert_text(pymupdf.Point(text_x + w_intelli, 28), 'Print', fontsize=12.5, color=(0.0, 0.64, 1.0), fontname='hebo')
     w_print = pymupdf.get_text_length('Print', fontname='hebo', fontsize=12.5)
-    page.insert_text(
-        pymupdf.Point(text_x + w_intelli + w_print + 6, 28),
-        'GUÍA DE ARTE FINAL',
-        fontsize=9.5,
-        color=(0.85, 0.90, 0.95),
-        fontname='helv',
-    )
-    page.insert_text(
-        pymupdf.Point(text_x, 41),
-        'Informe pedagógico para el diseñador y cliente',
-        fontsize=7.6,
-        color=(0.78, 0.85, 0.92),
-        fontname='helv',
-    )
-    page.insert_text(
-        pymupdf.Point(text_x, 52),
-        'Control de calidad y preflight de arte final para imprenta',
-        fontsize=7.2,
-        color=(0.65, 0.74, 0.84),
-        fontname='helv',
-    )
+    title_x = text_x + w_intelli + w_print + 6
+    title_max_w = max(60.0, cap_x0 - title_x - 10.0)
+    if title:
+        safe_title = _safe(title)
+        title_fs = 9.5
+        for cand_fs in (9.5, 8.5, 7.8, 7.2, 6.8):
+            title_fs = cand_fs
+            if pymupdf.get_text_length(safe_title, fontname='helv', fontsize=cand_fs) <= title_max_w:
+                break
+        page.insert_text(
+            pymupdf.Point(title_x, 28),
+            _fit(safe_title, title_max_w, 'helv', title_fs),
+            fontsize=title_fs,
+            color=(0.85, 0.90, 0.95),
+            fontname='helv',
+        )
+    if subtitle_1:
+        page.insert_text(
+            pymupdf.Point(text_x, 41),
+            _fit(subtitle_1, max_text_w, 'helv', 7.6),
+            fontsize=7.6,
+            color=(0.78, 0.85, 0.92),
+            fontname='helv',
+        )
+    if subtitle_2:
+        page.insert_text(
+            pymupdf.Point(text_x, 52),
+            _fit(subtitle_2, max_text_w, 'helv', 7.2),
+            fontsize=7.2,
+            color=(0.65, 0.74, 0.84),
+            fontname='helv',
+        )
 
     p_sales = assets_dir / 'logo-salesianos.png'
     p_mendi = assets_dir / 'logo-mendizabala.png'

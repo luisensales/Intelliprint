@@ -82,7 +82,13 @@ def _draw_header(page, assets_dir, p):
     """Dibuja la cabecera unificada de IntelliPrint en la página dada."""
     from pdf_utils import draw_standard_report_header
 
-    draw_standard_report_header(page, assets_dir=assets_dir)
+    draw_standard_report_header(
+        page,
+        assets_dir=assets_dir,
+        title="DICTAMEN OFICIAL",
+        subtitle_1="Certificado de Preflight y Control de Calidad ISO 12647",
+        subtitle_2="Auditoría técnica de archivo PDF para producción gráfica",
+    )
 
 
 def _draw_footer(page, p, job_id, page_num, total_pages):
