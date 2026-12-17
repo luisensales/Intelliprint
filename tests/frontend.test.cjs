@@ -1461,4 +1461,7 @@ test('Audit medium/low polish: dialog ARIA attributes, fixer OK labels, strict-e
   assert.ok(html.includes('data-id="sepTacColorPicker"'));
   assert.ok(html.includes('id="cip3SpotNotice"'));
   assert.ok(html.includes('data.ppf_skipped_reason'));
+  assert.ok(html.includes('id="cip3SpotCardsRow"'));
+  assert.ok(html.includes('id="cip3SpotFilterPills"'));
+  assert.ok(html.includes('id="cip3TableHeadRow"'));
 });

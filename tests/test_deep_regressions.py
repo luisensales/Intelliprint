@@ -1218,6 +1218,12 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertIsNone(payload.get('download_ppf_url'))
         self.assertTrue(payload.get('download_pdf_url'))
         self.assertIn('Tintas planas conservadas', payload.get('ppf_skipped_reason') or '')
+        spot_inks = payload.get('spot_inks') or []
+        self.assertEqual(len(spot_inks), 1)
+        self.assertEqual(spot_inks[0]['name'], 'Pantone2727C')
+        self.assertGreater(spot_inks[0]['coverage_pct'], 20.0)
+        self.assertEqual(payload['coverage_summary']['c'], 0.0)
+        self.assertIn('Pantone2727C', payload['zones'][4]['spots'])
 
 
 if __name__ == '__main__':

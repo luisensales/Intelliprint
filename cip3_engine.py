@@ -42,6 +42,157 @@ INK_FILM_WEIGHT = {
 }
 
 
+def _calc_ink_opening(cov: float) -> float:
+    """Recommended ink key opening % with minimum 2.5% lubrication floor."""
+    if cov <= 0.05:
+        return 2.5
+    return round(min(100.0, 3.5 + cov * 1.15), 1)
+
+
+def _collect_spot_names_on_page(page: pikepdf.Page) -> List[str]:
+    """Return sorted unique non-process spot ink names referenced on a PDF page."""
+    process = {"Cyan", "Magenta", "Yellow", "Black", "All", "None"}
+    names: set[str] = set()
+    seen_forms: set[tuple[int, int]] = set()
+
+    def scan_res(res_obj):
+        if not hasattr(res_obj, "get"):
+            return
+        cs_dict = res_obj.get("/ColorSpace")
+        if hasattr(cs_dict, "items"):
+            for cs_v in cs_dict.values():
+                if not isinstance(cs_v, pikepdf.Array) or len(cs_v) < 2:
+                    continue
+                cs_type = str(cs_v[0])
+                if cs_type == "/Separation":
+                    s_name = str(cs_v[1]).lstrip("/")
+                    if s_name and s_name not in process:
+                        names.add(s_name)
+                elif cs_type == "/DeviceN" and isinstance(cs_v[1], pikepdf.Array):
+                    for n in cs_v[1]:
+                        s_name = str(n).lstrip("/")
+                        if s_name and s_name not in process:
+                            names.add(s_name)
+        xobjs = res_obj.get("/XObject")
+        if hasattr(xobjs, "values"):
+            for xo in xobjs.values():
+                if isinstance(xo, pikepdf.Stream) and str(xo.get("/Subtype", "")) == "/Form":
+                    objgen = xo.objgen
+                    if objgen in seen_forms:
+                        continue
+                    seen_forms.add(objgen)
+                    scan_res(xo.get("/Resources"))
+
+    scan_res(page.get("/Resources"))
+    return sorted(names)
+
+
+def _extract_spot_hex_color(pdf: pikepdf.Pdf, page: pikepdf.Page, spot_name: str) -> str:
+    """Resolve an approximate sRGB hex swatch for a spot color from its PDF alternate transform."""
+    import io
+    seen_forms: set[tuple[int, int]] = set()
+
+    def find_cs(res_obj):
+        if not hasattr(res_obj, "get"):
+            return None
+        cs_dict = res_obj.get("/ColorSpace")
+        if hasattr(cs_dict, "items"):
+            for cs_v in cs_dict.values():
+                if isinstance(cs_v, pikepdf.Array) and len(cs_v) >= 4 and str(cs_v[0]) == "/Separation":
+                    if str(cs_v[1]).lstrip("/") == spot_name:
+                        return cs_v
+        xobjs = res_obj.get("/XObject")
+        if hasattr(xobjs, "values"):
+            for xo in xobjs.values():
+                if isinstance(xo, pikepdf.Stream) and str(xo.get("/Subtype", "")) == "/Form":
+                    if xo.objgen in seen_forms:
+                        continue
+                    seen_forms.add(xo.objgen)
+                    found = find_cs(xo.get("/Resources"))
+                    if found is not None:
+                        return found
+        return None
+
+    cs_arr = find_cs(page.get("/Resources"))
+    if cs_arr is None:
+        return "#6366f1"
+    try:
+        with pikepdf.new() as swatch_pdf:
+            sp = swatch_pdf.add_blank_page(page_size=(10, 10))
+            alt_cs = swatch_pdf.copy_foreign(cs_arr[2]) if isinstance(cs_arr[2], (pikepdf.Stream, pikepdf.Array, pikepdf.Dictionary)) else cs_arr[2]
+            tint_fn = swatch_pdf.copy_foreign(cs_arr[3]) if isinstance(cs_arr[3], (pikepdf.Stream, pikepdf.Dictionary)) else cs_arr[3]
+            sp.Resources = pikepdf.Dictionary(
+                ColorSpace=pikepdf.Dictionary(Sp=pikepdf.Array([
+                    pikepdf.Name.Separation, cs_arr[1], alt_cs, tint_fn
+                ]))
+            )
+            sp.Contents = swatch_pdf.make_stream(b"/Sp cs 1 scn 0 0 10 10 re f")
+            buf = io.BytesIO()
+            swatch_pdf.save(buf)
+        with pymupdf.open(stream=buf.getvalue(), filetype="pdf") as sdoc:
+            pix = sdoc[0].get_pixmap(colorspace=pymupdf.csRGB, alpha=False)
+            r, g, b = pix.samples[0], pix.samples[1], pix.samples[2]
+            return f"#{r:02x}{g:02x}{b:02x}"
+    except Exception:
+        return "#6366f1"
+
+
+def _rewrite_spots_for_isolation(
+    pdf: pikepdf.Pdf,
+    silence_names: set[str],
+    target_spot: Optional[str] = None,
+) -> None:
+    """Silence spot plates in silence_names (0% CMYK) and optionally map target_spot to [1,1,0,1] CMYK."""
+    zero_fn = pikepdf.Dictionary(FunctionType=2, Domain=[0, 1], C0=[0, 0, 0, 0], C1=[0, 0, 0, 0], N=1)
+    mark_fn = pikepdf.Dictionary(FunctionType=2, Domain=[0, 1], C0=[0, 0, 0, 0], C1=[1, 1, 0, 1], N=1)
+
+    for _p_idx, res in iter_resources(pdf):
+        cs_dict = res.get("/ColorSpace")
+        if not hasattr(cs_dict, "items"):
+            continue
+        for cs_key, cs_v in list(cs_dict.items()):
+            if not isinstance(cs_v, pikepdf.Array) or len(cs_v) < 4:
+                continue
+            cs_type = str(cs_v[0])
+            if cs_type == "/Separation":
+                s_name = str(cs_v[1]).lstrip("/")
+                if target_spot and s_name == target_spot:
+                    cs_dict[cs_key] = pikepdf.Array([
+                        pikepdf.Name.Separation, cs_v[1], pikepdf.Name.DeviceCMYK, mark_fn
+                    ])
+                elif s_name in silence_names:
+                    cs_dict[cs_key] = pikepdf.Array([
+                        pikepdf.Name.Separation, cs_v[1], pikepdf.Name.DeviceCMYK, zero_fn
+                    ])
+            elif cs_type == "/DeviceN" and isinstance(cs_v[1], pikepdf.Array):
+                dev_names = [str(n).lstrip("/") for n in cs_v[1]]
+                if target_spot and target_spot in dev_names:
+                    idx = dev_names.index(target_spot)
+                    n_comps = len(dev_names)
+                    c1 = [1, 1, 0, 1]
+                    # Build PostScript calculator (Type 4) selecting component idx -> [c, c, 0, c]
+                    pops_before = "pop " * (n_comps - 1 - idx)
+                    pops_after = "exch pop " * idx
+                    ps_code = f"{{ {pops_before}{pops_after}dup dup 0 exch }}".encode("ascii")
+                    fn4 = pdf.make_stream(ps_code)
+                    fn4[pikepdf.Name.FunctionType] = 4
+                    fn4[pikepdf.Name.Domain] = [0, 1] * n_comps
+                    fn4[pikepdf.Name.Range] = [0, 1, 0, 1, 0, 1, 0, 1]
+                    cs_dict[cs_key] = pikepdf.Array([
+                        pikepdf.Name.DeviceN, cs_v[1], pikepdf.Name.DeviceCMYK, fn4
+                    ])
+                elif any(dn in silence_names for dn in dev_names):
+                    n_comps = len(dev_names)
+                    ps_code = ("{ " + ("pop " * n_comps) + "0 0 0 0 }").encode("ascii")
+                    fn4 = pdf.make_stream(ps_code)
+                    fn4[pikepdf.Name.FunctionType] = 4
+                    fn4[pikepdf.Name.Domain] = [0, 1] * n_comps
+                    fn4[pikepdf.Name.Range] = [0, 1, 0, 1, 0, 1, 0, 1]
+                    cs_dict[cs_key] = pikepdf.Array([
+                        pikepdf.Name.DeviceN, cs_v[1], pikepdf.Name.DeviceCMYK, fn4
+                    ])
+
+
 def calculate_ink_zone_coverage(
     pdf_path: str,
     page_number: int = 0,
@@ -69,16 +220,57 @@ def calculate_ink_zone_coverage(
             raise ValueError("Página de cálculo CIP3 fuera de rango.")
         page = doc[page_number]
         w_pt, h_pt = page.rect.width, page.rect.height
-        pix = page.get_pixmap(colorspace=pymupdf.csCMYK,
-                             dpi=bounded_render_dpi(page.rect, 72), alpha=False, annots=False)
+        render_dpi = bounded_render_dpi(page.rect, 72)
+
+    spot_names: List[str] = []
+    spot_hex_map: Dict[str, str] = {}
+    try:
+        with pikepdf.open(pdf_path) as pk_doc:
+            if 0 <= page_number < len(pk_doc.pages):
+                spot_names = _collect_spot_names_on_page(pk_doc.pages[page_number])[:8]
+                for sn in spot_names:
+                    spot_hex_map[sn] = _extract_spot_hex_color(pk_doc, pk_doc.pages[page_number], sn)
+    except Exception:
+        spot_names = []
+
+    spot_arrays: Dict[str, np.ndarray] = {}
+    if not spot_names:
+        with pymupdf.open(pdf_path) as doc:
+            pix = doc[page_number].get_pixmap(colorspace=pymupdf.csCMYK, dpi=render_dpi, alpha=False, annots=False)
+        img_h, img_w = pix.height, pix.width
+        arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape((img_h, img_w, 4)).copy()
+    else:
+        import io
+        all_spots = set(spot_names)
+        with pikepdf.open(pdf_path) as pk_base:
+            _rewrite_spots_for_isolation(pk_base, silence_names=all_spots, target_spot=None)
+            buf_base = io.BytesIO()
+            pk_base.save(buf_base)
+        with pymupdf.open(stream=buf_base.getvalue(), filetype="pdf") as d_base:
+            pix = d_base[page_number].get_pixmap(colorspace=pymupdf.csCMYK, dpi=render_dpi, alpha=False, annots=False)
+            img_h, img_w = pix.height, pix.width
+            arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape((img_h, img_w, 4)).copy()
+
+        for sn in spot_names:
+            try:
+                with pikepdf.open(pdf_path) as pk_sp:
+                    _rewrite_spots_for_isolation(pk_sp, silence_names=all_spots - {sn}, target_spot=sn)
+                    buf_sp = io.BytesIO()
+                    pk_sp.save(buf_sp)
+                with pymupdf.open(stream=buf_sp.getvalue(), filetype="pdf") as d_sp:
+                    sp_pix = d_sp[page_number].get_pixmap(colorspace=pymupdf.csCMYK, dpi=render_dpi, alpha=False, annots=False)
+                    sp_arr = np.frombuffer(sp_pix.samples, dtype=np.uint8).reshape((sp_pix.height, sp_pix.width, 4))
+                    if sp_arr.shape[:2] == arr.shape[:2]:
+                        diff_c = np.maximum(0, sp_arr[..., 0].astype(np.int16) - arr[..., 0].astype(np.int16))
+                        diff_m = np.maximum(0, sp_arr[..., 1].astype(np.int16) - arr[..., 1].astype(np.int16))
+                        diff_k = np.maximum(0, sp_arr[..., 3].astype(np.int16) - arr[..., 3].astype(np.int16))
+                        spot_arrays[sn] = np.maximum(diff_c, np.maximum(diff_m, diff_k)).clip(0, 255).astype(np.uint8)
+            except Exception:
+                continue
+
     w_mm = round(w_pt * 25.4 / 72.0, 1)
     h_mm = round(h_pt * 25.4 / 72.0, 1)
     sheet_area_m2 = (w_pt * 0.000352778) * (h_pt * 0.000352778)
-
-    img_h, img_w = pix.height, pix.width
-    
-    # Extraer array numpy uint8 (alto, ancho, 4 canales: C, M, Y, K)
-    arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape((img_h, img_w, 4))
     
     # Calcular cobertura media global
     global_c = float(np.mean(arr[..., 0]) / 255.0 * 100.0)
@@ -104,29 +296,39 @@ def calculate_ink_zone_coverage(
     def integrated_at(position):
         index = min(int(position), img_w)
         return integral[index] + (position - index) * columns[min(index, img_w - 1)]
-    
+
+    spot_integrals: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
+    for sn, s_arr in spot_arrays.items():
+        s_cols = np.mean(s_arr, axis=0)
+        s_int = np.concatenate(([0.0], np.cumsum(s_cols)))
+        spot_integrals[sn] = (s_cols, s_int)
+
     for i in range(num_zones):
         x0, x1 = i * zone_px_w, min((i + 1) * zone_px_w, img_w)
         # Split boundary pixels proportionally, including pages narrower than 32 px.
         coverage = (integrated_at(x1) - integrated_at(x0)) / (x1 - x0) / 255 * 100
         zc, zm, zy, zk = map(float, coverage)
-        
-        # Apertura recomendada de llave de tintero (% opening):
-        # Mínimo lubricante de 3.0% para evitar desgaste metal-metal de la cuchilla dosificadora
-        # Ganancia progresiva para compensar transferencia de batería
-        def calc_opening(cov: float) -> float:
-            if cov <= 0.05:
-                return 2.5
-            return round(min(100.0, 3.5 + cov * 1.15), 1)
 
-        op_c = calc_opening(zc)
-        op_m = calc_opening(zm)
-        op_y = calc_opening(zy)
-        op_k = calc_opening(zk)
-        
+        op_c = _calc_ink_opening(zc)
+        op_m = _calc_ink_opening(zm)
+        op_y = _calc_ink_opening(zy)
+        op_k = _calc_ink_opening(zk)
+
+        zone_spots: Dict[str, Dict[str, float]] = {}
+        for sn, (s_cols, s_int) in spot_integrals.items():
+            idx0 = min(int(x0), img_w)
+            idx1 = min(int(x1), img_w)
+            v0 = s_int[idx0] + (x0 - idx0) * s_cols[min(idx0, img_w - 1)]
+            v1 = s_int[idx1] + (x1 - idx1) * s_cols[min(idx1, img_w - 1)]
+            z_sp = float((v1 - v0) / (x1 - x0) / 255.0 * 100.0)
+            zone_spots[sn] = {
+                "coverage": round(z_sp, 1),
+                "opening": _calc_ink_opening(z_sp),
+            }
+
         x_start_mm = round(i * zone_mm_w, 1)
         x_end_mm = round((i + 1) * zone_mm_w, 1) if i < num_zones - 1 else w_mm
-        
+
         zones.append({
             "zone_index": i + 1,
             "x_start_mm": x_start_mm,
@@ -140,19 +342,40 @@ def calculate_ink_zone_coverage(
             "m_opening": op_m,
             "y_opening": op_y,
             "k_opening": op_k,
+            "spots": zone_spots,
             "is_dry_friction_risk": False
         })
-        
+
     # Detectar zonas de fricción seca (rodillos desprotegidos)
-    # Si una zona tiene cobertura casi 0% mientras las contiguas tienen carga > 15%
+    def _zone_total_cov(zone_item: Dict[str, Any]) -> float:
+        base = zone_item["c_coverage"] + zone_item["m_coverage"] + zone_item["y_coverage"] + zone_item["k_coverage"]
+        sp_sum = sum(v.get("coverage", 0.0) for v in (zone_item.get("spots") or {}).values())
+        return base + sp_sum
+
     for i in range(num_zones):
         z = zones[i]
-        total_cov = z["c_coverage"] + z["m_coverage"] + z["y_coverage"] + z["k_coverage"]
+        total_cov = _zone_total_cov(z)
         if total_cov < 2.0:
-            left_cov = (zones[i-1]["c_coverage"] + zones[i-1]["m_coverage"] + zones[i-1]["y_coverage"] + zones[i-1]["k_coverage"]) if i > 0 else 0
-            right_cov = (zones[i+1]["c_coverage"] + zones[i+1]["m_coverage"] + zones[i+1]["y_coverage"] + zones[i+1]["k_coverage"]) if i < num_zones - 1 else 0
+            left_cov = _zone_total_cov(zones[i - 1]) if i > 0 else 0
+            right_cov = _zone_total_cov(zones[i + 1]) if i < num_zones - 1 else 0
             if left_cov > 20.0 or right_cov > 20.0:
                 z["is_dry_friction_risk"] = True
+
+    spot_inks_summary: List[Dict[str, Any]] = []
+    total_spot_g = 0.0
+    for sn, s_arr in spot_arrays.items():
+        g_cov = float(np.mean(s_arr) / 255.0 * 100.0)
+        s_g = sheet_area_m2 * (g_cov / 100.0) * film_w * run_length
+        total_spot_g += s_g
+        spot_inks_summary.append({
+            "name": sn,
+            "hex_color": spot_hex_map.get(sn, "#6366f1"),
+            "coverage_pct": round(g_cov, 1),
+            "consumption_g": round(s_g, 1),
+            "consumption_kg": round(s_g / 1000.0, 3),
+        })
+
+    total_all_g = cons_c_g + cons_m_g + cons_y_g + cons_k_g + total_spot_g
 
     return {
         "timestamp": datetime.now().isoformat(),
@@ -181,13 +404,16 @@ def calculate_ink_zone_coverage(
             "m_g": round(cons_m_g, 1),
             "y_g": round(cons_y_g, 1),
             "k_g": round(cons_k_g, 1),
-            "total_g": round(cons_c_g + cons_m_g + cons_y_g + cons_k_g, 1),
+            "spots_g": round(total_spot_g, 1),
+            "total_g": round(total_all_g, 1),
             "c_kg": round(cons_c_g / 1000.0, 3),
             "m_kg": round(cons_m_g / 1000.0, 3),
             "y_kg": round(cons_y_g / 1000.0, 3),
             "k_kg": round(cons_k_g / 1000.0, 3),
-            "total_kg": round((cons_c_g + cons_m_g + cons_y_g + cons_k_g) / 1000.0, 3)
+            "spots_kg": round(total_spot_g / 1000.0, 3),
+            "total_kg": round(total_all_g / 1000.0, 3)
         },
+        "spot_inks": spot_inks_summary,
         "zones": zones
     }
 
@@ -499,6 +725,66 @@ def generate_cip3_pdf_sheet(
         fontname="helv",
         color=(0.1, 0.4, 0.35)
     )
+
+    spot_inks = cip3_data.get("spot_inks") or []
+    if spot_inks:
+        sp_page = doc.new_page(width=w_pt, height=h_pt)
+        sp_page.draw_rect(pymupdf.Rect(0, 0, w_pt, 62), fill=teal_dark, width=0)
+        sp_page.draw_line(pymupdf.Point(0, 62), pymupdf.Point(w_pt, 62), color=teal_brand, width=2.5)
+        sp_page.insert_text(pymupdf.Point(36, 28), "INTELLIPRINT • TINTAS PLANAS / PANTONE (CIP3 ZONAL)", fontsize=14, color=(1, 1, 1), fontname="helv")
+        sp_page.insert_text(pymupdf.Point(36, 46), f"Trabajo: {job_title}  |  ID: {job_id[:8].upper()}  |  {len(spot_inks)} tinta(s) plana(s)", fontsize=9, color=(0.8, 0.9, 1.0), fontname="helv")
+
+        def _hex_to_rgb01(hex_str: str) -> Tuple[float, float, float]:
+            h = (hex_str or "#6366f1").lstrip("#")
+            if len(h) != 6:
+                return (0.39, 0.40, 0.95)
+            try:
+                return (int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0)
+            except ValueError:
+                return (0.39, 0.40, 0.95)
+
+        shown_spots = spot_inks[:6]
+        sp_card_w = (w_pt - 72) / max(1, len(shown_spots))
+        for idx, sp_info in enumerate(shown_spots):
+            cx = 36 + idx * sp_card_w
+            rgb = _hex_to_rgb01(sp_info.get("hex_color", "#6366f1"))
+            sp_page.draw_rect(pymupdf.Rect(cx, 78, cx + sp_card_w - 8, 146), fill=gray_bg, color=gray_border, width=0.8)
+            sp_page.draw_rect(pymupdf.Rect(cx, 78, cx + sp_card_w - 8, 84), fill=rgb, width=0)
+            sp_page.insert_text(pymupdf.Point(cx + 8, 100), str(sp_info["name"])[:24], fontsize=8.0, fontname="helv", color=(0.1, 0.15, 0.2))
+            sp_page.insert_text(pymupdf.Point(cx + 8, 115), f"Cob: {sp_info['coverage_pct']:.1f}%", fontsize=7.8, fontname="helv")
+            sp_page.insert_text(pymupdf.Point(cx + 8, 129), f"Tinta: {sp_info['consumption_g']:.1f} g", fontsize=7.8, fontname="helv")
+            sp_page.insert_text(pymupdf.Point(cx + 8, 141), f"Total: {sp_info['consumption_kg']:.3f} kg", fontsize=8.2, fontname="helv", color=(0.1, 0.15, 0.2))
+
+        stbl_y = 162.0
+        sp_page.draw_rect(pymupdf.Rect(36, stbl_y, w_pt - 36, 560), fill=(1, 1, 1), color=gray_border, width=0.8)
+        sp_page.insert_text(pymupdf.Point(46, stbl_y + 15), "APERTURA DE TINTERO POR ZONA PARA TINTAS PLANAS (% OPENING)", fontsize=8, fontname="helv", color=(0.2, 0.25, 0.35))
+
+        def render_spot_subtable(sub_zones: List[Dict[str, Any]], start_tx: float):
+            row_y = stbl_y + 25.0
+            sp_page.draw_rect(pymupdf.Rect(start_tx, row_y, start_tx + block_w, row_y + 14), fill=(0.1, 0.15, 0.25), width=0)
+            sp_page.insert_text(pymupdf.Point(start_tx + 4, row_y + 10), "ZONA", fontsize=5.8, fontname="helv", color=(1, 1, 1))
+            sp_page.insert_text(pymupdf.Point(start_tx + 34, row_y + 10), "POS (mm)", fontsize=5.8, fontname="helv", color=(1, 1, 1))
+            col_step = (block_w - 86) / max(1, len(shown_spots))
+            for s_idx, sp_info in enumerate(shown_spots):
+                sp_page.insert_text(pymupdf.Point(start_tx + 86 + s_idx * col_step, row_y + 10), str(sp_info["name"])[:12], fontsize=5.4, fontname="helv", color=(0.9, 0.95, 1.0))
+            row_y += 14.0
+            for sz in sub_zones:
+                bg_c = (0.96, 0.97, 0.98) if sz["zone_index"] % 2 == 0 else (1, 1, 1)
+                sp_page.draw_rect(pymupdf.Rect(start_tx, row_y, start_tx + block_w, row_y + 12.0), fill=bg_c, width=0)
+                sp_page.insert_text(pymupdf.Point(start_tx + 6, row_y + 9.0), f"Z{sz['zone_index']:02d}", fontsize=6.0, fontname="helv", color=(0.1, 0.15, 0.2))
+                sp_page.insert_text(pymupdf.Point(start_tx + 34, row_y + 9.0), f"{sz['x_start_mm']}-{sz['x_end_mm']}", fontsize=5.6, fontname="helv", color=(0.4, 0.45, 0.5))
+                sp_map = sz.get("spots") or {}
+                for s_idx, sp_info in enumerate(shown_spots):
+                    sp_z = sp_map.get(sp_info["name"], {})
+                    sp_page.insert_text(
+                        pymupdf.Point(start_tx + 86 + s_idx * col_step, row_y + 9.0),
+                        f"{sp_z.get('opening', 2.5):.1f}% ({sp_z.get('coverage', 0.0):.1f}%)",
+                        fontsize=5.6, fontname="helv", color=(0.15, 0.2, 0.3)
+                    )
+                row_y += 12.0
+
+        render_spot_subtable(cip3_data["zones"][:half_n], start_tx=46)
+        render_spot_subtable(cip3_data["zones"][half_n:], start_tx=46 + block_w + 15)
 
     doc.save(output_pdf_path)
     doc.close()

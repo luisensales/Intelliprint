@@ -2088,6 +2088,9 @@
           </div>
         </div>
 
+        <!-- Spot / Pantone Ink Cards -->
+        <div id="cip3SpotCardsRow" class="hidden grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
+
         <!-- Chart Section with Filter Tabs -->
         <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
@@ -2100,7 +2103,7 @@
             </div>
 
             <!-- Channel Filter Pills -->
-            <div class="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg text-xs">
+            <div id="cip3FilterPills" class="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg text-xs flex-wrap">
               <button onclick="setFilterCip3Channel('ALL')" id="cip3FilterALL" class="px-2.5 py-1 rounded-md font-bold transition bg-white text-slate-900 shadow-xs cursor-pointer">
                 Todos (CMYK)
               </button>
@@ -2116,6 +2119,7 @@
               <button onclick="setFilterCip3Channel('K')" id="cip3FilterK" class="px-2.5 py-1 rounded-md font-bold transition text-slate-800 hover:bg-white/80 cursor-pointer">
                 Negro
               </button>
+              <span id="cip3SpotFilterPills" class="contents"></span>
             </div>
           </div>
 
@@ -2161,7 +2165,7 @@
           <div class="max-h-[220px] overflow-y-auto">
             <table class="w-full text-left text-xs">
               <thead class="bg-slate-50 text-[10px] font-bold text-slate-500 uppercase tracking-wider sticky top-0 border-b border-slate-200">
-                <tr>
+                <tr id="cip3TableHeadRow">
                   <th class="py-2 px-3">Zona</th>
                   <th class="py-2 px-3">Posición (mm)</th>
                   <th class="py-2 px-3 text-cyan-600">Cian (%)</th>
@@ -10731,10 +10735,20 @@
           btn.className = `px-2.5 py-1 rounded-md font-bold transition ${textCol} hover:bg-white/80 cursor-pointer`;
         }
       });
+      document.querySelectorAll('#cip3SpotFilterPills [data-cip3-spot]').forEach(btn => {
+        const isSelected = btn.dataset.cip3Spot === channel;
+        btn.className = isSelected
+          ? 'px-2.5 py-1 rounded-md font-bold transition bg-white text-slate-900 shadow-xs cursor-pointer inline-flex items-center gap-1.5'
+          : 'px-2.5 py-1 rounded-md font-bold transition text-slate-700 hover:bg-white/80 cursor-pointer inline-flex items-center gap-1.5';
+      });
 
       if (cachedCip3Data) {
         renderCip3Bars(cachedCip3Data.zones);
       }
+    }
+
+    function safeHexColor(val) {
+      return /^#[0-9a-fA-F]{6}$/.test(String(val || '')) ? String(val) : '#6366f1';
     }
 
     function renderCip3Visuals(data) {
@@ -10744,6 +10758,13 @@
       const cov = data.coverage_summary || {};
       const ink = data.ink_consumption || {};
       const zones = data.zones || [];
+      const spotInks = Array.isArray(data.spot_inks) ? data.spot_inks : [];
+
+      if (activeCip3Channel && !['ALL', 'C', 'M', 'Y', 'K'].includes(activeCip3Channel)) {
+        if (!spotInks.some(sp => sp.name === activeCip3Channel)) {
+          activeCip3Channel = 'ALL';
+        }
+      }
 
       // Actualizar rótulos de cabecera y dimensiones
       const zLabel = document.getElementById('cip3ZonesCountLabel');
@@ -10770,6 +10791,51 @@
       setCard('Mag', cov.m, ink.m_kg, ink.m_g);
       setCard('Yel', cov.y, ink.y_kg, ink.y_g);
       setCard('Blk', cov.k, ink.k_kg, ink.k_g);
+
+      // Tarjetas y filtros dinámicos de Pantones / Tintas Planas
+      const spotRow = document.getElementById('cip3SpotCardsRow');
+      const spotPills = document.getElementById('cip3SpotFilterPills');
+      const allBtn = document.getElementById('cip3FilterALL');
+      if (allBtn) {
+        allBtn.textContent = spotInks.length > 0 ? 'Todas (CMYK + Planas)' : 'Todos (CMYK)';
+      }
+      if (spotRow) {
+        if (spotInks.length > 0) {
+          spotRow.innerHTML = spotInks.map(sp => {
+            const hex = safeHexColor(sp.hex_color);
+            return `
+              <div class="bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between" style="border-top: 4px solid ${hex};">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-bold text-slate-800 truncate flex items-center gap-1.5" title="${escapeHtml(sp.name)}">
+                    <span class="w-2.5 h-2.5 rounded-full shrink-0 border border-slate-300" style="background-color: ${hex};"></span>
+                    <span class="truncate">${escapeHtml(sp.name)}</span>
+                  </span>
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono shrink-0">${Number(sp.coverage_pct || 0).toFixed(1)}%</span>
+                </div>
+                <div class="mt-1">
+                  <span class="text-lg font-black text-slate-800">${Number(sp.consumption_kg || 0).toFixed(3)}</span>
+                  <span class="text-[11px] text-slate-500 ml-1">kg</span>
+                </div>
+                <span class="text-[11px] text-slate-500 mt-0.5 font-mono">${Number(sp.consumption_g || 0).toFixed(1)} g · Tinta Plana</span>
+              </div>
+            `;
+          }).join('');
+          spotRow.classList.remove('hidden');
+        } else {
+          spotRow.innerHTML = '';
+          spotRow.classList.add('hidden');
+        }
+      }
+      if (spotPills) {
+        spotPills.innerHTML = spotInks.map(sp => {
+          const hex = safeHexColor(sp.hex_color);
+          const isSel = activeCip3Channel === sp.name;
+          return `<button type="button" data-cip3-spot="${escapeHtml(sp.name)}" class="${isSel ? 'px-2.5 py-1 rounded-md font-bold transition bg-white text-slate-900 shadow-xs cursor-pointer inline-flex items-center gap-1.5' : 'px-2.5 py-1 rounded-md font-bold transition text-slate-700 hover:bg-white/80 cursor-pointer inline-flex items-center gap-1.5'}"><span class="w-2 h-2 rounded-full border border-slate-300" style="background-color: ${hex};"></span><span>${escapeHtml(sp.name)}</span></button>`;
+        }).join('');
+        spotPills.querySelectorAll('[data-cip3-spot]').forEach(btn => {
+          btn.addEventListener('click', () => setFilterCip3Channel(btn.dataset.cip3Spot));
+        });
+      }
 
       // Renderizar barras y tabla
       renderCip3Bars(zones);
@@ -10813,6 +10879,7 @@
     function renderCip3Bars(zones) {
       const container = document.getElementById('cip3BarsFlex');
       if (!container) return;
+      const spotInks = Array.isArray(cachedCip3Data && cachedCip3Data.spot_inks) ? cachedCip3Data.spot_inks : [];
 
       container.innerHTML = zones.map(z => {
         let barsHtml = '';
@@ -10820,14 +10887,21 @@
         const opM = z.m_opening;
         const opY = z.y_opening;
         const opK = z.k_opening;
+        const zSpots = z.spots || {};
 
         if (activeCip3Channel === 'ALL') {
+          const spotBars = spotInks.map(sp => {
+            const hex = safeHexColor(sp.hex_color);
+            const spData = zSpots[sp.name] || { opening: 2.5, coverage: 0 };
+            return `<div class="w-1.5 rounded-t-[1px] transition-all duration-300" style="height: ${Math.max(2, spData.opening)}%; background-color: ${hex};" title="${escapeHtml(sp.name)}: ${spData.opening}%"></div>`;
+          }).join('');
           barsHtml = `
             <div class="flex items-end gap-[1px] h-full w-full justify-center">
               <div class="w-1.5 bg-cyan-400 rounded-t-[1px] transition-all duration-300" style="height: ${Math.max(2, opC)}%;" title="Cian: ${opC}%"></div>
               <div class="w-1.5 bg-pink-500 rounded-t-[1px] transition-all duration-300" style="height: ${Math.max(2, opM)}%;" title="Magenta: ${opM}%"></div>
               <div class="w-1.5 bg-amber-400 rounded-t-[1px] transition-all duration-300" style="height: ${Math.max(2, opY)}%;" title="Amarillo: ${opY}%"></div>
               <div class="w-1.5 bg-slate-300 rounded-t-[1px] transition-all duration-300" style="height: ${Math.max(2, opK)}%;" title="Negro: ${opK}%"></div>
+              ${spotBars}
             </div>
           `;
         } else if (activeCip3Channel === 'C') {
@@ -10838,7 +10912,17 @@
           barsHtml = `<div class="w-3 bg-amber-400 rounded-t-[1px] transition-all duration-300 mx-auto" style="height: ${Math.max(2, opY)}%;" title="Amarillo: ${opY}% (Cob: ${z.y_coverage}%)"></div>`;
         } else if (activeCip3Channel === 'K') {
           barsHtml = `<div class="w-3 bg-slate-200 rounded-t-[1px] transition-all duration-300 mx-auto" style="height: ${Math.max(2, opK)}%;" title="Negro: ${opK}% (Cob: ${z.k_coverage}%)"></div>`;
+        } else {
+          const spObj = spotInks.find(sp => sp.name === activeCip3Channel);
+          const hex = safeHexColor(spObj && spObj.hex_color);
+          const spData = zSpots[activeCip3Channel] || { opening: 2.5, coverage: 0 };
+          barsHtml = `<div class="w-3 rounded-t-[1px] transition-all duration-300 mx-auto" style="height: ${Math.max(2, spData.opening)}%; background-color: ${hex};" title="${escapeHtml(activeCip3Channel)}: ${spData.opening}% (Cob: ${spData.coverage}%)"></div>`;
         }
+
+        const spotTooltipLines = spotInks.map(sp => {
+          const spData = zSpots[sp.name] || { opening: 2.5, coverage: 0 };
+          return `<span>${escapeHtml(sp.name)}: <strong>${spData.opening}%</strong> (cob: ${spData.coverage}%)</span>`;
+        }).join('');
 
         const warnBadge = z.is_dry_friction_risk ? '<span class="w-1.5 h-1.5 rounded-full bg-red-500 inline-block mt-0.5"></span>' : '';
 
@@ -10851,6 +10935,7 @@
               <span>Magenta: <strong>${opM}%</strong> (cob: ${z.m_coverage}%)</span>
               <span>Amarillo: <strong>${opY}%</strong> (cob: ${z.y_coverage}%)</span>
               <span>Negro: <strong>${opK}%</strong> (cob: ${z.k_coverage}%)</span>
+              ${spotTooltipLines}
               ${z.is_dry_friction_risk ? '<span class="text-amber-400 font-bold mt-1">⚠️ Peligro fricción seca</span>' : ''}
             </div>
 
@@ -10869,13 +10954,34 @@
 
     function renderCip3Table(zones) {
       const tbody = document.getElementById('cip3TableBody');
+      const headRow = document.getElementById('cip3TableHeadRow');
       if (!tbody) return;
+      const spotInks = Array.isArray(cachedCip3Data && cachedCip3Data.spot_inks) ? cachedCip3Data.spot_inks : [];
+
+      if (headRow) {
+        const spotHeaders = spotInks.map(sp => `<th class="py-2 px-3 text-slate-700">${escapeHtml(sp.name)} (%)</th>`).join('');
+        headRow.innerHTML = `
+          <th class="py-2 px-3">Zona</th>
+          <th class="py-2 px-3">Posición (mm)</th>
+          <th class="py-2 px-3 text-cyan-600">Cian (%)</th>
+          <th class="py-2 px-3 text-pink-600">Magenta (%)</th>
+          <th class="py-2 px-3 text-amber-600">Amarillo (%)</th>
+          <th class="py-2 px-3 text-slate-700">Negro (%)</th>
+          ${spotHeaders}
+          <th class="py-2 px-3">Estado</th>
+        `;
+      }
 
       tbody.innerHTML = zones.map(z => {
         const bgRow = z.zone_index % 2 === 0 ? 'bg-slate-50/60' : 'bg-white';
         const warnTag = z.is_dry_friction_risk 
           ? '<span class="px-1.5 py-0.5 rounded bg-red-100 text-red-700 text-[9px] font-bold">FRICCIÓN</span>' 
           : '<span class="text-emerald-600 font-semibold text-[10px]">OK</span>';
+        const zSpots = z.spots || {};
+        const spotCells = spotInks.map(sp => {
+          const spData = zSpots[sp.name] || { opening: 2.5, coverage: 0 };
+          return `<td class="py-1.5 px-3 text-slate-800 font-bold">${Number(spData.opening).toFixed(1)}% <span class="text-[9px] text-slate-400 font-normal">(${spData.coverage}%)</span></td>`;
+        }).join('');
 
         return `
           <tr class="${bgRow} hover:bg-cyan-50/40 transition">
@@ -10885,6 +10991,7 @@
             <td class="py-1.5 px-3 text-pink-700 font-bold">${z.m_opening.toFixed(1)}% <span class="text-[9px] text-slate-400 font-normal">(${z.m_coverage}%)</span></td>
             <td class="py-1.5 px-3 text-amber-700 font-bold">${z.y_opening.toFixed(1)}% <span class="text-[9px] text-slate-400 font-normal">(${z.y_coverage}%)</span></td>
             <td class="py-1.5 px-3 text-slate-800 font-bold">${z.k_opening.toFixed(1)}% <span class="text-[9px] text-slate-400 font-normal">(${z.k_coverage}%)</span></td>
+            ${spotCells}
             <td class="py-1.5 px-3">${warnTag}</td>
           </tr>
         `;
