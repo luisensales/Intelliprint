@@ -513,15 +513,27 @@ def generate_cip3_ppf(
     *,
     pdf_path: str | Path | None = None,
     page_number: int = 0,
+    include_spots: bool = False,
 ) -> str:
-    """Write one sheet/front with a real composite CMYK preview, as specified by PPF 3.0.
+    """Write one sheet/front with a real composite CMYK (+ optional spot inks) preview per PPF 3.0.
 
     Console-specific orientation, calibration and import compatibility must be
     verified on the target press. Zone openings remain estimates in the PDF report.
     """
     if pdf_path is None:
         raise ValueError("La exportación PPF necesita el PDF original del pliego.")
-    _require_process_colors(pdf_path)
+    if not include_spots:
+        _require_process_colors(pdf_path)
+
+    spot_names: List[str] = []
+    if include_spots:
+        try:
+            with pikepdf.open(pdf_path) as pk_doc:
+                if 0 <= page_number < len(pk_doc.pages):
+                    spot_names = _collect_spot_names_on_page(pk_doc.pages[page_number])[:8]
+        except Exception:
+            spot_names = []
+
     with pymupdf.open(pdf_path) as doc:
         if not 0 <= page_number < len(doc):
             raise ValueError("Página PPF fuera de rango.")
@@ -530,10 +542,77 @@ def generate_cip3_ppf(
         sheet = cip3_data["sheet_info"]
         if abs(w_pt - sheet["width_pt"]) > 0.1 or abs(h_pt - sheet["height_pt"]) > 0.1:
             raise ValueError("El PDF no coincide con las dimensiones del cálculo de cobertura.")
-        preview = _render_ppf_preview(page)
-    width, height = preview.size
-    # Composite CMYK uses 0=no ink, 255=full ink; MuPDF has the same polarity.
-    hex_data = preview.tobytes().hex().upper()
+        if not spot_names:
+            preview = _render_ppf_preview(page)
+            width, height = preview.size
+            raw_bytes = preview.tobytes()
+            num_components = 4
+            sep_names_ps = "(Cyan) (Magenta) (Yellow) (Black)"
+
+    if spot_names:
+        import io
+        all_spots = set(spot_names)
+        with pikepdf.open(pdf_path) as pk_src:
+            if len(pk_src.pages) > 1:
+                pk_single = pikepdf.new()
+                pk_single.pages.append(pk_src.pages[page_number])
+                pk_single.remove_unreferenced_resources()
+                buf_single = io.BytesIO()
+                pk_single.save(buf_single)
+                single_bytes = buf_single.getvalue()
+                buf_single.close()
+                del pk_single, buf_single
+            else:
+                single_bytes = Path(pdf_path).read_bytes()
+
+        with pikepdf.open(io.BytesIO(single_bytes)) as pk_base:
+            _rewrite_spots_for_isolation(pk_base, silence_names=all_spots, target_spot=None)
+            buf_base = io.BytesIO()
+            pk_base.save(buf_base)
+            base_bytes = buf_base.getvalue()
+            buf_base.close()
+            del buf_base
+        with pymupdf.open(stream=base_bytes, filetype="pdf") as d_base:
+            del base_bytes
+            base_preview = _render_ppf_preview(d_base[0])
+            width, height = base_preview.size
+            base_arr = np.frombuffer(base_preview.tobytes(), dtype=np.uint8).reshape((height, width, 4)).copy()
+            del base_preview
+        release_pdf_memory()
+
+        channels: List[np.ndarray] = [base_arr[..., 0], base_arr[..., 1], base_arr[..., 2], base_arr[..., 3]]
+        kept_spots: List[str] = []
+        for sn in spot_names:
+            try:
+                with pikepdf.open(io.BytesIO(single_bytes)) as pk_sp:
+                    _rewrite_spots_for_isolation(pk_sp, silence_names=all_spots - {sn}, target_spot=sn)
+                    buf_sp = io.BytesIO()
+                    pk_sp.save(buf_sp)
+                    sp_bytes = buf_sp.getvalue()
+                    buf_sp.close()
+                    del buf_sp
+                with pymupdf.open(stream=sp_bytes, filetype="pdf") as d_sp:
+                    del sp_bytes
+                    sp_preview = _render_ppf_preview(d_sp[0])
+                    sp_arr = np.frombuffer(sp_preview.tobytes(), dtype=np.uint8).reshape((height, width, 4))
+                    diff_c = np.maximum(0, sp_arr[..., 0].astype(np.int16) - base_arr[..., 0].astype(np.int16))
+                    diff_m = np.maximum(0, sp_arr[..., 1].astype(np.int16) - base_arr[..., 1].astype(np.int16))
+                    diff_k = np.maximum(0, sp_arr[..., 3].astype(np.int16) - base_arr[..., 3].astype(np.int16))
+                    channels.append(np.maximum(diff_c, np.maximum(diff_m, diff_k)).clip(0, 255).astype(np.uint8))
+                    kept_spots.append(sn)
+                    del sp_preview, sp_arr
+            except Exception:
+                continue
+            finally:
+                release_pdf_memory()
+        del single_bytes, base_arr
+        stacked = np.stack(channels, axis=-1)
+        raw_bytes = stacked.tobytes()
+        num_components = len(channels)
+        sep_names_ps = " ".join(["(Cyan)", "(Magenta)", "(Yellow)", "(Black)"] + [_ps_string(s) for s in kept_spots])
+
+    # Composite CMYK (+ optional spots) uses 0=no ink, 255=full ink; MuPDF has the same polarity.
+    hex_data = raw_bytes.hex().upper()
     payload = ("\n".join(hex_data[i:i + 128] for i in range(0, len(hex_data), 128)) + "\n>").encode("ascii")
     body = f"""CIP3BeginSheet
 /CIP3AdmJobName {_ps_string(job_title)} def
@@ -543,7 +622,7 @@ def generate_cip3_ppf(
 /CIP3AdmCreationTime ({datetime.now().strftime('D:%Y%m%d%H%M%S')}) def
 /CIP3AdmPrintVolume {max(1, int(cip3_data['run_length']))} def
 /CIP3AdmPSExtent [{w_pt:.8f} {h_pt:.8f}] def
-/CIP3AdmSeparationNames [(Cyan) (Magenta) (Yellow) (Black)] def
+/CIP3AdmSeparationNames [{sep_names_ps}] def
 /CIP3TransferFilmCurveData [0 0 1 1] def
 /CIP3TransferPlateCurveData [0 0 1 1] def
 CIP3BeginFront
@@ -551,7 +630,7 @@ CIP3BeginPreviewImage
 /CIP3PreviewImageWidth {width} def
 /CIP3PreviewImageHeight {height} def
 /CIP3PreviewImageBitsPerComp 8 def
-/CIP3PreviewImageComponents 4 def
+/CIP3PreviewImageComponents {num_components} def
 /CIP3PreviewImageMatrix [{width} 0 0 {-height} 0 {height}] def
 /CIP3PreviewImageResolution [{width * 72 / w_pt:.8f} {height * 72 / h_pt:.8f}] def
 /CIP3PreviewImageEncoding /ASCIIHexDecode def

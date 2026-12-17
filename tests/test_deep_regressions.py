@@ -1215,7 +1215,7 @@ class DeepRegressionTests(unittest.TestCase):
         cip3_res = client.post(f'/api/cip3/calculate/{job_id}', json={'num_zones': 16, 'run_length': 500, 'paper_type': 'coated'})
         self.assertEqual(cip3_res.status_code, 200)
         payload = cip3_res.json()
-        self.assertIsNone(payload.get('download_ppf_url'))
+        self.assertTrue(payload.get('download_ppf_url'))
         self.assertTrue(payload.get('download_pdf_url'))
         self.assertIn('Tintas planas conservadas', payload.get('ppf_skipped_reason') or '')
         spot_inks = payload.get('spot_inks') or []
@@ -1224,6 +1224,12 @@ class DeepRegressionTests(unittest.TestCase):
         self.assertGreater(spot_inks[0]['coverage_pct'], 20.0)
         self.assertEqual(payload['coverage_summary']['c'], 0.0)
         self.assertIn('Pantone2727C', payload['zones'][4]['spots'])
+
+        ppf_res = client.get(payload['download_ppf_url'])
+        self.assertEqual(ppf_res.status_code, 200)
+        ppf_text = ppf_res.content.decode('ascii', errors='ignore')
+        self.assertIn('/CIP3PreviewImageComponents 5 def', ppf_text)
+        self.assertIn('(Pantone2727C)', ppf_text)
 
 
 if __name__ == '__main__':

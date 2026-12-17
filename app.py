@@ -5292,26 +5292,24 @@ def calculate_cip3_endpoint(job_id: str, request: Request, body: dict = Body(def
             paper_type=paper_type
         )
         
-        # Guardar archivo .ppf (solo cuando todas las tintas son de proceso CMYK; si hay planas conservadas, no falla la ficha ni el cálculo)
+        # Guardar archivo .ppf (incluyendo CMYK + tintas planas / Pantone conservadas)
         ppf_filename = f"CIP3_{safe_id}_{num_zones}Z.ppf"
         ppf_path = job_dir / ppf_filename
         ppf_path_str: Optional[str] = str(ppf_path)
         ppf_skipped_reason: Optional[str] = None
-        try:
-            generate_cip3_ppf(
-                cip3_data=cip3_result,
-                output_ppf_path=ppf_path_str,
-                job_id=safe_id,
-                job_title=f"IntelliPrint_Job_{safe_id[:8]}",
-                pdf_path=target_pdf,
-            )
-        except ValueError as ppf_err:
-            if "tintas planas" not in str(ppf_err).lower():
-                raise
-            ppf_path_str = None
+        generate_cip3_ppf(
+            cip3_data=cip3_result,
+            output_ppf_path=ppf_path_str,
+            job_id=safe_id,
+            job_title=f"IntelliPrint_Job_{safe_id[:8]}",
+            pdf_path=target_pdf,
+            include_spots=True,
+        )
+        spot_list = cip3_result.get("spot_inks") or []
+        if spot_list:
+            spot_names_str = ", ".join(str(s.get("name") or "") for s in spot_list)
             ppf_skipped_reason = (
-                "Tintas planas conservadas: se muestra el cálculo de cobertura y la Ficha PDF; "
-                "el archivo .ppf CMYK (4 canales) solo se genera si conviertes las planas a CMYK."
+                f"Tintas planas conservadas e incluidas en el archivo CIP3 (.ppf) y en la Ficha PDF: {spot_names_str}."
             )
 
         # Guardar Ficha PDF para el maquinista
@@ -5325,10 +5323,7 @@ def calculate_cip3_endpoint(job_id: str, request: Request, body: dict = Body(def
         )
 
         cip3_result["source_used"] = sheet_label
-        cip3_result["download_ppf_url"] = (
-            f"/api/cip3/download/ppf/{safe_id}?num_zones={num_zones}&run_length={run_length}&paper_type={paper_type}"
-            if ppf_path_str else None
-        )
+        cip3_result["download_ppf_url"] = f"/api/cip3/download/ppf/{safe_id}?num_zones={num_zones}&run_length={run_length}&paper_type={paper_type}"
         cip3_result["ppf_skipped_reason"] = ppf_skipped_reason
         cip3_result["download_pdf_url"] = f"/api/cip3/download/pdf/{safe_id}?num_zones={num_zones}&run_length={run_length}&paper_type={paper_type}"
 
@@ -5384,7 +5379,7 @@ def download_cip3_ppf_endpoint(
     job_dir.mkdir(parents=True, exist_ok=True)
     try:
         cip3_res = calculate_ink_zone_coverage(target_pdf, num_zones=num_zones, run_length=run_length, paper_type=paper_type)
-        generate_cip3_ppf(cip3_res, str(ppf_path), safe_id, pdf_path=target_pdf)
+        generate_cip3_ppf(cip3_res, str(ppf_path), safe_id, pdf_path=target_pdf, include_spots=True)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 
