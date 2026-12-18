@@ -173,9 +173,9 @@ def inspect_safety_margins(
                 vis_word = _unrot_to_rendered(pymupdf.Rect(w[0], w[1], w[2], w[3]), page, unit)
                 wx0, wy0, wx1, wy1 = vis_word.x0, vis_word.y0, vis_word.x1, vis_word.y1
 
-                # Comprobar si el texto está dentro o cerca del TrimBox
-                # Si está completamente fuera del TrimBox (ej. marcas o slugs), ignorar
-                if wx1 < trim.x0 - 10 or wx0 > trim.x1 + 10 or wy1 < trim.y0 - 10 or wy0 > trim.y1 + 10:
+                # Comprobar si el texto está dentro del TrimBox
+                # Si está completamente fuera del TrimBox (ej. marcas, barras de color o slugs de Adobe), ignorar
+                if wx1 <= trim.x0 + 0.2 or wx0 >= trim.x1 - 0.2 or wy1 <= trim.y0 + 0.2 or wy0 >= trim.y1 - 0.2:
                     continue
 
                 # Distancias a los 4 bordes del TrimBox en milímetros

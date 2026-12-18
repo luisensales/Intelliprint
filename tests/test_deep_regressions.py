@@ -1725,6 +1725,40 @@ class DeepRegressionTests(unittest.TestCase):
             self.assertGreaterEqual(len(doc), 2)
             self.assertIn('PANTONE 1797 PC', doc[1].get_text())
 
+    def test_safety_margin_ignores_outside_trimbox_slugs_and_keeps_inside_critical(self):
+        import safety_margin_engine
+        import pymupdf
+
+        # MediaBox = [0, 0, 300, 300], TrimBox = [25, 25, 275, 275]
+        # Slug text 2 mm (~5.67 pt) outside TrimBox below bottom edge and above top edge -> ignored.
+        slug_pdf = self.root / 'slug_outside_trimbox.pdf'
+        doc = pymupdf.open()
+        page = doc.new_page(width=300, height=300)
+        page.set_trimbox(pymupdf.Rect(25, 25, 275, 275))
+        # Outside bottom (below y=275, ~2 mm outside TrimBox)
+        page.insert_text((35, 286), 'Benan_kartela2018.indd 2', fontsize=6)
+        # Outside top (above y=25, ~2 mm outside TrimBox)
+        page.insert_text((35, 18), 'CMYK_BAR_LABEL', fontsize=6)
+        # Safe text well inside TrimBox (> 3 mm from all edges)
+        page.insert_text((60, 150), 'CONTENIDO SEGURO', fontsize=12)
+        doc.save(str(slug_pdf))
+        doc.close()
+
+        res_clean = safety_margin_engine.inspect_safety_margins(str(slug_pdf), safety_margin_mm=3.0, binding_mode='single_leaf')
+        self.assertEqual(res_clean['total_infractions'], 0, f"Unexpected infractions for outside-TrimBox slugs: {res_clean}")
+
+        # Now add text 1.0 mm (~2.83 pt) INSIDE TrimBox bottom/left edge -> must still trigger CRITICAL
+        inside_pdf = self.root / 'text_inside_trimbox_critical.pdf'
+        doc2 = pymupdf.open(str(slug_pdf))
+        doc2[0].insert_text((27.8, 272.0), 'TEXTO_BORDE', fontsize=8)
+        doc2.save(str(inside_pdf))
+        doc2.close()
+
+        res_crit = safety_margin_engine.inspect_safety_margins(str(inside_pdf), safety_margin_mm=3.0, binding_mode='single_leaf')
+        self.assertGreater(res_crit['total_infractions'], 0)
+        self.assertGreater(res_crit['critical_count'], 0)
+        self.assertTrue(any('TEXTO_BORDE' in iss['content'] for iss in res_crit['pages'][0]['issues']))
+
 
 if __name__ == '__main__':
     unittest.main()
